@@ -1,6 +1,7 @@
 // ============================================================================
 // File: Button.tsx
-// Description: Reusable standard button component with variant styling.
+// Description: Reusable standard button component with Neutral Monochromatic
+//              styling, subtle glassmorphism, and responsive active states.
 // ============================================================================
 
 import React from "react";
@@ -15,12 +16,12 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 
 // ----------------------------------------------------------------------------
 // 1. Button
-// - Renders accessible interactive button with variant styling.
+// - Accessible interactive button with Neutral Monochromatic styling.
 //
 // Args:
-//   - variant: Visual style palette (primary, secondary, danger, ghost, outline).
+//   - variant: Style preset (primary, secondary, danger, ghost, outline).
 //   - size: Padding and font scale (sm, md, lg).
-//   - isLoading: Flag disabling button and displaying loading spinner.
+//   - isLoading: Flag displaying spinner and disabling click.
 //   - children: Embedded button content.
 //
 // Return:
@@ -36,7 +37,7 @@ export const Button: React.FC<ButtonProps> = ({
   ...props
 }) => {
   const baseClasses =
-    "inline-flex items-center justify-center font-medium rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-950 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer select-none";
+    "inline-flex items-center justify-center font-medium rounded-xl transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-950 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer select-none active:scale-[0.98]";
 
   const sizeClasses = {
     sm: "px-3 py-1.5 text-xs gap-1.5",
@@ -45,11 +46,21 @@ export const Button: React.FC<ButtonProps> = ({
   }[size];
 
   const variantClasses = {
-    primary: "bg-blue-600 hover:bg-blue-500 text-white focus:ring-blue-500 shadow-sm",
-    secondary: "bg-zinc-800 hover:bg-zinc-700 text-zinc-200 focus:ring-zinc-500 border border-zinc-700",
-    danger: "bg-rose-600 hover:bg-rose-500 text-white focus:ring-rose-500 shadow-sm",
-    ghost: "bg-transparent hover:bg-zinc-800/60 text-zinc-300 focus:ring-zinc-500",
-    outline: "bg-transparent hover:bg-zinc-800 text-zinc-300 border border-zinc-700 focus:ring-zinc-500",
+    // Primary: High contrast monochrome (Black on Light, White on Dark)
+    primary:
+      "bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-950 shadow-xs font-semibold",
+    // Secondary: Border card button
+    secondary:
+      "bg-white hover:bg-zinc-100 text-zinc-900 border border-zinc-300 hover:border-zinc-400 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:text-zinc-200 dark:border-zinc-700 dark:hover:border-zinc-600 shadow-xs",
+    // Danger: Precision crimson
+    danger:
+      "bg-rose-600 hover:bg-rose-500 text-white shadow-xs font-semibold focus:ring-rose-500",
+    // Ghost: Subtle highlight
+    ghost:
+      "bg-transparent hover:bg-zinc-100 text-zinc-600 hover:text-zinc-950 dark:hover:bg-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 border border-transparent",
+    // Outline: Hairline border
+    outline:
+      "bg-transparent hover:bg-zinc-100 text-zinc-700 border border-zinc-300 hover:border-zinc-400 dark:hover:bg-zinc-900 dark:text-zinc-300 dark:border-zinc-700 dark:hover:border-zinc-500",
   }[variant];
 
   return (

@@ -4,6 +4,7 @@
 //              commands guarded by active session validation and auto-lock check.
 // ============================================================================
 
+use std::sync::Arc;
 use tauri::State;
 
 use crate::db;
@@ -237,93 +238,36 @@ pub async fn toggle_favorite(state: State<'_, AppState>, id: String) -> Result<b
     exec_toggle_favorite(&state, id).await
 }
 
-// ----------------------------------------------------------------------------
-// 13. exec_search_entries
-// - Performs in-memory deep search across titles, categories, and field values.
-//
-// Args:
-//   - state: Shared AppState reference.
-//   - query: Free-text search term string.
-//   - category: Optional category filter string.
-//
-// Return:
-//   - Result<Vec<VaultEntry>, CommandError>: Matching decrypted entries.
-// ----------------------------------------------------------------------------
-pub async fn exec_search_entries(
-    state: &AppState,
-    query: String,
-    category: Option<String>,
-) -> Result<Vec<VaultEntry>, CommandError> {
-    // Step 1. Guard session and retrieve master key
-    let key = state.get_active_session_key()?;
-
-    // Step 2. Search entries in SQLite
-    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
-    let results = db::search_entries(&conn, &key, &query, category.as_deref())?;
-
-    Ok(results)
-}
-
-// ----------------------------------------------------------------------------
-// 14. search_entries
-// - Tauri IPC command wrapper for searching vault items.
-//
-// Args:
-//   - state: Managed Tauri AppState injection.
-//   - query: Free-text search term string.
-//   - category: Optional category filter string.
-//
-// Return:
-//   - Result<Vec<VaultEntry>, CommandError>: Matching decrypted entries.
-// ----------------------------------------------------------------------------
-#[tauri::command]
-pub async fn search_entries(
-    state: State<'_, AppState>,
-    query: String,
-    category: Option<String>,
-) -> Result<Vec<VaultEntry>, CommandError> {
-    exec_search_entries(&state, query, category).await
-}
-
-// ----------------------------------------------------------------------------
-// 15. exec_search_entry_headers
-// - Performs fast SQL search across titles and categories without decryption.
-//
-// Args:
-//   - state: Shared AppState reference.
-//   - query: Free-text search term string.
-//   - category: Optional category filter string.
-//
-// Return:
-//   - Result<Vec<VaultEntryHeader>, CommandError>: Matching entry headers.
-// ----------------------------------------------------------------------------
+/// Searches entry headers by title, non-concealed fields, and notes on a blocking worker thread.
 pub async fn exec_search_entry_headers(
     state: &AppState,
     query: String,
     category: Option<String>,
 ) -> Result<Vec<VaultEntryHeader>, CommandError> {
-    // Step 1. Guard session
-    let _key = state.get_active_session_key()?;
+    // Step 1. Guard session and retrieve master key
+    let key = state.get_active_session_key()?;
 
-    // Step 2. Search entry headers in SQLite without decrypting payload
-    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
-    let results = db::search_entry_headers(&conn, &query, category.as_deref())?;
+    // Step 2. Empty query skips decryption; non-empty query streams one row at a time off the async thread
+    if query.trim().is_empty() {
+        let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+        return Ok(db::search_entry_headers(&conn, &query, category.as_deref())?);
+    }
 
-    Ok(results)
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+        Ok::<_, CommandError>(db::search_entry_headers_deep(
+            &conn,
+            &key,
+            &query,
+            category.as_deref(),
+        )?)
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))?
 }
 
-// ----------------------------------------------------------------------------
-// 16. search_entry_headers
-// - Tauri IPC command wrapper for fast header-only search without decryption.
-//
-// Args:
-//   - state: Managed Tauri AppState injection.
-//   - query: Free-text search term string.
-//   - category: Optional category filter string.
-//
-// Return:
-//   - Result<Vec<VaultEntryHeader>, CommandError>: Matching entry headers.
-// ----------------------------------------------------------------------------
+/// Tauri IPC command wrapper for header-only and streaming deep header search.
 #[tauri::command]
 pub async fn search_entry_headers(
     state: State<'_, AppState>,

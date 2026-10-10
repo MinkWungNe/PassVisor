@@ -21,6 +21,7 @@ pnpm-debug.log*
 # Tauri v2 & Mobile Generated Files
 # ==========================================
 /src-tauri/gen/
+.builds/
 *.apk
 *.aab
 *.msi
@@ -77,3 +78,15 @@ Thumbs.db
 # ==========================================
 .Design_Notes/
 DESIGN_NOTES/
+*design_notes*
+*Design_Notes*
+
+# ==========================================
+# AI Agent Workspaces, Skills & Knowledge Graphs
+# ==========================================
+.agents/
+.agent/
+.gemini/
+.claude/
+graphify-out/
+

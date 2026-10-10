@@ -1,0 +1,110 @@
+// ============================================================================
+// File: vault.rs
+// Description: Vault metadata persistence, Argon2id parameter lookup, and
+//              AEAD verifier validation for PassVisor local SQLite storage.
+// ============================================================================
+
+use std::time::{SystemTime, UNIX_EPOCH};
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::crypto::{cipher, CryptoError, KdfParams};
+use super::error::DbError;
+use super::schema::{SCHEMA_VERSION, VERIFIER_TOKEN_V1};
+
+fn current_unix_timestamp() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+/// Checks whether a Master Password has already been set up in the database.
+pub fn is_vault_initialized(conn: &Connection) -> Result<bool, DbError> {
+    let mut stmt = conn.prepare("SELECT COUNT(*) FROM vault_meta WHERE id = 1")?;
+    let count: i64 = stmt.query_row([], |row| row.get(0))?;
+    Ok(count > 0)
+}
+
+/// Stores initial vault metadata (salt, verifier token, KDF params, schema).
+pub fn initialize_vault(
+    conn: &Connection,
+    master_key: &[u8; 32],
+    salt: &[u8; 16],
+    params: &KdfParams,
+) -> Result<(), DbError> {
+    if is_vault_initialized(conn)? {
+        return Err(DbError::VaultAlreadyInitialized);
+    }
+
+    let verifier = cipher::encrypt(master_key, VERIFIER_TOKEN_V1)?;
+    let now = current_unix_timestamp();
+    conn.execute(
+        "INSERT INTO vault_meta (id, salt, verifier, kdf_memory, kdf_iterations, kdf_parallelism, schema_version, created_at)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            salt.as_slice(),
+            verifier,
+            params.memory_kib,
+            params.iterations,
+            params.parallelism,
+            SCHEMA_VERSION,
+            now
+        ],
+    )?;
+
+    Ok(())
+}
+
+/// Retrieves the 16-byte KDF salt from vault metadata.
+pub fn get_vault_salt(conn: &Connection) -> Result<[u8; 16], DbError> {
+    let mut stmt = conn.prepare("SELECT salt FROM vault_meta WHERE id = 1")?;
+    let salt_vec: Option<Vec<u8>> = stmt.query_row([], |row| row.get(0)).optional()?;
+
+    match salt_vec {
+        Some(bytes) if bytes.len() == 16 => {
+            let mut salt = [0u8; 16];
+            salt.copy_from_slice(&bytes);
+            Ok(salt)
+        }
+        Some(_) => Err(DbError::CryptoError(CryptoError::PayloadTooShort)),
+        None => Err(DbError::VaultUninitialized),
+    }
+}
+
+/// Retrieves the Argon2id KDF parameters stored with this vault.
+pub fn get_vault_kdf_params(conn: &Connection) -> Result<KdfParams, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT kdf_memory, kdf_iterations, kdf_parallelism FROM vault_meta WHERE id = 1",
+    )?;
+    let params_opt = stmt
+        .query_row([], |row| {
+            Ok(KdfParams {
+                memory_kib: row.get(0)?,
+                iterations: row.get(1)?,
+                parallelism: row.get(2)?,
+            })
+        })
+        .optional()?;
+
+    match params_opt {
+        Some(p) => Ok(p),
+        None => Err(DbError::VaultUninitialized),
+    }
+}
+
+/// Validates a candidate master key by decrypting the stored verifier envelope.
+pub fn verify_master_key(conn: &Connection, candidate_key: &[u8; 32]) -> Result<bool, DbError> {
+    let mut stmt = conn.prepare("SELECT verifier FROM vault_meta WHERE id = 1")?;
+    let verifier_opt: Option<Vec<u8>> = stmt.query_row([], |row| row.get(0)).optional()?;
+
+    let verifier_bytes = match verifier_opt {
+        Some(v) => v,
+        None => return Err(DbError::VaultUninitialized),
+    };
+
+    match cipher::decrypt(candidate_key, &verifier_bytes) {
+        Ok(decrypted) => Ok(&*decrypted == VERIFIER_TOKEN_V1),
+        Err(CryptoError::DecryptionFailed) => Ok(false),
+        Err(e) => Err(DbError::CryptoError(e)),
+    }
+}

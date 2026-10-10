@@ -1,7 +1,7 @@
 // ============================================================================
 // File: mod.rs
 // Description: Core cryptographic definitions, errors, and comprehensive
-//              unit test suite for BigKey password manager.
+//              unit test suite for PassVisor password manager.
 // ============================================================================
 
 pub mod cipher;

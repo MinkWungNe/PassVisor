@@ -1,10 +1,11 @@
 // ============================================================================
 // File: state.rs
 // Description: Application state, memory-zeroizing session key storage, and
-//              inactivity auto-lock timer management for BigKey IPC commands.
+//              inactivity auto-lock timer management for PassVisor IPC commands.
 // ============================================================================
 
-use std::sync::{Mutex, RwLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 use rusqlite::Connection;
 use zeroize::Zeroizing;
@@ -56,6 +57,17 @@ impl VaultSession {
         self.last_activity = Instant::now();
     }
 
+    /// Returns the active auto-lock duration in seconds.
+    pub fn auto_lock_secs(&self) -> u64 {
+        self.auto_lock_duration.as_secs()
+    }
+
+    /// Updates the auto-lock timeout and refreshes the activity baseline.
+    pub fn set_auto_lock_secs(&mut self, timeout_secs: u64) {
+        self.auto_lock_duration = Duration::from_secs(timeout_secs);
+        self.last_activity = Instant::now();
+    }
+
     /// Retrieves an ephemeral Zeroizing clone of the key if session is active.
     pub fn get_key_if_active(&mut self) -> Result<Zeroizing<[u8; 32]>, CommandError> {
         if self.master_key.is_none() {
@@ -72,10 +84,22 @@ impl VaultSession {
     }
 }
 
+/// RAII guard releasing the in-flight KDF lock when key derivation finishes or errors.
+pub struct KdfFlightGuard<'a> {
+    flag: &'a AtomicBool,
+}
+
+impl Drop for KdfFlightGuard<'_> {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
+}
+
 /// Shared application state managed by Tauri across IPC threads.
 pub struct AppState {
-    pub db: Mutex<Connection>,
+    pub db: Arc<Mutex<Connection>>,
     pub session: RwLock<VaultSession>,
+    kdf_in_flight: AtomicBool,
 }
 
 impl AppState {
@@ -106,9 +130,26 @@ impl AppState {
     // ----------------------------------------------------------------------------
     pub fn with_timeout(conn: Connection, timeout_secs: u64) -> Self {
         Self {
-            db: Mutex::new(conn),
+            db: Arc::new(Mutex::new(conn)),
             session: RwLock::new(VaultSession::new(timeout_secs)),
+            kdf_in_flight: AtomicBool::new(false),
         }
+    }
+
+    /// Acquires exclusive permission to run an Argon2id KDF operation, rejecting concurrent calls.
+    pub fn acquire_kdf_guard(&self) -> Result<KdfFlightGuard<'_>, CommandError> {
+        self.kdf_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| KdfFlightGuard {
+                flag: &self.kdf_in_flight,
+            })
+            .map_err(|_| CommandError::OperationInProgress)
+    }
+
+    pub(crate) fn write_session(&self) -> Result<RwLockWriteGuard<'_, VaultSession>, CommandError> {
+        self.session
+            .write()
+            .map_err(|e| CommandError::InternalError(e.to_string()))
     }
 
     // ----------------------------------------------------------------------------
@@ -119,18 +160,18 @@ impl AppState {
     //   - None (takes &self).
     //
     // Return:
-    //   - bool: True if currently unlocked and valid, false if locked or expired.
+    //   - Result<bool, CommandError>: True if currently unlocked and valid, false if locked or expired.
     // ----------------------------------------------------------------------------
-    pub fn check_unlocked_and_cleanup(&self) -> bool {
-        let mut session = self.session.write().unwrap();
+    pub fn check_unlocked_and_cleanup(&self) -> Result<bool, CommandError> {
+        let mut session = self.write_session()?;
         if session.master_key.is_none() {
-            return false;
+            return Ok(false);
         }
         if session.last_activity.elapsed() >= session.auto_lock_duration {
             session.lock();
-            false
+            Ok(false)
         } else {
-            true
+            Ok(true)
         }
     }
 
@@ -145,7 +186,7 @@ impl AppState {
     //   - Result<Zeroizing<[u8; 32]>, CommandError>: Active master key or VaultLocked.
     // ----------------------------------------------------------------------------
     pub fn get_active_session_key(&self) -> Result<Zeroizing<[u8; 32]>, CommandError> {
-        let mut session = self.session.write().unwrap();
+        let mut session = self.write_session()?;
         session.get_key_if_active()
     }
 }

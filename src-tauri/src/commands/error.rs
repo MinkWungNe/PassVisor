@@ -35,6 +35,12 @@ pub enum CommandError {
     #[error("Cryptographic operation failed: {0}")]
     CryptoError(String),
 
+    #[error("Invalid input: {0}")]
+    InvalidInput(String),
+
+    #[error("Another authentication operation is already in progress")]
+    OperationInProgress,
+
     #[error("Internal runtime task failed: {0}")]
     InternalError(String),
 }
@@ -50,6 +56,8 @@ impl CommandError {
             Self::EntryNotFound(_) => "ENTRY_NOT_FOUND",
             Self::DatabaseError(_) => "DATABASE_ERROR",
             Self::CryptoError(_) => "CRYPTO_ERROR",
+            Self::InvalidInput(_) => "INVALID_INPUT",
+            Self::OperationInProgress => "OPERATION_IN_PROGRESS",
             Self::InternalError(_) => "INTERNAL_ERROR",
         }
     }
@@ -74,6 +82,9 @@ impl From<DbError> for CommandError {
             DbError::VaultAlreadyInitialized => Self::VaultAlreadyInitialized,
             DbError::InvalidMasterPassword => Self::InvalidMasterPassword,
             DbError::EntryNotFound(id) => Self::EntryNotFound(id),
+            DbError::InvalidCategoryName(msg) | DbError::CategoryAlreadyExists(msg) => {
+                Self::InvalidInput(msg)
+            }
             DbError::CryptoError(e) => Self::CryptoError(e.to_string()),
             other => Self::DatabaseError(other.to_string()),
         }

@@ -1,10 +1,11 @@
 // ============================================================================
 // File: useSecureClipboard.ts
 // Description: Custom React hook for cross-platform secure clipboard copying
-//              with automatic 30-second clearing and mobile resume verification.
+//              with automatic 30-second clearing and mobile/unfocused resume check.
 // ============================================================================
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n";
 
 const CLEAR_TIMEOUT_MS = 30000;
 
@@ -12,69 +13,66 @@ export interface SecureClipboardState {
   copiedFieldId: string | null;
   copiedMessage: string | null;
   copyToClipboard: (text: string, fieldId?: string, isSensitive?: boolean) => Promise<boolean>;
+  clearSensitiveClipboard: () => Promise<void>;
 }
 
-// ----------------------------------------------------------------------------
-// 1. useSecureClipboard
-// - Provides safe clipboard copying and guarantees clearing within 30 seconds.
-//
-// Args:
-//   - None.
-//
-// Return:
-//   - SecureClipboardState: Active copied state and copy execution handler.
-// ----------------------------------------------------------------------------
 export function useSecureClipboard(): SecureClipboardState {
+  const { t } = useI18n();
   const [copiedFieldId, setCopiedFieldId] = useState<string | null>(null);
   const [copiedMessage, setCopiedMessage] = useState<string | null>(null);
 
   const sensitiveTargetRef = useRef<{ text: string; timestamp: number } | null>(null);
-  const timerRef = useRef<number | null>(null);
+  const clearTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  // --------------------------------------------------------------------------
-  // Helper: clearClipboardIfMatching
-  // - Overwrites clipboard if current system clipboard matches copied target.
-  // --------------------------------------------------------------------------
-  const clearClipboardIfMatching = useCallback(async () => {
-    if (!sensitiveTargetRef.current) return;
-    const target = sensitiveTargetRef.current.text;
-
-    try {
-      // Step 1. Inspect current system clipboard with permission check
-      let currentClipboard = "";
-      try {
-        currentClipboard = await navigator.clipboard.readText();
-      } catch {
-        // If readText permission is denied or unsupported, abort auto-clear
-        // to avoid blindly overwriting legitimate user data copied in other apps
-        console.debug("Clipboard read permission denied; skipping auto-clear.");
-        return;
-      }
-
-      // Step 2. Overwrite with empty string only if clipboard content matches sensitive target
-      if (currentClipboard === target) {
-        await navigator.clipboard.writeText("");
-        setCopiedMessage("Clipboard cleared for security");
-        setTimeout(() => setCopiedMessage(null), 3000);
-      }
-    } catch (err) {
-      console.warn("Failed to clear clipboard automatically:", err);
-    } finally {
-      sensitiveTargetRef.current = null;
-      setCopiedFieldId(null);
+  const scheduleToastClear = useCallback((delayMs: number) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
     }
+    toastTimerRef.current = window.setTimeout(() => {
+      setCopiedFieldId(null);
+      setCopiedMessage(null);
+      toastTimerRef.current = null;
+    }, delayMs);
   }, []);
 
-  // --------------------------------------------------------------------------
-  // Mobile Lifecycle Handler (Android WebView Freeze Trap Fix):
-  // - Handles tab switch / window resume after mobile OS backgrounding.
-  // --------------------------------------------------------------------------
+  const clearClipboardIfMatching = useCallback(async () => {
+    const pending = sensitiveTargetRef.current;
+    if (!pending) return;
+
+    let currentClipboard: string;
+    try {
+      currentClipboard = await navigator.clipboard.readText();
+    } catch {
+      // Keep sensitiveTargetRef intact when unfocused/denied so resume clears it once focused.
+      console.debug("Clipboard read permission denied or unfocused; deferring auto-clear.");
+      return;
+    }
+
+    if (clearTimerRef.current !== null) {
+      window.clearTimeout(clearTimerRef.current);
+      clearTimerRef.current = null;
+    }
+    sensitiveTargetRef.current = null;
+    setCopiedFieldId(null);
+
+    if (currentClipboard === pending.text) {
+      try {
+        await navigator.clipboard.writeText("");
+        setCopiedMessage(t("clip.cleared"));
+        scheduleToastClear(3000);
+      } catch (err) {
+        console.warn("Failed to clear clipboard automatically:", err);
+      }
+    }
+  }, [scheduleToastClear, t]);
+
   useEffect(() => {
     const handleResume = () => {
       if (document.visibilityState === "visible" && sensitiveTargetRef.current) {
         const elapsed = Date.now() - sensitiveTargetRef.current.timestamp;
         if (elapsed >= CLEAR_TIMEOUT_MS) {
-          clearClipboardIfMatching();
+          void clearClipboardIfMatching();
         }
       }
     };
@@ -88,10 +86,17 @@ export function useSecureClipboard(): SecureClipboardState {
     };
   }, [clearClipboardIfMatching]);
 
-  // --------------------------------------------------------------------------
-  // Handler: copyToClipboard
-  // - Copies sensitive text and arms the desktop timer + mobile resume tracker.
-  // --------------------------------------------------------------------------
+  useEffect(() => {
+    return () => {
+      if (clearTimerRef.current !== null) {
+        window.clearTimeout(clearTimerRef.current);
+      }
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
   const copyToClipboard = useCallback(
     async (text: string, fieldId?: string, isSensitive: boolean = true): Promise<boolean> => {
       if (!text) return false;
@@ -99,42 +104,42 @@ export function useSecureClipboard(): SecureClipboardState {
       try {
         await navigator.clipboard.writeText(text);
 
+        if (clearTimerRef.current !== null) {
+          window.clearTimeout(clearTimerRef.current);
+          clearTimerRef.current = null;
+        }
+
         const id = fieldId || "default";
         setCopiedFieldId(id);
-        setCopiedMessage(isSensitive ? "Copied! Will auto-clear in 30s" : "Copied to clipboard");
-
-        if (timerRef.current) {
-          window.clearTimeout(timerRef.current);
-          timerRef.current = null;
-        }
+        setCopiedMessage(isSensitive ? t("clip.copiedSensitive") : t("clip.copied"));
 
         if (isSensitive) {
           sensitiveTargetRef.current = { text, timestamp: Date.now() };
-          timerRef.current = window.setTimeout(() => {
-            clearClipboardIfMatching();
+          clearTimerRef.current = window.setTimeout(() => {
+            clearTimerRef.current = null;
+            void clearClipboardIfMatching();
           }, CLEAR_TIMEOUT_MS);
+          scheduleToastClear(3500);
         } else {
           sensitiveTargetRef.current = null;
-          timerRef.current = window.setTimeout(() => {
-            setCopiedFieldId(null);
-            setCopiedMessage(null);
-          }, 3000);
+          scheduleToastClear(3000);
         }
 
         return true;
       } catch (err) {
         console.error("Clipboard copy failed:", err);
-        setCopiedMessage("Copy failed (Permission denied)");
-        setTimeout(() => setCopiedMessage(null), 3000);
+        setCopiedMessage(t("clip.failed"));
+        scheduleToastClear(3000);
         return false;
       }
     },
-    [clearClipboardIfMatching]
+    [clearClipboardIfMatching, scheduleToastClear, t]
   );
 
   return {
     copiedFieldId,
     copiedMessage,
     copyToClipboard,
+    clearSensitiveClipboard: clearClipboardIfMatching,
   };
 }

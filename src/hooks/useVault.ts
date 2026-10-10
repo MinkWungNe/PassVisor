@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getVaultStatus, initVault, lockVault, unlockVault } from "../services/tauriApi";
 import { VaultStatus } from "../types";
+import { getErrorMessage } from "../utils/error";
 
 export interface VaultHookState {
   status: VaultStatus | null;
@@ -44,10 +45,7 @@ export function useVault(): VaultHookState {
       setError(null);
     } catch (err: unknown) {
       console.error("Failed to query vault status:", err);
-      const msg = typeof err === "object" && err !== null && "message" in err 
-        ? String((err as { message: unknown }).message)
-        : String(err);
-      setError(msg);
+      setError(getErrorMessage(err));
     } finally {
       setIsLoading(false);
     }
@@ -88,10 +86,7 @@ export function useVault(): VaultHookState {
         return true;
       } catch (err: unknown) {
         console.error("Vault initialization failed:", err);
-        const msg = typeof err === "object" && err !== null && "message" in err 
-          ? String((err as { message: unknown }).message)
-          : String(err);
-        setError(msg);
+        setError(getErrorMessage(err));
         return false;
       } finally {
         setIsLoading(false);
@@ -114,10 +109,7 @@ export function useVault(): VaultHookState {
         return true;
       } catch (err: unknown) {
         console.error("Vault unlock failed:", err);
-        const msg = typeof err === "object" && err !== null && "message" in err 
-          ? String((err as { message: unknown }).message)
-          : "Invalid Master Password";
-        setError(msg);
+        setError(getErrorMessage(err, "Invalid Master Password"));
         return false;
       } finally {
         setIsLoading(false);

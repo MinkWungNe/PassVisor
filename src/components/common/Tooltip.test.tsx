@@ -1,0 +1,122 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Tooltip } from "./Tooltip";
+
+describe("Tooltip", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it("renders portal tooltip with badge and shortcut after delay and preserves author aria-describedby", () => {
+    vi.useFakeTimers();
+    render(
+      <>
+        <Tooltip content="Logins" badge={12} shortcut="Ctrl+L" delay={120}>
+          <button type="button">Open</button>
+        </Tooltip>
+        <Tooltip content="Settings" delay={120}>
+          <button type="button" aria-describedby="custom-hint">
+            Custom
+          </button>
+        </Tooltip>
+      </>
+    );
+
+    const openBtn = screen.getByRole("button", { name: "Open" });
+    fireEvent.mouseEnter(openBtn);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(120);
+    });
+
+    const tip = screen.getByRole("tooltip");
+    expect(tip.textContent).toContain("Logins");
+    expect(tip.textContent).toContain("12");
+    expect(tip.textContent).toContain("Ctrl+L");
+    expect(openBtn.getAttribute("aria-describedby")).toBe(tip.id);
+
+    const customBtn = screen.getByRole("button", { name: "Custom" });
+    fireEvent.mouseEnter(customBtn);
+    act(() => {
+      vi.advanceTimersByTime(120);
+    });
+    expect(customBtn.getAttribute("aria-describedby")).toBe("custom-hint");
+  });
+
+  it("dismisses on Escape without moving focus, stays hoverable, and respects disabled", () => {
+    vi.useFakeTimers();
+    render(
+      <>
+        <Tooltip content="Vault Lock" delay={50}>
+          <button type="button">Lock</button>
+        </Tooltip>
+        <Tooltip content="Hidden" disabled>
+          <button type="button">Off</button>
+        </Tooltip>
+      </>
+    );
+
+    const lockBtn = screen.getByRole("button", { name: "Lock" });
+    act(() => {
+      lockBtn.focus();
+      fireEvent.focus(lockBtn);
+    });
+    expect(document.activeElement).toBe(lockBtn);
+    expect(screen.getByRole("tooltip").textContent).toBe("Vault Lock");
+
+    // Pointer moving onto tooltip cancels close timer (WCAG 1.4.13 hoverable)
+    fireEvent.mouseLeave(lockBtn);
+    fireEvent.mouseEnter(screen.getByRole("tooltip"));
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(screen.getByRole("tooltip")).toBeTruthy();
+
+    // Escape closes immediately without stealing focus
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(document.activeElement).toBe(lockBtn);
+
+    // Disabled tooltip never renders
+    const offBtn = screen.getByRole("button", { name: "Off" });
+    fireEvent.mouseEnter(offBtn);
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("enforces a single active tooltip at a time when moving rapidly between triggers", () => {
+    vi.useFakeTimers();
+    render(
+      <>
+        <Tooltip content="First" delay={50}>
+          <button type="button">One</button>
+        </Tooltip>
+        <Tooltip content="Second" delay={120}>
+          <button type="button">Two</button>
+        </Tooltip>
+      </>
+    );
+
+    const oneBtn = screen.getByRole("button", { name: "One" });
+    const twoBtn = screen.getByRole("button", { name: "Two" });
+
+    fireEvent.mouseEnter(oneBtn);
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    expect(screen.getByRole("tooltip").textContent).toBe("First");
+
+    // Leave A (90ms grace timer pending) and immediately enter B (0ms warm-up)
+    fireEvent.mouseLeave(oneBtn);
+    fireEvent.mouseEnter(twoBtn);
+
+    const active = screen.getAllByRole("tooltip");
+    expect(active).toHaveLength(1);
+    expect(active[0].textContent).toBe("Second");
+  });
+});

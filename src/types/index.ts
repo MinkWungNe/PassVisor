@@ -15,7 +15,7 @@ export interface CustomField {
 export interface VaultEntry {
   id: string;
   title: string;
-  category: "login" | "card" | "note" | "custom" | string;
+  category: "login" | "card" | "note" | string;
   is_favorite: boolean;
   fields: CustomField[];
   notes?: string;
@@ -26,7 +26,7 @@ export interface VaultEntry {
 export interface VaultEntryHeader {
   id: string;
   title: string;
-  category: "login" | "card" | "note" | "custom" | string;
+  category: "login" | "card" | "note" | string;
   is_favorite: boolean;
   updated_at: number; // UTC Unix timestamp in seconds
 }
@@ -34,4 +34,10 @@ export interface VaultEntryHeader {
 export interface VaultStatus {
   is_initialized: boolean;
   is_unlocked: boolean;
+}
+
+export interface CustomCategory {
+  id: string;
+  name: string;
+  created_at: number;
 }

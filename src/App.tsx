@@ -1,66 +1,114 @@
 // ============================================================================
 // File: App.tsx
 // Description: Central application coordinator orchestrating lifecycle views
-//              (Setup, Lock, Dashboard), clipboard feedback, and background activity sync.
+//              (Setup, Lock, DesktopShell, MobileShell), shortcuts, and modals.
 // ============================================================================
 
-import { useState } from "react";
-import { VaultEntry } from "./types";
+import { useState, useRef, useEffect, useCallback } from "react";
+import { CustomCategory, VaultEntry } from "./types";
 import { useVault } from "./hooks/useVault";
 import { useEntries } from "./hooks/useEntries";
 import { useSecureClipboard } from "./hooks/useSecureClipboard";
 import { useActivityTracker } from "./hooks/useActivityTracker";
+import { useTheme } from "./hooks/useTheme";
+import { useResponsiveLayout } from "./hooks/useResponsiveLayout";
+import { useSpotlight } from "./hooks/useSpotlight";
+import { useMobileShellEffects } from "./hooks/useMobileShellEffects";
+import { useI18n } from "./i18n";
 
 import { SetupScreen } from "./components/auth/SetupScreen";
 import { LockScreen } from "./components/auth/LockScreen";
-import { Sidebar } from "./components/dashboard/Sidebar";
-import { EntryList } from "./components/dashboard/EntryList";
-import { EntryDetail } from "./components/dashboard/EntryDetail";
-import { EntryFormModal } from "./components/dashboard/EntryFormModal";
+import { CreateCategoryModal } from "./components/dashboard/CreateCategoryModal";
 import { PasswordGeneratorModal } from "./components/generator/PasswordGeneratorModal";
+import { TitleBar } from "./components/common/TitleBar";
 import { Toast } from "./components/common/Toast";
 import { Modal } from "./components/common/Modal";
 import { Button } from "./components/common/Button";
+import { DesktopShell } from "./components/layout/DesktopShell";
+import { MobileShell } from "./components/layout/MobileShell";
+import { MobileTab } from "./components/mobile/BottomNav";
+import {
+  DevScreenSwitcher,
+  DevScreenTarget,
+} from "./components/dev/DevScreenSwitcher";
 
-// ----------------------------------------------------------------------------
-// 1. App
-// - Top-level coordinator routing lifecycle states and bridging security hooks.
-//
-// Args:
-//   - None.
-//
-// Return:
-//   - JSX.Element: Root application interface tree.
-// ----------------------------------------------------------------------------
+const DEV_SCREENS: readonly DevScreenTarget[] = [
+  "setup",
+  "lock",
+  "vault",
+  "settings",
+  "generator",
+  "new-item",
+  "new-category",
+];
+
+function getInitialDevScreen(): DevScreenTarget | null {
+  if (!import.meta.env.DEV || typeof window === "undefined") return null;
+  const param = new URLSearchParams(window.location.search).get("screen");
+  return param && (DEV_SCREENS as readonly string[]).includes(param)
+    ? (param as DevScreenTarget)
+    : null;
+}
+
 export function App() {
-  // Step 1. Initialize lifecycle and session hooks
-  const { status, isLoading: isVaultLoading, initialize, unlock, lock } = useVault();
-  const isUnlocked = Boolean(status?.is_initialized && status?.is_unlocked);
+  const { t } = useI18n();
+  const { theme, setTheme } = useTheme();
+  const { isMobile } = useResponsiveLayout();
+  useSpotlight();
+  const [mobileTab, setMobileTab] = useState<MobileTab>("vault");
+  const [devScreen, setDevScreen] = useState<DevScreenTarget | null>(
+    getInitialDevScreen
+  );
 
-  // Step 2. Attach throttled activity listener for auto-lock reset
+  const {
+    status,
+    isLoading: isVaultLoading,
+    error: vaultError,
+    initialize,
+    unlock,
+    lock,
+    refreshStatus,
+  } = useVault();
+  const effectiveStatus =
+    import.meta.env.DEV && devScreen !== null
+      ? devScreen === "setup"
+        ? { is_initialized: false, is_unlocked: false }
+        : devScreen === "lock"
+        ? { is_initialized: true, is_unlocked: false }
+        : { is_initialized: true, is_unlocked: true }
+      : status;
+  const isUnlocked = Boolean(
+    effectiveStatus?.is_initialized && effectiveStatus?.is_unlocked
+  );
+
   useActivityTracker(isUnlocked);
+  const { copiedFieldId, copiedMessage, copyToClipboard, clearSensitiveClipboard } =
+    useSecureClipboard();
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Step 3. Secure clipboard hook with 30s auto-clear & mobile resume detection
-  const { copiedFieldId, copiedMessage, copyToClipboard } = useSecureClipboard();
-
-  // Step 4. Initialize entries management state
   const {
     headers,
+    customCategories,
+    counts,
     selectedEntry,
     selectedId,
     selectedCategory,
     searchQuery,
     isLoading: isListLoading,
     isDetailLoading,
+    error: entriesError,
     setSelectedCategory,
     setSearchQuery,
     selectEntryById,
     saveEntry,
     removeEntry,
     toggleEntryFavorite,
+    addCategory,
+    removeCategory,
   } = useEntries(isUnlocked);
 
-  // Modal Dialog States
+  // View & Modal Dialog States
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<VaultEntry | null>(null);
 
@@ -72,29 +120,108 @@ export function App() {
   } | null>(null);
 
   const [deleteCandidateId, setDeleteCandidateId] = useState<string | null>(null);
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [deleteCategoryCandidate, setDeleteCategoryCandidate] =
+    useState<CustomCategory | null>(null);
 
-  // --------------------------------------------------------------------------
-  // Modal Trigger Handlers
-  // --------------------------------------------------------------------------
+  // Global Keyboard Shortcuts (Desktop environment)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const isCtrl = e.ctrlKey || e.metaKey;
+      if (!isCtrl) return;
+
+      if (e.key === "f" || e.key === "F") {
+        e.preventDefault();
+        if (isUnlocked) {
+          setIsSettingsOpen(false);
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }
+      } else if (e.key === "n" || e.key === "N") {
+        e.preventDefault();
+        if (isUnlocked) {
+          setIsSettingsOpen(false);
+          handleAddNew();
+        }
+      } else if (e.key === "l" || e.key === "L") {
+        e.preventDefault();
+        if (isUnlocked) {
+          lock();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isUnlocked, lock]);
+
+  // Clear transient modal/form states and sensitive clipboard when vault locks
+  useEffect(() => {
+    if (!isUnlocked) {
+      setIsSettingsOpen(false);
+      setIsFormOpen(false);
+      setEditingEntry(null);
+      setIsGeneratorOpen(false);
+      setTargetFieldForGen(null);
+      setGeneratedPasswordPayload(null);
+      setDeleteCandidateId(null);
+      setIsCategoryModalOpen(false);
+      setDeleteCategoryCandidate(null);
+      void clearSensitiveClipboard();
+    }
+  }, [isUnlocked, clearSensitiveClipboard]);
+
+  const handleSelectCategory = (cat: string) => {
+    setIsSettingsOpen(false);
+    setSelectedCategory(cat);
+  };
+
+  const handleSelectEntry = (id: string) => {
+    setIsSettingsOpen(false);
+    void selectEntryById(id);
+  };
+
   const handleAddNew = () => {
     setEditingEntry(null);
+    setGeneratedPasswordPayload(null);
     setIsFormOpen(true);
   };
 
   const handleEdit = (entry: VaultEntry) => {
     setEditingEntry(entry);
+    setGeneratedPasswordPayload(null);
     setIsFormOpen(true);
   };
+
+  const handleCloseForm = () => {
+    setIsFormOpen(false);
+    setEditingEntry(null);
+    setGeneratedPasswordPayload(null);
+    setTargetFieldForGen(null);
+  };
+
+  const handleConsumeGeneratedPassword = useCallback(() => {
+    setGeneratedPasswordPayload(null);
+  }, []);
 
   const handleOpenGeneratorForField = (fieldId: string) => {
     setTargetFieldForGen(fieldId);
     setIsGeneratorOpen(true);
   };
 
-  const handleApplyGeneratedPassword = (password: string) => {
+  const handleOpenStandaloneGenerator = () => {
+    setTargetFieldForGen(null);
+    setIsGeneratorOpen(true);
+  };
+
+  const handleApplyGeneratedPassword = (pwd: string) => {
     if (targetFieldForGen) {
-      setGeneratedPasswordPayload({ fieldId: targetFieldForGen, value: password });
+      setGeneratedPasswordPayload({
+        fieldId: targetFieldForGen,
+        value: pwd,
+      });
       setTargetFieldForGen(null);
+      setIsGeneratorOpen(false);
     }
   };
 
@@ -105,80 +232,196 @@ export function App() {
     }
   };
 
-  // --------------------------------------------------------------------------
+  const confirmDeleteCategory = async () => {
+    if (deleteCategoryCandidate) {
+      await removeCategory(deleteCategoryCandidate.id);
+      setDeleteCategoryCandidate(null);
+    }
+  };
+
+  const syncDevSubView = useCallback(
+    (target: DevScreenTarget | null) => {
+      if (!import.meta.env.DEV) return;
+      if (target === "vault") {
+        setIsSettingsOpen(false);
+        setIsFormOpen(false);
+        setIsGeneratorOpen(false);
+        setIsCategoryModalOpen(false);
+        void selectEntryById(null);
+        setMobileTab("vault");
+      } else if (target === "settings") {
+        setIsFormOpen(false);
+        setIsGeneratorOpen(false);
+        setIsCategoryModalOpen(false);
+        setIsSettingsOpen(true);
+        setMobileTab("settings");
+      } else if (target === "generator") {
+        setIsFormOpen(false);
+        setIsCategoryModalOpen(false);
+        setTargetFieldForGen(null);
+        setIsGeneratorOpen(true);
+        setMobileTab("generator");
+      } else if (target === "new-item") {
+        setIsSettingsOpen(false);
+        setIsGeneratorOpen(false);
+        setIsCategoryModalOpen(false);
+        setEditingEntry(null);
+        setIsFormOpen(true);
+        setMobileTab("vault");
+      } else if (target === "new-category") {
+        setIsFormOpen(false);
+        setIsGeneratorOpen(false);
+        setIsCategoryModalOpen(true);
+        setMobileTab("vault");
+      } else {
+        setIsSettingsOpen(false);
+        setIsFormOpen(false);
+        setIsGeneratorOpen(false);
+        setIsCategoryModalOpen(false);
+      }
+    },
+    [selectEntryById]
+  );
+
+  const applyDevScreen = useCallback(
+    (target: DevScreenTarget | null) => {
+      if (!import.meta.env.DEV) return;
+      setDevScreen(target);
+      syncDevSubView(target);
+      if (typeof window !== "undefined") {
+        const url = new URL(window.location.href);
+        if (target) {
+          url.searchParams.set("screen", target);
+        } else {
+          url.searchParams.delete("screen");
+        }
+        window.history.replaceState({}, "", url.toString());
+      }
+    },
+    [syncDevSubView]
+  );
+
+  useEffect(() => {
+    if (import.meta.env.DEV && devScreen) {
+      syncDevSubView(devScreen);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useMobileShellEffects(isMobile, () => {
+    if (deleteCategoryCandidate) {
+      setDeleteCategoryCandidate(null);
+      return true;
+    }
+    if (deleteCandidateId) {
+      setDeleteCandidateId(null);
+      return true;
+    }
+    if (isCategoryModalOpen) {
+      setIsCategoryModalOpen(false);
+      return true;
+    }
+    if (isGeneratorOpen) {
+      setIsGeneratorOpen(false);
+      setTargetFieldForGen(null);
+      return true;
+    }
+    if (isFormOpen) {
+      handleCloseForm();
+      return true;
+    }
+    if (isMobile && selectedEntry) {
+      void selectEntryById(null);
+      return true;
+    }
+    if (isMobile && mobileTab !== "vault") {
+      setMobileTab("vault");
+      return true;
+    }
+    return false;
+  });
+
+  const handleSetupInitialize = async (masterPassword: string) => {
+    const ok = await initialize(masterPassword);
+    if (ok && import.meta.env.DEV && devScreen !== null) {
+      applyDevScreen(null);
+    }
+    return ok;
+  };
+
+  const handleLockUnlock = async (masterPassword: string) => {
+    const ok = await unlock(masterPassword);
+    if (ok && import.meta.env.DEV && devScreen !== null) {
+      applyDevScreen(null);
+    }
+    return ok;
+  };
+
+  const devSwitcher = import.meta.env.DEV ? (
+    <DevScreenSwitcher activeScreen={devScreen} onSelect={applyDevScreen} />
+  ) : null;
+
   // Early Render: Loading State
-  // --------------------------------------------------------------------------
-  if (isVaultLoading && !status) {
+  if ((!import.meta.env.DEV || devScreen === null) && isVaultLoading && !effectiveStatus) {
     return (
-      <div className="min-h-screen w-full flex items-center justify-center bg-zinc-950 text-zinc-400 text-xs">
-        Initializing secure environment...
+      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobile ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
+        {!isMobile && <TitleBar />}
+        <div className="flex-1 flex items-center justify-center text-zinc-500 dark:text-zinc-400 text-xs">
+          {t("app.initializing")}
+        </div>
+        {devSwitcher}
       </div>
     );
   }
 
-  // --------------------------------------------------------------------------
+  // Early Render: Vault Status Load Error (never misroute to SetupScreen)
+  if ((!import.meta.env.DEV || devScreen === null) && !effectiveStatus && vaultError) {
+    return (
+      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 ${isMobile ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
+        {!isMobile && <TitleBar />}
+        <div className="flex-1 flex flex-col items-center justify-center gap-4 p-6 text-center">
+          <div className="max-w-sm rounded-2xl border border-rose-500/20 bg-rose-500/10 p-4 text-xs text-rose-600 dark:text-rose-400">
+            <p className="font-semibold mb-1">{t("app.storageErrorTitle")}</p>
+            <p className="opacity-90 break-words">{vaultError}</p>
+          </div>
+          <Button variant="primary" size="sm" onClick={() => void refreshStatus()} isLoading={isVaultLoading}>
+            {t("app.retry")}
+          </Button>
+        </div>
+        {devSwitcher}
+      </div>
+    );
+  }
+
   // Lifecycle Router: Uninitialized -> Setup Screen
-  // --------------------------------------------------------------------------
-  if (!status?.is_initialized) {
-    return <SetupScreen onInitialize={initialize} isLoading={isVaultLoading} />;
+  if (!effectiveStatus?.is_initialized) {
+    return (
+      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobile ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
+        {!isMobile && <TitleBar />}
+        <div className="flex-1 overflow-auto">
+          <SetupScreen onInitialize={handleSetupInitialize} isLoading={isVaultLoading} />
+        </div>
+        {devSwitcher}
+      </div>
+    );
   }
 
-  // --------------------------------------------------------------------------
   // Lifecycle Router: Locked -> Lock Screen
-  // --------------------------------------------------------------------------
-  if (!status?.is_unlocked) {
-    return <LockScreen onUnlock={unlock} isLoading={isVaultLoading} />;
+  if (!effectiveStatus?.is_unlocked) {
+    return (
+      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobile ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
+        {!isMobile && <TitleBar />}
+        <div className="flex-1 overflow-auto">
+          <LockScreen onUnlock={handleLockUnlock} isLoading={isVaultLoading} />
+        </div>
+        {devSwitcher}
+      </div>
+    );
   }
 
-  // --------------------------------------------------------------------------
-  // Lifecycle Router: Unlocked -> Dashboard Viewport
-  // --------------------------------------------------------------------------
-  return (
-    <div className="flex h-screen w-screen overflow-hidden bg-zinc-950 text-zinc-100 font-sans">
-      {/* Column 1: Navigation Sidebar */}
-      <Sidebar
-        selectedCategory={selectedCategory}
-        onSelectCategory={setSelectedCategory}
-        onOpenGenerator={() => {
-          setTargetFieldForGen(null);
-          setIsGeneratorOpen(true);
-        }}
-        onLock={lock}
-      />
-
-      {/* Column 2: Search & Item Header List */}
-      <EntryList
-        headers={headers}
-        selectedId={selectedId}
-        onSelectId={selectEntryById}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        onAddNew={handleAddNew}
-        isLoading={isListLoading}
-      />
-
-      {/* Column 3: Decrypted Detail Inspector Pane */}
-      <EntryDetail
-        entry={selectedEntry}
-        isLoading={isDetailLoading}
-        onEdit={handleEdit}
-        onDelete={(id) => setDeleteCandidateId(id)}
-        onToggleFavorite={toggleEntryFavorite}
-        onCopy={copyToClipboard}
-        copiedFieldId={copiedFieldId}
-      />
-
-      {/* Item Form Modal (Create / Edit) */}
-      <EntryFormModal
-        isOpen={isFormOpen}
-        onClose={() => setIsFormOpen(false)}
-        onSave={saveEntry}
-        initialEntry={editingEntry}
-        onOpenGeneratorForField={handleOpenGeneratorForField}
-        generatedPassword={generatedPasswordPayload}
-      />
-
-      {/* Standalone Password Generator Modal */}
+  // Shared overlays rendered once across both Mobile and Desktop shells
+  const sharedOverlays = (
+    <>
       <PasswordGeneratorModal
         isOpen={isGeneratorOpen}
         onClose={() => {
@@ -189,34 +432,149 @@ export function App() {
         onCopy={copyToClipboard}
       />
 
-      {/* Delete Confirmation Modal */}
+      <CreateCategoryModal
+        isOpen={isCategoryModalOpen}
+        onClose={() => setIsCategoryModalOpen(false)}
+        existingNames={customCategories.map((c) => c.name)}
+        onCreateCategory={addCategory}
+        onCreated={(created) => handleSelectCategory(created.name)}
+      />
+
       <Modal
         isOpen={Boolean(deleteCandidateId)}
         onClose={() => setDeleteCandidateId(null)}
-        title="Delete Vault Item"
+        title={t("delete.title")}
         maxWidth="sm"
       >
         <div className="flex flex-col gap-4 text-left">
-          <p className="text-xs text-zinc-300">
-            Are you sure you want to permanently delete this item? This action cannot be undone.
+          <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+            {t("delete.confirm")}
           </p>
           <div className="flex justify-end gap-2 pt-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setDeleteCandidateId(null)}
-            >
-              Cancel
+            <Button variant="secondary" size="sm" onClick={() => setDeleteCandidateId(null)}>
+              {t("common.cancel")}
             </Button>
             <Button variant="danger" size="sm" onClick={confirmDelete}>
-              Delete Item
+              {t("delete.submit")}
             </Button>
           </div>
         </div>
       </Modal>
 
-      {/* Global Feedback Toast */}
-      <Toast message={copiedMessage} />
+      <Modal
+        isOpen={Boolean(deleteCategoryCandidate)}
+        onClose={() => setDeleteCategoryCandidate(null)}
+        title={t("cat.deleteTitle")}
+        maxWidth="sm"
+      >
+        <div className="flex flex-col gap-4 text-left">
+          <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+            {t("cat.deleteConfirm", { name: deleteCategoryCandidate?.name ?? "" })}
+          </p>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setDeleteCategoryCandidate(null)}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button variant="danger" size="sm" onClick={confirmDeleteCategory}>
+              {t("cat.deleteBtn")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </>
+  );
+
+  return (
+    <div className="flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans transition-colors duration-150">
+      {isMobile ? (
+        <MobileShell
+          theme={theme}
+          onThemeChange={setTheme}
+          mobileTab={mobileTab}
+          onMobileTabChange={setMobileTab}
+          isFormOpen={isFormOpen}
+          editingEntry={editingEntry}
+          onCloseForm={handleCloseForm}
+          onSaveEntry={saveEntry}
+          onOpenGeneratorForField={handleOpenGeneratorForField}
+          generatedPassword={generatedPasswordPayload}
+          onConsumeGeneratedPassword={handleConsumeGeneratedPassword}
+          selectedEntry={selectedEntry}
+          selectedId={selectedId}
+          isDetailLoading={isDetailLoading}
+          onClearSelectedEntry={() => void selectEntryById(null)}
+          onSelectEntry={handleSelectEntry}
+          onEdit={handleEdit}
+          onDeleteEntry={(id) => setDeleteCandidateId(id)}
+          onToggleFavorite={toggleEntryFavorite}
+          onCopy={copyToClipboard}
+          copiedFieldId={copiedFieldId}
+          onAddNew={handleAddNew}
+          onOpenGenerator={handleOpenStandaloneGenerator}
+          headers={headers}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          isListLoading={isListLoading}
+          searchInputRef={searchInputRef}
+          selectedCategory={selectedCategory}
+          onSelectCategory={handleSelectCategory}
+          customCategories={customCategories}
+          onOpenCreateCategory={() => setIsCategoryModalOpen(true)}
+          onDeleteCategory={(cat) => setDeleteCategoryCandidate(cat)}
+          counts={counts}
+          onLock={lock}
+          sharedOverlays={sharedOverlays}
+        />
+      ) : (
+        <DesktopShell
+          theme={theme}
+          onThemeChange={setTheme}
+          selectedCategory={selectedCategory}
+          onSelectCategory={handleSelectCategory}
+          customCategories={customCategories}
+          onOpenCreateCategory={() => setIsCategoryModalOpen(true)}
+          onDeleteCategory={(cat) => setDeleteCategoryCandidate(cat)}
+          onOpenGenerator={handleOpenStandaloneGenerator}
+          isSettingsOpen={isSettingsOpen}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onCloseSettings={() => setIsSettingsOpen(false)}
+          onLock={lock}
+          counts={counts}
+          headers={headers}
+          selectedId={selectedId}
+          selectedEntry={selectedEntry}
+          onSelectEntry={handleSelectEntry}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          isListLoading={isListLoading}
+          isDetailLoading={isDetailLoading}
+          searchInputRef={searchInputRef}
+          onAddNew={handleAddNew}
+          onEdit={handleEdit}
+          onDeleteEntry={(id) => setDeleteCandidateId(id)}
+          onToggleFavorite={toggleEntryFavorite}
+          onCopy={copyToClipboard}
+          copiedFieldId={copiedFieldId}
+          isFormOpen={isFormOpen}
+          editingEntry={editingEntry}
+          onCloseForm={handleCloseForm}
+          onSaveEntry={saveEntry}
+          onOpenGeneratorForField={handleOpenGeneratorForField}
+          generatedPassword={generatedPasswordPayload}
+          onConsumeGeneratedPassword={handleConsumeGeneratedPassword}
+          sharedOverlays={sharedOverlays}
+        />
+      )}
+
+      <Toast
+        message={copiedMessage ?? entriesError}
+        type={copiedMessage ? "info" : "error"}
+      />
+      {devSwitcher}
     </div>
   );
 }

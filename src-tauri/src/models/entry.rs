@@ -114,3 +114,11 @@ pub struct VaultStatus {
     pub is_initialized: bool,
     pub is_unlocked: bool,
 }
+
+/// User-defined vault category stored locally in SQLite.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomCategory {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+}

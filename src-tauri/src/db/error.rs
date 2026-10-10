@@ -28,4 +28,10 @@ pub enum DbError {
 
     #[error("Vault entry with id '{0}' was not found.")]
     EntryNotFound(String),
+
+    #[error("Invalid category name: {0}")]
+    InvalidCategoryName(String),
+
+    #[error("Category '{0}' already exists.")]
+    CategoryAlreadyExists(String),
 }

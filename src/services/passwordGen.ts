@@ -14,9 +14,10 @@ export interface GeneratorOptions {
 
 export interface StrengthResult {
   entropy: number;
-  score: 0 | 1 | 2 | 3 | 4; // 0: Very Weak, 1: Weak, 2: Fair, 3: Strong, 4: Very Strong
+  score: 0 | 1 | 2 | 3 | 4; // 0: Empty, 1: Weak, 2: Fair, 3: Strong, 4: Very Strong
   label: string;
   colorClass: string;
+  badgeClass: string;
 }
 
 const CHAR_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -120,7 +121,13 @@ export function generatePassword(options: GeneratorOptions): string {
 // ----------------------------------------------------------------------------
 export function calculatePasswordStrength(password: string): StrengthResult {
   if (!password) {
-    return { entropy: 0, score: 0, label: "Empty", colorClass: "bg-zinc-600" };
+    return {
+      entropy: 0,
+      score: 0,
+      label: "Empty",
+      colorClass: "bg-zinc-600",
+      badgeClass: "text-zinc-500 bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700",
+    };
   }
 
   // Step 1. Determine size of character pool (R)
@@ -137,14 +144,44 @@ export function calculatePasswordStrength(password: string): StrengthResult {
 
   // Step 3. Map entropy to security tiers
   if (entropy < 36) {
-    return { entropy, score: 1, label: "Very Weak", colorClass: "bg-red-500" };
+    return {
+      entropy,
+      score: 1,
+      label: "Very Weak",
+      colorClass: "bg-rose-500",
+      badgeClass: "text-rose-600 dark:text-rose-400 bg-rose-500/10 border-rose-500/20",
+    };
   } else if (entropy < 50) {
-    return { entropy, score: 2, label: "Weak", colorClass: "bg-orange-500" };
+    return {
+      entropy,
+      score: 1,
+      label: "Weak",
+      colorClass: "bg-orange-500",
+      badgeClass: "text-orange-600 dark:text-orange-400 bg-orange-500/10 border-orange-500/20",
+    };
   } else if (entropy < 65) {
-    return { entropy, score: 2, label: "Fair", colorClass: "bg-yellow-500" };
+    return {
+      entropy,
+      score: 2,
+      label: "Fair",
+      colorClass: "bg-amber-500",
+      badgeClass: "text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/20",
+    };
   } else if (entropy < 80) {
-    return { entropy, score: 3, label: "Strong", colorClass: "bg-emerald-500" };
+    return {
+      entropy,
+      score: 3,
+      label: "Strong",
+      colorClass: "bg-emerald-500",
+      badgeClass: "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
+    };
   } else {
-    return { entropy, score: 4, label: "Very Strong", colorClass: "bg-cyan-500" };
+    return {
+      entropy,
+      score: 4,
+      label: "Very Strong",
+      colorClass: "bg-cyan-500",
+      badgeClass: "text-cyan-600 dark:text-cyan-400 bg-cyan-500/10 border-cyan-500/20",
+    };
   }
 }

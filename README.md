@@ -1,5 +1,5 @@
-# 🛡️ BigKey
-### One Key for All — Zero-Knowledge & Local-First Password Manager
+# 🛡️ PassVisor
+### Keep Every Key Safe — Zero-Knowledge & Local-First Password Manager
 
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2.x-24C8DB?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Rust](https://img.shields.io/badge/Rust-2021_Edition-DEA584?style=for-the-badge&logo=rust&logoColor=black)](https://www.rust-lang.org/)
@@ -7,7 +7,7 @@
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4.x-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg?style=for-the-badge)](LICENSE)
 
-*BigKey is an ultra-fast, offline-first, and uncompromisingly secure password manager engineered with Rust and Tauri v2.*
+*PassVisor is an ultra-fast, offline-first, and uncompromisingly secure password manager engineered with Rust and Tauri v2.*
 
 </div>
 
@@ -29,7 +29,7 @@
 
 ```
 +-------------------------------------------------------------+
-|                     BigKey Frontend                         |
+|                    PassVisor Frontend                       |
 |          (React 19 + TypeScript + Tailwind CSS v4)          |
 +-------------------------------------------------------------+
                               │
@@ -59,7 +59,7 @@
 | **Key Derivation** | Argon2id (RFC 9106) | GPU-resistant password hashing |
 | **Cipher** | XChaCha20-Poly1305 | Authenticated encryption with associated data |
 | **RAM Security** | `zeroize` | Automated zero-wipe on memory drop |
-| **Database** | SQLite / SQLCipher | High-performance local indexed encrypted database |
+| **Database** | SQLite | High-performance local indexed storage; entry fields & notes encrypted with XChaCha20-Poly1305 |
 | **Frontend UI** | React 19 + TypeScript | Component-based modern UI |
 | **Styling** | Tailwind CSS v4 + Lucide | Minimalist dark-themed design system |
 
@@ -79,13 +79,17 @@ Make sure the following tools are installed on your workstation:
 
 ```bash
 # Clone the repository
-git clone https://github.com/MinkWungNe/BigKey.git
-cd BigKey
+git clone https://github.com/MinkWungNe/PassVisor.git
+cd PassVisor
 
 # Install frontend dependencies
 npm install
 
-# Run the desktop app in development mode
+# Option A: Fast Web UI Preview (No Rust required - Recommended for UI/UX contributors)
+npm run dev
+# Opens at http://localhost:1420 with built-in mock storage & hot-reload
+
+# Option B: Full Desktop App in development mode (Requires Rust toolchain)
 npm run tauri dev
 ```
 
