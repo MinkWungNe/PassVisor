@@ -35,3 +35,9 @@ export interface VaultStatus {
   is_initialized: boolean;
   is_unlocked: boolean;
 }
+
+export interface CustomCategory {
+  id: string;
+  name: string;
+  created_at: number;
+}

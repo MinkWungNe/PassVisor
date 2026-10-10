@@ -1,10 +1,13 @@
 // ============================================================================
 // File: EntryDetail.tsx
-// Description: Decrypted entry inspection pane featuring hidden passwords,
-//              visibility toggle, 1-click secure copy with auto-clear, and edit triggers.
+// Description: Decrypted entry inspection pane featuring a Hero Identity Header,
+//              Unified Seamless Field List, automated password strength analysis,
+//              1-click secure copy with feedback, and tactile obsidian elevation.
 // ============================================================================
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { Tooltip } from "../common/Tooltip";
 import {
   Copy,
   Check,
@@ -16,9 +19,19 @@ import {
   ExternalLink,
   Shield,
   Clock,
+  Plus,
+  Sparkles,
+  Globe,
+  User,
+  Hash,
+  Lock,
 } from "lucide-react";
-import { VaultEntry } from "../../types";
-import { Button } from "../common/Button";
+import { VaultEntry, CustomField } from "../../types";
+import { EntryDetailSkeleton } from "../common/Skeleton";
+import { getCategoryIcon } from "../common/categoryIcon";
+import { calculatePasswordStrength } from "../../services/passwordGen";
+import { isTauri } from "../../services/tauriApi";
+import { useI18n } from "../../i18n";
 
 export interface EntryDetailProps {
   entry: VaultEntry | null;
@@ -28,23 +41,44 @@ export interface EntryDetailProps {
   onToggleFavorite: (id: string) => void;
   onCopy: (text: string, fieldId?: string, isSensitive?: boolean) => void;
   copiedFieldId: string | null;
+  onAddNew?: () => void;
+  onOpenGenerator?: () => void;
+}
+
+export function parseSafeHttpUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+  const candidate = hasScheme ? trimmed : `https://${trimmed}`;
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 // ----------------------------------------------------------------------------
-// 1. EntryDetail
-// - Decrypts and displays complete entry details with secure conceal/copy actions.
-//
-// Args:
-//   - entry: Decrypted VaultEntry instance or null if no item selected.
-//   - isLoading: Flag reflecting database decryption work.
-//   - onEdit: Callback initiating edit mode.
-//   - onDelete: Callback prompting item deletion.
-//   - onToggleFavorite: Callback toggling favorite flag.
-//   - onCopy: Secure clipboard handler function.
-//   - copiedFieldId: Active copied field identifier.
-//
-// Return:
-//   - JSX.Element: Detailed view pane.
+// Helper: Field Semantic Icon Mapper
+// ----------------------------------------------------------------------------
+function getFieldIcon(field: CustomField, size = 14) {
+  if (field.field_type === "url") return <Globe size={size} />;
+  if (field.field_type === "concealed") return <Lock size={size} />;
+
+  const lbl = field.label.toLowerCase();
+  if (lbl.includes("user") || lbl.includes("email") || lbl.includes("login") || lbl.includes("account")) {
+    return <User size={size} />;
+  }
+  return <Hash size={size} />;
+}
+
+// ----------------------------------------------------------------------------
+// 1. EntryDetail Component
 // ----------------------------------------------------------------------------
 export const EntryDetail: React.FC<EntryDetailProps> = ({
   entry,
@@ -54,170 +88,354 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
   onToggleFavorite,
   onCopy,
   copiedFieldId,
+  onAddNew,
+  onOpenGenerator,
 }) => {
+  const { t } = useI18n();
   const [revealedFields, setRevealedFields] = useState<Record<string, boolean>>({});
+  const [copiedNotes, setCopiedNotes] = useState(false);
+
+  useEffect(() => {
+    setRevealedFields({});
+    setCopiedNotes(false);
+  }, [entry?.id]);
 
   const toggleReveal = (fieldId: string) => {
     setRevealedFields((prev) => ({ ...prev, [fieldId]: !prev[fieldId] }));
+  };
+
+  const handleCopyNotes = (notesText: string) => {
+    onCopy(notesText, "entry_notes", true);
+    setCopiedNotes(true);
+    setTimeout(() => setCopiedNotes(false), 2000);
+  };
+
+  const handleOpenExternalUrl = async (safeUrl: string) => {
+    try {
+      if (isTauri()) {
+        await openUrl(safeUrl);
+      } else {
+        window.open(safeUrl, "_blank", "noopener,noreferrer");
+      }
+    } catch (err) {
+      console.error("Failed to open external URL:", err);
+    }
   };
 
   const formatDate = (timestampSec: number) => {
     return new Date(timestampSec * 1000).toLocaleString();
   };
 
+  const strengthLabelKey = (label: string) => {
+    switch (label) {
+      case "Very Weak":
+        return t("strength.veryWeak");
+      case "Weak":
+        return t("strength.weak");
+      case "Fair":
+        return t("strength.fair");
+      case "Strong":
+        return t("strength.strong");
+      case "Very Strong":
+        return t("strength.veryStrong");
+      default:
+        return t("strength.empty");
+    }
+  };
+
   if (isLoading) {
-    return (
-      <div className="flex-1 flex items-center justify-center bg-zinc-950 text-zinc-500 text-xs">
-        Decrypting item in memory...
-      </div>
-    );
+    return <EntryDetailSkeleton />;
   }
 
+  // --------------------------------------------------------------------------
+  // Empty State: No Entry Selected
+  // --------------------------------------------------------------------------
   if (!entry) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center bg-zinc-950 text-zinc-500 p-8 text-center select-none">
-        <div className="w-16 h-16 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-600 mb-3">
+      <div className="flex-1 flex flex-col items-center justify-center bg-zinc-50/60 dark:bg-zinc-950 text-zinc-500 p-8 text-center select-none transition-colors duration-150">
+        <div className="w-16 h-16 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center text-zinc-400 dark:text-zinc-500 mb-4 shadow-sm dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
           <Shield size={28} />
         </div>
-        <p className="text-sm font-medium text-zinc-400">No Item Selected</p>
-        <p className="text-xs text-zinc-600 mt-1 max-w-xs">
-          Select an item from the list to view decrypted details or create a new entry.
+        <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{t("detail.emptyTitle")}</p>
+        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-xs leading-relaxed">
+          {t("detail.emptySubtitle")}
         </p>
+
+        {/* Keyboard shortcut hint badges */}
+        <div className="flex items-center gap-2 mt-4 text-[11px] font-mono text-zinc-400 dark:text-zinc-500">
+          <span className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+            {t("detail.shortcutNew")}
+          </span>
+          <span className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+            {t("detail.shortcutSearch")}
+          </span>
+        </div>
+
+        {(onAddNew || onOpenGenerator) && (
+          <div className="flex items-center gap-2.5 mt-6">
+            {onAddNew && (
+              <button
+                type="button"
+                onClick={onAddNew}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-950 shadow-xs transition-all duration-150 cursor-pointer active:scale-95"
+              >
+                <Plus size={14} />
+                <span>{t("list.newItem")}</span>
+              </button>
+            )}
+            {onOpenGenerator && (
+              <button
+                type="button"
+                onClick={onOpenGenerator}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-50 dark:hover:bg-zinc-800/80 shadow-xs transition-all duration-150 cursor-pointer active:scale-95"
+              >
+                <Sparkles size={14} />
+                <span>{t("gen.title")}</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     );
   }
 
+  // --------------------------------------------------------------------------
+  // Main View: Selected Entry Details
+  // --------------------------------------------------------------------------
   return (
-    <div className="flex-1 bg-zinc-950 flex flex-col h-full overflow-y-auto text-left select-text">
-      {/* Detail Header */}
-      <div className="p-6 border-b border-zinc-800/80 flex items-center justify-between">
-        <div className="flex items-center gap-4 min-w-0">
-          <div className="flex flex-col min-w-0">
-            <h2 className="text-xl font-bold text-white tracking-tight truncate">
-              {entry.title}
-            </h2>
-            <div className="flex items-center gap-2 mt-1">
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-blue-600/20 text-blue-400 border border-blue-500/30 uppercase tracking-wider">
-                {entry.category}
-              </span>
-              <span className="text-xs text-zinc-500 flex items-center gap-1">
-                <Clock size={12} />
-                Updated {formatDate(entry.updated_at)}
-              </span>
+    <div className="flex-1 bg-zinc-50/60 dark:bg-zinc-950 flex flex-col h-full overflow-y-auto text-left select-text transition-colors duration-150">
+      {/* 1. Hero Identity Header */}
+      <div className="p-4 sm:p-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex flex-col gap-4">
+        <div className="flex items-start justify-between gap-4">
+          {/* Identity Icon & Title Group */}
+          <div className="flex items-start gap-3.5 min-w-0 flex-1">
+            <div className="w-11 h-11 rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/90 dark:border-zinc-700/80 flex items-center justify-center text-zinc-700 dark:text-zinc-200 shrink-0 shadow-xs">
+              {getCategoryIcon(entry.category, 20)}
+            </div>
+            <div className="flex flex-col min-w-0 flex-1">
+              <h2 className="text-xl sm:text-2xl font-bold text-zinc-950 dark:text-white tracking-tight break-words leading-tight">
+                {entry.title}
+              </h2>
+              <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 uppercase tracking-wider">
+                  {entry.category}
+                </span>
+                <span className="text-zinc-300 dark:text-zinc-700">•</span>
+                <span className="flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                  <Clock size={11} className="shrink-0" />
+                  {t("detail.updatedAt", { date: formatDate(entry.updated_at) })}
+                </span>
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* Action Controls */}
-        <div className="flex items-center gap-2 select-none">
-          <button
-            onClick={() => onToggleFavorite(entry.id)}
-            className="p-2 rounded-xl text-zinc-400 hover:text-amber-400 hover:bg-zinc-900 transition-colors cursor-pointer"
-            title={entry.is_favorite ? "Remove from Favorites" : "Add to Favorites"}
-          >
-            <Star
-              size={18}
-              className={entry.is_favorite ? "text-amber-400 fill-amber-400" : ""}
-            />
-          </button>
-          <Button variant="secondary" size="sm" onClick={() => onEdit(entry)}>
-            <Edit3 size={14} />
-            <span>Edit</span>
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => onDelete(entry.id)} className="text-rose-400 hover:text-rose-300 hover:bg-rose-500/10">
-            <Trash2 size={14} />
-            <span>Delete</span>
-          </Button>
+          {/* Action Toolbar */}
+          <div className="flex items-center gap-1.5 select-none shrink-0">
+            <Tooltip content={entry.is_favorite ? t("detail.removeFav") : t("detail.addFav")} placement="top">
+              <button
+                type="button"
+                onClick={() => onToggleFavorite(entry.id)}
+                aria-label={entry.is_favorite ? t("detail.removeFav") : t("detail.addFav")}
+                className="p-2 rounded-xl border border-zinc-200/70 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 shadow-2xs hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                <Star
+                  size={16}
+                  className={
+                    entry.is_favorite
+                      ? "text-amber-500 dark:text-amber-400 fill-current"
+                      : ""
+                  }
+                />
+              </button>
+            </Tooltip>
+            <button
+              type="button"
+              onClick={() => onEdit(entry)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-50 dark:hover:bg-zinc-800 shadow-2xs transition-all cursor-pointer active:scale-[0.98]"
+            >
+              <Edit3 size={13} className="text-zinc-500 dark:text-zinc-400" />
+              <span>{t("detail.edit")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onDelete(entry.id)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-transparent bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-all cursor-pointer active:scale-[0.98]"
+            >
+              <Trash2 size={13} />
+              <span>{t("detail.delete")}</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Fields Container */}
-      <div className="p-6 flex flex-col gap-5 max-w-3xl">
-        {entry.fields.map((field) => {
-          const isConcealed = field.field_type === "concealed";
-          const isRevealed = revealedFields[field.id];
-          const isCopied = copiedFieldId === field.id;
-
-          return (
-            <div
-              key={field.id}
-              className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-3.5 flex flex-col gap-1.5"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-zinc-400 uppercase tracking-wider">
-                  {field.label}
-                </span>
-
-                <div className="flex items-center gap-1 select-none">
-                  {/* Conceal/Reveal Toggle */}
-                  {isConcealed && (
-                    <button
-                      type="button"
-                      onClick={() => toggleReveal(field.id)}
-                      className="p-1 rounded text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer"
-                      title={isRevealed ? "Conceal value" : "Reveal value"}
-                    >
-                      {isRevealed ? <EyeOff size={15} /> : <Eye size={15} />}
-                    </button>
-                  )}
-
-                  {/* External Link for URLs */}
-                  {field.field_type === "url" && field.value && (
-                    <a
-                      href={field.value.startsWith("http") ? field.value : `https://${field.value}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="p-1 rounded text-zinc-400 hover:text-blue-400 hover:bg-zinc-800 transition-colors"
-                      title="Open link"
-                    >
-                      <ExternalLink size={15} />
-                    </a>
-                  )}
-
-                  {/* 1-Click Copy with 30s Auto-Clear */}
-                  {field.value && (
-                    <button
-                      type="button"
-                      onClick={() => onCopy(field.value, field.id, isConcealed)}
-                      className="p-1 rounded text-zinc-400 hover:text-blue-400 hover:bg-zinc-800 transition-colors cursor-pointer flex items-center gap-1 text-xs"
-                      title="Copy to clipboard"
-                    >
-                      {isCopied ? (
-                        <>
-                          <Check size={15} className="text-emerald-400" />
-                          <span className="text-[11px] text-emerald-400">Copied</span>
-                        </>
-                      ) : (
-                        <Copy size={15} />
-                      )}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Field Value Display */}
-              <div className="font-mono text-sm text-zinc-100 break-all select-text">
-                {isConcealed && !isRevealed ? (
-                  <span className="tracking-widest text-zinc-500 font-sans">••••••••••••</span>
-                ) : (
-                  <span>{field.value || <em className="text-zinc-600 font-sans">None</em>}</span>
-                )}
-              </div>
+      {/* 2. Unified Seamless Field List Container */}
+      <div className="p-4 sm:p-6 flex flex-col gap-4 max-w-4xl">
+        {entry.fields.length > 0 && (
+          <div className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
+                {t("detail.fieldsHeading", { count: entry.fields.length })}
+              </span>
             </div>
-          );
-        })}
 
-        {/* Freeform Notes Section */}
+            <div className="flex flex-col gap-2">
+              {entry.fields.map((field) => {
+                const isConcealed = field.field_type === "concealed";
+                const isRevealed = Boolean(revealedFields[field.id]);
+                const isCopied = copiedFieldId === field.id;
+                const isUrl = field.field_type === "url";
+                const safeUrl = isUrl ? parseSafeHttpUrl(field.value) : null;
+                const strength = isConcealed && field.value ? calculatePasswordStrength(field.value) : null;
+
+                return (
+                  <div
+                    key={field.id}
+                    className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800/90 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] flex flex-col gap-2 transition-colors"
+                  >
+                    {/* Top Row: Label & Actions */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-zinc-400 dark:text-zinc-500">
+                          {getFieldIcon(field, 13)}
+                        </span>
+                        <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 truncate">
+                          {field.label}
+                        </span>
+                        {/* Password strength & length indicator */}
+                        {isConcealed && field.value && (
+                          <div className="flex items-center gap-1.5 ml-1">
+                            <span className="text-[10px] tabular-nums font-mono text-zinc-400 dark:text-zinc-500">
+                              {t("detail.charsCount", { count: field.value.length })}
+                            </span>
+                            {strength && (
+                              <span
+                                className={`text-[10px] font-semibold px-1.5 py-0.2 rounded-md border ${strength.badgeClass}`}
+                              >
+                                {strengthLabelKey(strength.label)}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Action Suite: Reveal / Open Link / Copy */}
+                      <div className="flex items-center gap-1 select-none shrink-0">
+                        {isConcealed && (
+                          <Tooltip content={isRevealed ? t("detail.conceal") : t("detail.reveal")} placement="top">
+                            <button
+                              type="button"
+                              onClick={() => toggleReveal(field.id)}
+                              aria-label={isRevealed ? t("detail.conceal") : t("detail.reveal")}
+                              className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                            >
+                              {isRevealed ? <EyeOff size={14} /> : <Eye size={14} />}
+                            </button>
+                          </Tooltip>
+                        )}
+
+                        {safeUrl && (
+                          <Tooltip content={t("detail.openLinkAria")} placement="top">
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenExternalUrl(safeUrl)}
+                              aria-label={t("detail.openLinkAria")}
+                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                            >
+                              <ExternalLink size={12} />
+                              <span className="hidden sm:inline">{t("detail.openLink")}</span>
+                            </button>
+                          </Tooltip>
+                        )}
+
+                        {field.value && (
+                          <button
+                            type="button"
+                            onClick={() => onCopy(field.value, field.id, isConcealed)}
+                            aria-label={`${t("detail.copy")} ${field.label}`}
+                            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                              isCopied
+                                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
+                                : "bg-zinc-100 dark:bg-zinc-800/80 border-zinc-200/80 dark:border-zinc-700/60 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200/80 dark:hover:bg-zinc-700/80"
+                            }`}
+                          >
+                            {isCopied ? (
+                              <>
+                                <Check size={12} className="text-emerald-600 dark:text-emerald-400" />
+                                <span className="text-[11px]">{t("detail.copied")}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={12} />
+                                <span className="text-[11px]">{t("detail.copy")}</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Bottom Row: Field Value Inset Box */}
+                    <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950/80 border border-zinc-200/60 dark:border-zinc-800/60 font-mono text-xs sm:text-sm text-zinc-900 dark:text-zinc-100 break-all select-text shadow-2xs">
+                      {isConcealed && !isRevealed ? (
+                        <span className="tracking-widest text-zinc-400 dark:text-zinc-500 font-sans">
+                          ••••••••••••••••
+                        </span>
+                      ) : (
+                        <span>
+                          {field.value || (
+                            <em className="text-zinc-400 dark:text-zinc-500 font-sans text-xs">
+                              {t("detail.none")}
+                            </em>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* 3. Secure Notes Scratchpad */}
         {entry.notes && (
-          <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-4 flex flex-col gap-2">
-            <span className="text-xs font-medium text-zinc-400 uppercase tracking-wider">
-              Notes
-            </span>
-            <div className="text-xs text-zinc-200 whitespace-pre-wrap font-sans leading-relaxed">
+          <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800/90 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] flex flex-col gap-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
+                {t("detail.notesHeading")}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleCopyNotes(entry.notes!)}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                  copiedNotes
+                    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
+                    : "bg-zinc-100 dark:bg-zinc-800/80 border-zinc-200/80 dark:border-zinc-700/60 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white"
+                }`}
+              >
+                {copiedNotes ? (
+                  <>
+                    <Check size={12} className="text-emerald-600 dark:text-emerald-400" />
+                    <span className="text-[11px]">{t("detail.copied")}</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy size={12} />
+                    <span className="text-[11px]">{t("detail.copyNotes")}</span>
+                  </>
+                )}
+              </button>
+            </div>
+            <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/80 border border-zinc-200/60 dark:border-zinc-800/60 text-xs sm:text-sm text-zinc-800 dark:text-zinc-200 whitespace-pre-wrap font-sans leading-relaxed select-text shadow-2xs">
               {entry.notes}
             </div>
           </div>
         )}
+
+        {/* 4. Entry Metadata Footer */}
+        <div className="pt-2 pb-6 px-1 flex items-center justify-end text-[10px] text-zinc-400 dark:text-zinc-500 select-none border-t border-zinc-200/60 dark:border-zinc-800/60 tabular-nums font-mono">
+          <span>{t("detail.createdAt", { date: formatDate(entry.created_at) })}</span>
+        </div>
       </div>
     </div>
   );

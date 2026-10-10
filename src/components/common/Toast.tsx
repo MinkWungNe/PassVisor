@@ -1,6 +1,6 @@
 // ============================================================================
 // File: Toast.tsx
-// Description: Lightweight notification toast for clipboard & operational feedback.
+// Description: Refined floating notification toast with glassmorphism styling.
 // ============================================================================
 
 import React from "react";
@@ -13,7 +13,7 @@ export interface ToastProps {
 
 // ----------------------------------------------------------------------------
 // 1. Toast
-// - Renders temporary floating banner at bottom-center of viewport.
+// - Renders temporary floating banner at bottom-center with glassmorphism surface.
 //
 // Args:
 //   - message: String content to display or null when idle.
@@ -26,11 +26,11 @@ export const Toast: React.FC<ToastProps> = ({ message, type = "info" }) => {
   if (!message) return null;
 
   return (
-    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-zinc-800/95 border border-zinc-700/80 shadow-xl backdrop-blur-md text-sm text-zinc-100 animate-in fade-in slide-in-from-bottom-3 duration-200">
+    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-2xl text-xs font-medium text-zinc-900 dark:text-zinc-100 animate-in fade-in slide-in-from-bottom-3 duration-150">
       {type === "error" ? (
-        <AlertCircle size={16} className="text-rose-400 shrink-0" />
+        <AlertCircle size={15} className="text-rose-600 dark:text-rose-400 shrink-0" />
       ) : (
-        <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
+        <CheckCircle2 size={15} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
       )}
       <span>{message}</span>
     </div>

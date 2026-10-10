@@ -1,0 +1,64 @@
+// ============================================================================
+// File: BottomNav.tsx
+// Description: Fixed bottom navigation bar for mobile devices featuring 3 primary
+//              tabs (Vault, Generator, Settings) with thumb-zone ergonomics.
+// ============================================================================
+
+import React from "react";
+import { KeyRound, Sparkles, Settings } from "lucide-react";
+import { useI18n } from "../../i18n";
+
+export type MobileTab = "vault" | "generator" | "settings";
+
+export interface BottomNavProps {
+  currentTab: MobileTab;
+  onTabChange: (tab: MobileTab) => void;
+}
+
+export const BottomNav: React.FC<BottomNavProps> = ({
+  currentTab,
+  onTabChange,
+}) => {
+  const { t } = useI18n();
+  const tabs = [
+    { id: "vault" as MobileTab, label: t("nav.vault"), icon: KeyRound },
+    { id: "generator" as MobileTab, label: t("nav.generator"), icon: Sparkles },
+    { id: "settings" as MobileTab, label: t("nav.settings"), icon: Settings },
+  ];
+
+  return (
+    <nav
+      aria-label="Bottom Navigation"
+      className="h-16 w-full shrink-0 z-50 relative bg-zinc-100 dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-around px-2 select-none pb-[env(safe-area-inset-bottom)] transition-colors duration-200"
+    >
+      {tabs.map((tab) => {
+        const Icon = tab.icon;
+        const isActive = currentTab === tab.id;
+
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => onTabChange(tab.id)}
+            className={`flex-1 flex flex-col items-center justify-center h-full min-h-[44px] gap-1 transition-all duration-150 cursor-pointer active:scale-95 ${
+              isActive
+                ? "text-zinc-950 dark:text-white font-semibold"
+                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200"
+            }`}
+          >
+            <div
+              className={`p-1 rounded-xl transition-all duration-150 ${
+                isActive
+                  ? "bg-zinc-200 dark:bg-zinc-800 text-zinc-950 dark:text-white"
+                  : "bg-transparent"
+              }`}
+            >
+              <Icon size={20} />
+            </div>
+            <span className="text-[11px] tracking-tight">{tab.label}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+};

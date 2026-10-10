@@ -1,14 +1,14 @@
 // ============================================================================
 // File: schema.rs
 // Description: SQLite schema definitions, DDL execution, and vault verifier
-//              constants for BigKey password manager.
+//              constants for PassVisor password manager.
 // ============================================================================
 
 use rusqlite::Connection;
 
 use super::error::DbError;
 
-pub const VERIFIER_TOKEN_V1: &[u8] = b"BIGKEY_VAULT_VERIFIER_TOKEN_V1";
+pub const VERIFIER_TOKEN_V1: &[u8] = b"PASSVISOR_VAULT_VERIFIER_TOKEN_V1";
 pub const SCHEMA_VERSION: i32 = 1;
 
 // ----------------------------------------------------------------------------
@@ -48,6 +48,15 @@ pub fn init_schema(conn: &Connection) -> Result<(), DbError> {
             encrypted_data BLOB NOT NULL,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS categories (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_entries_category ON entries(category);
         CREATE INDEX IF NOT EXISTS idx_entries_updated_at ON entries(updated_at DESC);

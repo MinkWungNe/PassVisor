@@ -1,10 +1,10 @@
 // ============================================================================
 // File: state.rs
 // Description: Application state, memory-zeroizing session key storage, and
-//              inactivity auto-lock timer management for BigKey IPC commands.
+//              inactivity auto-lock timer management for PassVisor IPC commands.
 // ============================================================================
 
-use std::sync::{Mutex, RwLock};
+use std::sync::{Mutex, RwLock, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 use rusqlite::Connection;
 use zeroize::Zeroizing;
@@ -53,6 +53,17 @@ impl VaultSession {
 
     /// Refreshes the last activity timestamp to prevent auto-lock timeout.
     pub fn touch(&mut self) {
+        self.last_activity = Instant::now();
+    }
+
+    /// Returns the active auto-lock duration in seconds.
+    pub fn auto_lock_secs(&self) -> u64 {
+        self.auto_lock_duration.as_secs()
+    }
+
+    /// Updates the auto-lock timeout and refreshes the activity baseline.
+    pub fn set_auto_lock_secs(&mut self, timeout_secs: u64) {
+        self.auto_lock_duration = Duration::from_secs(timeout_secs);
         self.last_activity = Instant::now();
     }
 
@@ -111,6 +122,12 @@ impl AppState {
         }
     }
 
+    pub(crate) fn write_session(&self) -> Result<RwLockWriteGuard<'_, VaultSession>, CommandError> {
+        self.session
+            .write()
+            .map_err(|e| CommandError::InternalError(e.to_string()))
+    }
+
     // ----------------------------------------------------------------------------
     // 3. check_unlocked_and_cleanup
     // - Checks unlock status and automatically purges expired key from memory.
@@ -119,18 +136,18 @@ impl AppState {
     //   - None (takes &self).
     //
     // Return:
-    //   - bool: True if currently unlocked and valid, false if locked or expired.
+    //   - Result<bool, CommandError>: True if currently unlocked and valid, false if locked or expired.
     // ----------------------------------------------------------------------------
-    pub fn check_unlocked_and_cleanup(&self) -> bool {
-        let mut session = self.session.write().unwrap();
+    pub fn check_unlocked_and_cleanup(&self) -> Result<bool, CommandError> {
+        let mut session = self.write_session()?;
         if session.master_key.is_none() {
-            return false;
+            return Ok(false);
         }
         if session.last_activity.elapsed() >= session.auto_lock_duration {
             session.lock();
-            false
+            Ok(false)
         } else {
-            true
+            Ok(true)
         }
     }
 
@@ -145,7 +162,7 @@ impl AppState {
     //   - Result<Zeroizing<[u8; 32]>, CommandError>: Active master key or VaultLocked.
     // ----------------------------------------------------------------------------
     pub fn get_active_session_key(&self) -> Result<Zeroizing<[u8; 32]>, CommandError> {
-        let mut session = self.session.write().unwrap();
+        let mut session = self.write_session()?;
         session.get_key_if_active()
     }
 }

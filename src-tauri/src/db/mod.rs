@@ -1,6 +1,6 @@
 // ============================================================================
 // File: mod.rs
-// Description: Local SQLite encrypted storage module for BigKey, providing
+// Description: Local SQLite encrypted storage module for PassVisor, providing
 //              schema migration, dynamic card CRUD, verification, and tests.
 // ============================================================================
 
@@ -10,9 +10,11 @@ pub mod schema;
 
 pub use error::DbError;
 pub use operations::{
-    create_entry, delete_entry, get_entry_by_id, get_vault_kdf_params, get_vault_salt,
-    initialize_vault, is_vault_initialized, list_entries, list_entry_headers, search_entries,
-    search_entry_headers, toggle_favorite, update_entry, verify_master_key,
+    create_category, create_entry, delete_category, delete_entry, get_auto_lock_timeout_secs,
+    get_entry_by_id, get_vault_kdf_params, get_vault_salt, initialize_vault,
+    is_vault_initialized, list_categories, list_entries, list_entry_headers, search_entries,
+    search_entry_headers, set_auto_lock_timeout_secs, toggle_favorite, update_entry,
+    validate_category_name, verify_master_key, ALLOWED_AUTO_LOCK_TIMEOUTS_SECS,
 };
 pub use schema::{init_schema, SCHEMA_VERSION, VERIFIER_TOKEN_V1};
 
@@ -285,9 +287,9 @@ mod tests {
         let conn = setup_test_db();
         let master_key = [0x22u8; 32];
 
-        let entry = VaultEntry {
+        let older_entry = VaultEntry {
             id: "fav-01".to_string(),
-            title: "Pin Entry".to_string(),
+            title: "Older Entry".to_string(),
             category: "login".to_string(),
             is_favorite: false,
             fields: vec![],
@@ -295,14 +297,38 @@ mod tests {
             created_at: 1775700000,
             updated_at: 1775700000,
         };
+        let newer_entry = VaultEntry {
+            id: "fav-02".to_string(),
+            title: "Newer Entry".to_string(),
+            category: "login".to_string(),
+            is_favorite: false,
+            fields: vec![],
+            notes: None,
+            created_at: 1775700999,
+            updated_at: 1775700999,
+        };
 
-        create_entry(&conn, &master_key, &entry).unwrap();
+        create_entry(&conn, &master_key, &older_entry).unwrap();
+        create_entry(&conn, &master_key, &newer_entry).unwrap();
 
+        // Initially newer_entry is first
+        let headers = list_entry_headers(&conn).unwrap();
+        assert_eq!(headers[0].id, "fav-02");
+        assert_eq!(headers[1].id, "fav-01");
+
+        // Favoriting older_entry pins it to the top
         let is_fav = toggle_favorite(&conn, "fav-01").unwrap();
         assert!(is_fav);
+        let headers = list_entry_headers(&conn).unwrap();
+        assert_eq!(headers[0].id, "fav-01");
 
+        // Unfavoriting older_entry restores its original position below newer_entry
         let is_fav2 = toggle_favorite(&conn, "fav-01").unwrap();
         assert!(!is_fav2);
+        let headers = list_entry_headers(&conn).unwrap();
+        assert_eq!(headers[0].id, "fav-02");
+        assert_eq!(headers[1].id, "fav-01");
+        assert_eq!(headers[1].updated_at, 1775700000);
     }
 
     #[test]
@@ -506,6 +532,143 @@ mod tests {
         let res3 = search_entry_headers(&conn, "", Some("card")).unwrap();
         assert_eq!(res3.len(), 1);
         assert_eq!(res3[0].id, "fast-3");
+    }
+
+    #[test]
+    fn test_search_entry_headers_escapes_like_wildcards() {
+        let conn = setup_test_db();
+        let master_key = [0x77u8; 32];
+
+        let entry1 = VaultEntry {
+            id: "esc-1".to_string(),
+            title: "Normal Account".to_string(),
+            category: "login".to_string(),
+            is_favorite: false,
+            fields: vec![],
+            notes: None,
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        let entry2 = VaultEntry {
+            id: "esc-2".to_string(),
+            title: "100% Bonus_Key".to_string(),
+            category: "login".to_string(),
+            is_favorite: false,
+            fields: vec![],
+            notes: None,
+            created_at: 1000,
+            updated_at: 2000,
+        };
+
+        create_entry(&conn, &master_key, &entry1).unwrap();
+        create_entry(&conn, &master_key, &entry2).unwrap();
+
+        let res_pct = search_entry_headers(&conn, "%", None).unwrap();
+        assert_eq!(res_pct.len(), 1);
+        assert_eq!(res_pct[0].id, "esc-2");
+
+        let res_under = search_entry_headers(&conn, "_", None).unwrap();
+        assert_eq!(res_under.len(), 1);
+        assert_eq!(res_under[0].id, "esc-2");
+    }
+
+    #[test]
+    fn test_custom_category_validation_dedup_and_delete() {
+        let conn = setup_test_db();
+        let master_key = [0x66u8; 32];
+
+        // Valid ASCII + Unicode Vietnamese + _, -, +
+        let cat = create_category(&conn, "  Ngân   Hàng_24+7-VIP ").unwrap();
+        assert_eq!(cat.name, "Ngân Hàng_24+7-VIP");
+        assert_eq!(cat.id, "ngân hàng_24+7-vip");
+
+        // Case-insensitive duplicate rejected (including Vietnamese)
+        let dup = create_category(&conn, "ngân hàng_24+7-vip");
+        assert!(matches!(dup, Err(DbError::CategoryAlreadyExists(_))));
+
+        // Invalid characters, escape chars, control chars, reserved names, >32 chars
+        for invalid in [
+            "",
+            "   ",
+            "Dev/Ops",
+            "Bad\\Name",
+            "XSS<script>",
+            "SQL%LIKE",
+            "Line\nBreak",
+            "Login",
+            "all",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", // 33 chars
+        ] {
+            let res = create_category(&conn, invalid);
+            assert!(
+                matches!(res, Err(DbError::InvalidCategoryName(_))),
+                "Expected InvalidCategoryName for {:?}",
+                invalid
+            );
+        }
+
+        // Entry assigned to custom category moves to 'custom' when category is deleted
+        let entry = VaultEntry {
+            id: "cat-e1".to_string(),
+            title: "Vietcombank".to_string(),
+            category: cat.name.clone(),
+            is_favorite: false,
+            fields: vec![],
+            notes: None,
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        create_entry(&conn, &master_key, &entry).unwrap();
+
+        let deleted = delete_category(&conn, &cat.id).unwrap();
+        assert!(deleted);
+        assert!(list_categories(&conn).unwrap().is_empty());
+
+        let updated = get_entry_by_id(&conn, &master_key, "cat-e1").unwrap().unwrap();
+        assert_eq!(updated.category, "custom");
+    }
+
+    #[test]
+    fn test_search_entries_matches_metadata_and_excludes_concealed() {
+        let conn = setup_test_db();
+        let master_key = [0x44u8; 32];
+
+        let entry = VaultEntry {
+            id: "deep-1".to_string(),
+            title: "GitHub Work".to_string(),
+            category: "login".to_string(),
+            is_favorite: false,
+            fields: vec![
+                CustomField {
+                    id: "username".to_string(),
+                    label: "Email".to_string(),
+                    field_type: FieldType::Text,
+                    value: "dev@company.vn".to_string(),
+                },
+                CustomField {
+                    id: "password".to_string(),
+                    label: "Password".to_string(),
+                    field_type: FieldType::Concealed,
+                    value: "TopSecretPassword!99".to_string(),
+                },
+                CustomField {
+                    id: "url".to_string(),
+                    label: "URL".to_string(),
+                    field_type: FieldType::Url,
+                    value: "https://github.com/org".to_string(),
+                },
+            ],
+            notes: Some("Recovery backup token".to_string()),
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        create_entry(&conn, &master_key, &entry).unwrap();
+
+        assert_eq!(search_entries(&conn, &master_key, "GitHub", None).unwrap().len(), 1);
+        assert_eq!(search_entries(&conn, &master_key, "dev@company.vn", None).unwrap().len(), 1);
+        assert_eq!(search_entries(&conn, &master_key, "github.com/org", None).unwrap().len(), 1);
+        assert_eq!(search_entries(&conn, &master_key, "backup token", None).unwrap().len(), 1);
+        assert_eq!(search_entries(&conn, &master_key, "TopSecretPassword", None).unwrap().len(), 0);
     }
 }
 

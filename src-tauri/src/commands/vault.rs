@@ -13,6 +13,8 @@ use crate::models::VaultStatus;
 use super::error::CommandError;
 use super::state::AppState;
 
+pub const MIN_MASTER_PASSWORD_LEN: usize = 8;
+
 // ----------------------------------------------------------------------------
 // 1. exec_get_vault_status
 // - Core execution logic for querying vault initialization and unlock state.
@@ -31,7 +33,7 @@ pub async fn exec_get_vault_status(state: &AppState) -> Result<VaultStatus, Comm
 
     // Step 2. Verify active session in memory and purge if expired
     let is_unlocked = if is_initialized {
-        state.check_unlocked_and_cleanup()
+        state.check_unlocked_and_cleanup()?
     } else {
         false
     };
@@ -72,6 +74,13 @@ pub async fn exec_init_vault(
     state: &AppState,
     master_password: Zeroizing<String>,
 ) -> Result<(), CommandError> {
+    if master_password.chars().count() < MIN_MASTER_PASSWORD_LEN {
+        return Err(CommandError::InvalidInput(format!(
+            "Master password must be at least {} characters long",
+            MIN_MASTER_PASSWORD_LEN
+        )));
+    }
+
     // Step 1. Verify vault is not already initialized
     {
         let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
@@ -100,7 +109,7 @@ pub async fn exec_init_vault(
     }
 
     // Step 4. Unlock session in memory with the newly derived key
-    let mut session = state.session.write().unwrap();
+    let mut session = state.write_session()?;
     session.unlock(master_key);
 
     Ok(())
@@ -168,7 +177,7 @@ pub async fn exec_unlock_vault(
     }
 
     // Step 4. Store validated key in memory and start session
-    let mut session = state.session.write().unwrap();
+    let mut session = state.write_session()?;
     session.unlock(candidate_key);
 
     Ok(())
@@ -204,7 +213,7 @@ pub async fn unlock_vault(
 //   - Result<(), CommandError>: Ok on successful lock.
 // ----------------------------------------------------------------------------
 pub async fn exec_lock_vault(state: &AppState) -> Result<(), CommandError> {
-    let mut session = state.session.write().unwrap();
+    let mut session = state.write_session()?;
     session.lock();
     Ok(())
 }
@@ -235,8 +244,7 @@ pub async fn lock_vault(state: State<'_, AppState>) -> Result<(), CommandError> 
 //   - Result<(), CommandError>: Ok on successful refresh.
 // ----------------------------------------------------------------------------
 pub async fn exec_reset_activity(state: &AppState) -> Result<(), CommandError> {
-    let mut session = state.session.write().unwrap();
-    session.touch();
+    let _key = state.get_active_session_key()?;
     Ok(())
 }
 
@@ -253,4 +261,53 @@ pub async fn exec_reset_activity(state: &AppState) -> Result<(), CommandError> {
 #[tauri::command]
 pub async fn reset_activity(state: State<'_, AppState>) -> Result<(), CommandError> {
     exec_reset_activity(&state).await
+}
+
+// ----------------------------------------------------------------------------
+// 11. exec_get_auto_lock_timeout
+// - Returns the configured inactivity auto-lock timeout in seconds.
+// ----------------------------------------------------------------------------
+pub async fn exec_get_auto_lock_timeout(state: &AppState) -> Result<u64, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let session = state.write_session()?;
+    Ok(session.auto_lock_secs())
+}
+
+#[tauri::command]
+pub async fn get_auto_lock_timeout(state: State<'_, AppState>) -> Result<u64, CommandError> {
+    exec_get_auto_lock_timeout(&state).await
+}
+
+// ----------------------------------------------------------------------------
+// 12. exec_set_auto_lock_timeout
+// - Validates, persists, and applies a new auto-lock timeout preset (1/5/15/30 min).
+// ----------------------------------------------------------------------------
+pub async fn exec_set_auto_lock_timeout(
+    state: &AppState,
+    timeout_secs: u64,
+) -> Result<(), CommandError> {
+    let _key = state.get_active_session_key()?;
+    if !db::ALLOWED_AUTO_LOCK_TIMEOUTS_SECS.contains(&timeout_secs) {
+        return Err(CommandError::InvalidInput(format!(
+            "Unsupported auto-lock timeout: {} seconds",
+            timeout_secs
+        )));
+    }
+
+    {
+        let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+        db::set_auto_lock_timeout_secs(&conn, timeout_secs)?;
+    }
+
+    let mut session = state.write_session()?;
+    session.set_auto_lock_secs(timeout_secs);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_auto_lock_timeout(
+    state: State<'_, AppState>,
+    timeout_secs: u64,
+) -> Result<(), CommandError> {
+    exec_set_auto_lock_timeout(&state, timeout_secs).await
 }

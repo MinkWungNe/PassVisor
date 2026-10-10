@@ -1,17 +1,23 @@
 // ============================================================================
 // File: operations.rs
 // Description: Core CRUD operations, master key verification, payload
-//              encryption/decryption, and search for BigKey local database.
+//              encryption/decryption, and search for PassVisor local database.
 // ============================================================================
 
 use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 use crate::crypto::{cipher, CryptoError, KdfParams};
-use crate::models::{CustomField, VaultEntry, VaultEntryHeader, VaultItemPayload};
+use crate::models::{CustomCategory, CustomField, FieldType, VaultEntry, VaultEntryHeader, VaultItemPayload};
 use super::error::DbError;
 use super::schema::{SCHEMA_VERSION, VERIFIER_TOKEN_V1};
+
+pub const MAX_CATEGORY_NAME_LEN: usize = 32;
+pub const ALLOWED_AUTO_LOCK_TIMEOUTS_SECS: &[u64] = &[60, 300, 900, 1800];
+const SETTING_AUTO_LOCK_TIMEOUT: &str = "auto_lock_timeout_secs";
+const RESERVED_CATEGORIES: &[&str] = &["all", "favorites", "login", "card", "note", "custom"];
 
 // Internal borrowed payload structure to serialize dynamic fields without heap cloning.
 #[derive(Serialize)]
@@ -197,7 +203,7 @@ pub fn create_entry(
     };
 
     // Step 2. Serialize payload to JSON and encrypt into AEAD envelope BLOB
-    let json_bytes = serde_json::to_vec(&payload)?;
+    let json_bytes = Zeroizing::new(serde_json::to_vec(&payload)?);
     let encrypted_data = cipher::encrypt(master_key, &json_bytes)?;
 
     // Step 3. Insert record into database
@@ -381,7 +387,7 @@ pub fn update_entry(
         fields: &entry.fields,
         notes: entry.notes.as_deref(),
     };
-    let json_bytes = serde_json::to_vec(&payload)?;
+    let json_bytes = Zeroizing::new(serde_json::to_vec(&payload)?);
     let encrypted_data = cipher::encrypt(master_key, &json_bytes)?;
 
     // Step 2. Update record in SQLite
@@ -445,10 +451,9 @@ pub fn toggle_favorite(conn: &Connection, id: &str) -> Result<bool, DbError> {
     };
 
     let next = if current == 1 { 0 } else { 1 };
-    let now = current_unix_timestamp();
     conn.execute(
-        "UPDATE entries SET is_favorite = ?1, updated_at = ?2 WHERE id = ?3",
-        params![next, now, id],
+        "UPDATE entries SET is_favorite = ?1 WHERE id = ?2",
+        params![next, id],
     )?;
 
     Ok(next == 1)
@@ -503,8 +508,11 @@ pub fn search_entries(
                 }
             }
 
-            // Match any field label or value
+            // Match non-concealed field label or value (never match concealed secrets)
             for field in &entry.fields {
+                if field.field_type == FieldType::Concealed {
+                    continue;
+                }
                 if field.label.to_lowercase().contains(&query_lower)
                     || field.value.to_lowercase().contains(&query_lower)
                 {
@@ -536,16 +544,20 @@ pub fn search_entry_headers(
     query: &str,
     category: Option<&str>,
 ) -> Result<Vec<VaultEntryHeader>, DbError> {
-    let query_trim = query.trim();
+    let escaped_query = query
+        .trim()
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
     let mut stmt = conn.prepare(
         "SELECT id, title, category, is_favorite, updated_at
          FROM entries
          WHERE (?1 IS NULL OR category = ?1)
-           AND (?2 = '' OR title LIKE '%' || ?2 || '%')
+           AND (?2 = '' OR title LIKE '%' || ?2 || '%' ESCAPE '\\')
          ORDER BY is_favorite DESC, updated_at DESC",
     )?;
 
-    let rows = stmt.query_map(params![category, query_trim], |row| {
+    let rows = stmt.query_map(params![category, escaped_query], |row| {
         let is_fav: i64 = row.get(3)?;
         Ok(VaultEntryHeader {
             id: row.get(0)?,
@@ -562,5 +574,162 @@ pub fn search_entry_headers(
     }
 
     Ok(headers)
+}
+
+// ----------------------------------------------------------------------------
+// 15. validate_category_name
+// - Sanitizes and enforces whitelist + reserved-name checks for custom categories.
+// ----------------------------------------------------------------------------
+pub fn validate_category_name(raw: &str) -> Result<(String, String), DbError> {
+    if raw.chars().any(|c| c.is_control() || (c.is_whitespace() && c != ' ')) {
+        return Err(DbError::InvalidCategoryName(
+            "Category name contains invalid control or whitespace characters.".to_string(),
+        ));
+    }
+
+    let clean = raw
+        .trim()
+        .split(' ')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let char_count = clean.chars().count();
+    if char_count == 0 || char_count > MAX_CATEGORY_NAME_LEN {
+        return Err(DbError::InvalidCategoryName(format!(
+            "Category name must be between 1 and {} characters.",
+            MAX_CATEGORY_NAME_LEN
+        )));
+    }
+
+    if !clean
+        .chars()
+        .all(|c| c.is_alphabetic() || c.is_numeric() || matches!(c, ' ' | '_' | '-' | '+'))
+    {
+        return Err(DbError::InvalidCategoryName(
+            "Only letters, numbers, spaces, '_', '-', and '+' are allowed.".to_string(),
+        ));
+    }
+
+    let normalized = clean.to_lowercase();
+    if RESERVED_CATEGORIES.contains(&normalized.as_str()) {
+        return Err(DbError::InvalidCategoryName(format!(
+            "'{}' is a built-in reserved category.",
+            clean
+        )));
+    }
+
+    Ok((clean, normalized))
+}
+
+// ----------------------------------------------------------------------------
+// 16. list_categories
+// - Lists all user-defined categories ordered alphabetically.
+// ----------------------------------------------------------------------------
+pub fn list_categories(conn: &Connection) -> Result<Vec<CustomCategory>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, created_at FROM categories ORDER BY name COLLATE NOCASE ASC",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(CustomCategory {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            created_at: row.get(2)?,
+        })
+    })?;
+
+    let mut categories = Vec::new();
+    for row in rows {
+        categories.push(row?);
+    }
+    Ok(categories)
+}
+
+// ----------------------------------------------------------------------------
+// 17. create_category
+// - Validates, deduplicates (case-insensitive), and inserts a custom category.
+// ----------------------------------------------------------------------------
+pub fn create_category(conn: &Connection, raw_name: &str) -> Result<CustomCategory, DbError> {
+    let (name, id) = validate_category_name(raw_name)?;
+
+    let exists: Option<String> = conn
+        .query_row("SELECT name FROM categories WHERE id = ?1", params![id], |row| row.get(0))
+        .optional()?;
+    if exists.is_some() {
+        return Err(DbError::CategoryAlreadyExists(name));
+    }
+
+    let now = current_unix_timestamp();
+    conn.execute(
+        "INSERT INTO categories (id, name, created_at) VALUES (?1, ?2, ?3)",
+        params![id, name, now],
+    )?;
+
+    Ok(CustomCategory {
+        id,
+        name,
+        created_at: now,
+    })
+}
+
+// ----------------------------------------------------------------------------
+// 18. delete_category
+// - Deletes a custom category and reassigns its entries to 'custom' atomically.
+// ----------------------------------------------------------------------------
+pub fn delete_category(conn: &Connection, id: &str) -> Result<bool, DbError> {
+    let name_opt: Option<String> = conn
+        .query_row("SELECT name FROM categories WHERE id = ?1", params![id], |row| row.get(0))
+        .optional()?;
+
+    let cat_name = match name_opt {
+        Some(name) => name,
+        None => return Ok(false),
+    };
+
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE entries SET category = 'custom' WHERE category = ?1",
+        params![cat_name],
+    )?;
+    tx.execute("DELETE FROM categories WHERE id = ?1", params![id])?;
+    tx.commit()?;
+
+    Ok(true)
+}
+
+// ----------------------------------------------------------------------------
+// 19. get_auto_lock_timeout_secs
+// - Reads saved auto-lock timeout from app_settings, falling back to default_secs.
+// ----------------------------------------------------------------------------
+pub fn get_auto_lock_timeout_secs(conn: &Connection, default_secs: u64) -> Result<u64, DbError> {
+    let val_opt: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![SETTING_AUTO_LOCK_TIMEOUT],
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    if let Some(raw) = val_opt {
+        if let Ok(secs) = raw.parse::<u64>() {
+            if ALLOWED_AUTO_LOCK_TIMEOUTS_SECS.contains(&secs) {
+                return Ok(secs);
+            }
+        }
+    }
+    Ok(default_secs)
+}
+
+// ----------------------------------------------------------------------------
+// 20. set_auto_lock_timeout_secs
+// - Persists user-configured auto-lock timeout into app_settings.
+// ----------------------------------------------------------------------------
+pub fn set_auto_lock_timeout_secs(conn: &Connection, secs: u64) -> Result<(), DbError> {
+    conn.execute(
+        "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![SETTING_AUTO_LOCK_TIMEOUT, secs.to_string()],
+    )?;
+    Ok(())
 }
 

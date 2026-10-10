@@ -10,16 +10,18 @@ pub mod state;
 pub mod vault;
 
 pub use entries::{
-    create_entry, delete_entry, exec_create_entry, exec_delete_entry, exec_get_entry,
-    exec_list_entry_headers, exec_search_entries, exec_search_entry_headers,
-    exec_toggle_favorite, exec_update_entry, get_entry, list_entry_headers,
+    create_category, create_entry, delete_category, delete_entry, exec_create_category,
+    exec_create_entry, exec_delete_category, exec_delete_entry, exec_get_entry,
+    exec_list_categories, exec_list_entry_headers, exec_search_entries, exec_search_entry_headers,
+    exec_toggle_favorite, exec_update_entry, get_entry, list_categories, list_entry_headers,
     search_entries, search_entry_headers, toggle_favorite, update_entry,
 };
 pub use error::CommandError;
 pub use state::{AppState, VaultSession, DEFAULT_AUTO_LOCK_TIMEOUT_SECS};
 pub use vault::{
-    exec_get_vault_status, exec_init_vault, exec_lock_vault, exec_reset_activity,
-    exec_unlock_vault, get_vault_status, init_vault, lock_vault, reset_activity, unlock_vault,
+    exec_get_auto_lock_timeout, exec_get_vault_status, exec_init_vault, exec_lock_vault,
+    exec_reset_activity, exec_set_auto_lock_timeout, exec_unlock_vault, get_auto_lock_timeout,
+    get_vault_status, init_vault, lock_vault, reset_activity, set_auto_lock_timeout, unlock_vault,
 };
 
 #[cfg(test)]
@@ -232,6 +234,127 @@ mod tests {
         let json = serde_json::to_string(&err).unwrap();
         assert!(json.contains("\"code\":\"VAULT_LOCKED\""));
         assert!(json.contains("\"message\":\"Vault is currently locked\""));
+    }
+
+    #[test]
+    fn test_reset_activity_does_not_revive_expired_session() {
+        tauri::async_runtime::block_on(async {
+            let state = setup_test_app_state(1);
+            exec_init_vault(&state, Zeroizing::new("TimeoutPassword".to_string())).await.unwrap();
+
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+
+            let res = exec_reset_activity(&state).await;
+            assert!(matches!(res, Err(CommandError::VaultLocked)));
+
+            let status = exec_get_vault_status(&state).await.unwrap();
+            assert!(!status.is_unlocked);
+        });
+    }
+
+    #[test]
+    fn test_init_vault_rejects_short_or_empty_password() {
+        tauri::async_runtime::block_on(async {
+            let state = setup_test_app_state(300);
+
+            let empty_err = exec_init_vault(&state, Zeroizing::new(String::new())).await;
+            assert!(matches!(empty_err, Err(CommandError::InvalidInput(_))));
+
+            let short_err = exec_init_vault(&state, Zeroizing::new("1234567".to_string())).await;
+            assert!(matches!(short_err, Err(CommandError::InvalidInput(_))));
+        });
+    }
+
+    #[test]
+    fn test_custom_category_commands_session_and_crud() {
+        tauri::async_runtime::block_on(async {
+            let state = setup_test_app_state(300);
+            exec_init_vault(&state, Zeroizing::new("CatPass123!".to_string())).await.unwrap();
+
+            let created = exec_create_category(&state, "Work+Dev-2026".to_string()).await.unwrap();
+            assert_eq!(created.name, "Work+Dev-2026");
+
+            let list = exec_list_categories(&state).await.unwrap();
+            assert_eq!(list.len(), 1);
+
+            let invalid = exec_create_category(&state, "Bad<Tag>".to_string()).await;
+            assert!(matches!(invalid, Err(CommandError::InvalidInput(_))));
+
+            // Locking blocks category access
+            exec_lock_vault(&state).await.unwrap();
+            assert!(matches!(exec_list_categories(&state).await, Err(CommandError::VaultLocked)));
+
+            // Unlock and delete
+            exec_unlock_vault(&state, Zeroizing::new("CatPass123!".to_string())).await.unwrap();
+            assert!(exec_delete_category(&state, created.id).await.unwrap());
+            assert!(exec_list_categories(&state).await.unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn test_search_entry_headers_deep_search_excludes_passwords() {
+        tauri::async_runtime::block_on(async {
+            let state = setup_test_app_state(300);
+            exec_init_vault(&state, Zeroizing::new("SearchDeep123!".to_string())).await.unwrap();
+
+            let entry = VaultEntry {
+                id: "cmd-deep-1".to_string(),
+                title: "Cloud Console".to_string(),
+                category: "login".to_string(),
+                is_favorite: false,
+                fields: vec![
+                    CustomField {
+                        id: "username".to_string(),
+                        label: "Email".to_string(),
+                        field_type: FieldType::Text,
+                        value: "alice@example.org".to_string(),
+                    },
+                    CustomField {
+                        id: "password".to_string(),
+                        label: "Password".to_string(),
+                        field_type: FieldType::Concealed,
+                        value: "HiddenSecretPass#42".to_string(),
+                    },
+                    CustomField {
+                        id: "url".to_string(),
+                        label: "URL".to_string(),
+                        field_type: FieldType::Url,
+                        value: "https://console.cloud.test".to_string(),
+                    },
+                ],
+                notes: Some("Staging cluster access".to_string()),
+                created_at: 1000,
+                updated_at: 1000,
+            };
+            exec_create_entry(&state, entry).await.unwrap();
+
+            assert_eq!(exec_search_entry_headers(&state, "alice@example".to_string(), None).await.unwrap().len(), 1);
+            assert_eq!(exec_search_entry_headers(&state, "console.cloud.test".to_string(), None).await.unwrap().len(), 1);
+            assert_eq!(exec_search_entry_headers(&state, "Staging cluster".to_string(), None).await.unwrap().len(), 1);
+            assert_eq!(exec_search_entry_headers(&state, "HiddenSecretPass".to_string(), None).await.unwrap().len(), 0);
+        });
+    }
+
+    #[test]
+    fn test_set_and_get_auto_lock_timeout() {
+        tauri::async_runtime::block_on(async {
+            let state = setup_test_app_state(300);
+            exec_init_vault(&state, Zeroizing::new("TimeoutTest123!".to_string())).await.unwrap();
+
+            assert_eq!(exec_get_auto_lock_timeout(&state).await.unwrap(), 300);
+
+            for valid in [60u64, 900, 1800, 300] {
+                exec_set_auto_lock_timeout(&state, valid).await.unwrap();
+                assert_eq!(exec_get_auto_lock_timeout(&state).await.unwrap(), valid);
+                let conn = state.db.lock().unwrap();
+                assert_eq!(crate::db::get_auto_lock_timeout_secs(&conn, 300).unwrap(), valid);
+            }
+
+            for invalid in [0u64, 123, 9999] {
+                let res = exec_set_auto_lock_timeout(&state, invalid).await;
+                assert!(matches!(res, Err(CommandError::InvalidInput(_))));
+            }
+        });
     }
 }
 

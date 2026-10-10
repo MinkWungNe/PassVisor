@@ -7,7 +7,7 @@
 use tauri::State;
 
 use crate::db;
-use crate::models::{VaultEntry, VaultEntryHeader};
+use crate::models::{CustomCategory, VaultEntry, VaultEntryHeader};
 use super::error::CommandError;
 use super::state::AppState;
 
@@ -302,14 +302,28 @@ pub async fn exec_search_entry_headers(
     query: String,
     category: Option<String>,
 ) -> Result<Vec<VaultEntryHeader>, CommandError> {
-    // Step 1. Guard session
-    let _key = state.get_active_session_key()?;
+    // Step 1. Guard session and retrieve master key
+    let key = state.get_active_session_key()?;
 
-    // Step 2. Search entry headers in SQLite without decrypting payload
+    // Step 2. Empty query skips decryption; non-empty query searches title, non-concealed fields, and notes
     let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
-    let results = db::search_entry_headers(&conn, &query, category.as_deref())?;
+    if query.trim().is_empty() {
+        return Ok(db::search_entry_headers(&conn, &query, category.as_deref())?);
+    }
 
-    Ok(results)
+    let entries = db::search_entries(&conn, &key, &query, category.as_deref())?;
+    let headers = entries
+        .into_iter()
+        .map(|entry| VaultEntryHeader {
+            id: entry.id.clone(),
+            title: entry.title.clone(),
+            category: entry.category.clone(),
+            is_favorite: entry.is_favorite,
+            updated_at: entry.updated_at,
+        })
+        .collect();
+
+    Ok(headers)
 }
 
 // ----------------------------------------------------------------------------
@@ -331,5 +345,41 @@ pub async fn search_entry_headers(
     category: Option<String>,
 ) -> Result<Vec<VaultEntryHeader>, CommandError> {
     exec_search_entry_headers(&state, query, category).await
+}
+
+pub async fn exec_list_categories(state: &AppState) -> Result<Vec<CustomCategory>, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::list_categories(&conn)?)
+}
+
+#[tauri::command]
+pub async fn list_categories(state: State<'_, AppState>) -> Result<Vec<CustomCategory>, CommandError> {
+    exec_list_categories(&state).await
+}
+
+pub async fn exec_create_category(state: &AppState, name: String) -> Result<CustomCategory, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::create_category(&conn, &name)?)
+}
+
+#[tauri::command]
+pub async fn create_category(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<CustomCategory, CommandError> {
+    exec_create_category(&state, name).await
+}
+
+pub async fn exec_delete_category(state: &AppState, id: String) -> Result<bool, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::delete_category(&conn, &id)?)
+}
+
+#[tauri::command]
+pub async fn delete_category(state: State<'_, AppState>, id: String) -> Result<bool, CommandError> {
+    exec_delete_category(&state, id).await
 }
 

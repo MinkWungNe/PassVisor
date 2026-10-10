@@ -46,8 +46,21 @@ pub fn run() {
             db::init_schema(&conn)?;
 
             // Step 4. Register shared AppState for Tauri IPC command injection
-            let app_state = commands::AppState::new(conn);
+            let saved_timeout = db::get_auto_lock_timeout_secs(
+                &conn,
+                commands::DEFAULT_AUTO_LOCK_TIMEOUT_SECS,
+            )
+            .unwrap_or(commands::DEFAULT_AUTO_LOCK_TIMEOUT_SECS);
+            let app_state = commands::AppState::with_timeout(conn, saved_timeout);
             app.manage(app_state);
+
+            // Step 5. Periodically purge expired session keys from RAM even without IPC calls
+            let sweep_handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(15));
+                let state = sweep_handle.state::<commands::AppState>();
+                let _ = state.check_unlocked_and_cleanup();
+            });
 
             Ok(())
         })
@@ -57,6 +70,8 @@ pub fn run() {
             commands::vault::unlock_vault,
             commands::vault::lock_vault,
             commands::vault::reset_activity,
+            commands::vault::get_auto_lock_timeout,
+            commands::vault::set_auto_lock_timeout,
             commands::entries::list_entry_headers,
             commands::entries::get_entry,
             commands::entries::create_entry,
@@ -65,6 +80,9 @@ pub fn run() {
             commands::entries::toggle_favorite,
             commands::entries::search_entries,
             commands::entries::search_entry_headers,
+            commands::entries::list_categories,
+            commands::entries::create_category,
+            commands::entries::delete_category,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
