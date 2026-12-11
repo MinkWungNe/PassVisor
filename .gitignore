@@ -51,6 +51,7 @@ test_vault*
 # ==========================================
 *.keystore
 *.jks
+keystore.properties
 *.key
 *.pem
 *.p12
