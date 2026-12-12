@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability
+    url: https://github.com/MinkWungNe/PassVisor/security/advisories/new
+    about: Do NOT open public issues for security bugs. Submit private vulnerability reports via GitHub Security Advisories.

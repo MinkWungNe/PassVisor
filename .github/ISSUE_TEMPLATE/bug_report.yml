@@ -1,0 +1,74 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in PassVisor
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue! **Never attach real passwords, screenshots of unlocked sensitive entries, or personal `vault.db` files.**
+        For security vulnerabilities, please use [Private Security Advisories](https://github.com/MinkWungNe/PassVisor/security/advisories/new) instead.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows (x64 Portable / Installer)
+        - Android (arm64-v8a APK)
+        - Web Dev Preview (npm run dev)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: PassVisor Version
+      placeholder: e.g. v0.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: os_info
+    attributes:
+      label: OS / Device Details
+      placeholder: e.g. Windows 11 24H2 / Android 14 (Pixel 7)
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the Bug
+      description: A clear and concise description of what happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open PassVisor and unlock vault
+        2. Go to '...'
+        3. Click '...'
+        4. Observe error
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: safety_check
+    attributes:
+      label: Privacy & Security Check
+      options:
+        - label: I confirm this report contains NO real passwords, recovery keys, or private vault database files.
+          required: true
+        - label: I confirmed this is NOT a security vulnerability (security issues must be reported privately via SECURITY.md).
+          required: true
