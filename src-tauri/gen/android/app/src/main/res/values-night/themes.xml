@@ -1,0 +1,7 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme. -->
+    <style name="Theme.passvisor" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- Match PassVisor Dark background under system bar / cutout insets -->
+        <item name="android:windowBackground">#09090B</item>
+    </style>
+</resources>

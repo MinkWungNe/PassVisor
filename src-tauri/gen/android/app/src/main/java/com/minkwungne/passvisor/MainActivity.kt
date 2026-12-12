@@ -1,0 +1,119 @@
+package com.minkwungne.passvisor
+
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.annotation.Keep
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import kotlin.math.ceil
+
+class MainActivity : TauriActivity() {
+  @Volatile
+  private var lastTopInsetCssPx: Int = 0
+  private var webViewRef: WebView? = null
+
+  @Keep
+  inner class InsetsBridge {
+    @JavascriptInterface
+    fun getTopInset(): Int = lastTopInsetCssPx
+
+    @JavascriptInterface
+    fun setLightSystemBars(isLight: Boolean) {
+      runOnUiThread {
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.show(WindowInsetsCompat.Type.statusBars())
+        controller.isAppearanceLightStatusBars = isLight
+        controller.isAppearanceLightNavigationBars = isLight
+      }
+    }
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    webViewRef = webView
+    webView.addJavascriptInterface(InsetsBridge(), "AndroidInsets")
+    pushTopInsetToWebView(lastTopInsetCssPx)
+  }
+
+  private fun pushTopInsetToWebView(topCssPx: Int) {
+    webViewRef?.post {
+      webViewRef?.evaluateJavascript(
+        "document.documentElement.style.setProperty('--safe-top', '${topCssPx}px');",
+        null
+      )
+    }
+  }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+    if (resources.configuration.smallestScreenWidthDp < 600) {
+      requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      window.attributes.layoutInDisplayCutoutMode =
+        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+    }
+
+    val isNight =
+      (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+    val controller = WindowInsetsControllerCompat(window, window.decorView)
+    controller.show(WindowInsetsCompat.Type.statusBars())
+    controller.isAppearanceLightStatusBars = !isNight
+    controller.isAppearanceLightNavigationBars = !isNight
+
+    val contentView = findViewById<View>(android.R.id.content)
+    ViewCompat.setOnApplyWindowInsetsListener(contentView) { view, insets ->
+      val topBars = insets.getInsets(
+        WindowInsetsCompat.Type.statusBars() or
+          WindowInsetsCompat.Type.displayCutout()
+      )
+      val bottomBars = insets.getInsets(
+        WindowInsetsCompat.Type.navigationBars() or
+          WindowInsetsCompat.Type.displayCutout() or
+          WindowInsetsCompat.Type.ime()
+      )
+      val topCssPx = ceil(topBars.top / resources.displayMetrics.density).toInt()
+      lastTopInsetCssPx = topCssPx
+
+      // Leave top padding at 0 so WebView draws seamlessly behind status bar & notch
+      view.setPadding(bottomBars.left, 0, bottomBars.right, bottomBars.bottom)
+      pushTopInsetToWebView(topCssPx)
+      insets
+    }
+    ViewCompat.requestApplyInsets(contentView)
+
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        val wv = webViewRef
+        if (wv == null) {
+          isEnabled = false
+          onBackPressedDispatcher.onBackPressed()
+          isEnabled = true
+          return
+        }
+        wv.evaluateJavascript(
+          "(typeof window.__passvisorHandleBack === 'function' && window.__passvisorHandleBack()) ? 'handled' : 'exit'"
+        ) { result ->
+          if (result?.contains("handled") != true) {
+            isEnabled = false
+            onBackPressedDispatcher.onBackPressed()
+            isEnabled = true
+          }
+        }
+      }
+    })
+  }
+}
