@@ -5,6 +5,7 @@
 // ============================================================================
 
 import React, { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { Tooltip } from "./Tooltip";
@@ -64,10 +65,10 @@ export const Modal: React.FC<ModalProps> = ({
     xl: "max-w-xl",
   }[maxWidth];
 
-  return (
+  const modalContent = (
     <div
       onClick={onClose}
-      className="absolute inset-0 z-40 flex items-center justify-center p-4 bg-black/40 animate-in fade-in duration-200"
+      className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/40 animate-in fade-in duration-200"
     >
       <div
         role="dialog"
@@ -95,4 +96,6 @@ export const Modal: React.FC<ModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modalContent, document.body) : modalContent;
 };

@@ -5,7 +5,8 @@
 // ============================================================================
 
 use std::time::{SystemTime, UNIX_EPOCH};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use zeroize::Zeroizing;
 
 use crate::crypto::{cipher, CryptoError, KdfParams};
 use super::error::DbError;
@@ -107,4 +108,58 @@ pub fn verify_master_key(conn: &Connection, candidate_key: &[u8; 32]) -> Result<
         Err(CryptoError::DecryptionFailed) => Ok(false),
         Err(e) => Err(DbError::CryptoError(e)),
     }
+}
+
+/// Atomically re-encrypts vault_meta verifier and every encrypted entry under a new key.
+/// Rolls back automatically if any entry fails decryption, encryption, or update.
+pub fn rotate_master_key(
+    conn: &Connection,
+    old_key: &[u8; 32],
+    new_key: &[u8; 32],
+    new_salt: &[u8; 16],
+    new_params: &KdfParams,
+) -> Result<(), DbError> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+
+    if !verify_master_key(&tx, old_key)? {
+        return Err(DbError::InvalidMasterPassword);
+    }
+
+    let encrypted_rows: Vec<(String, Vec<u8>)> = {
+        let mut stmt = tx.prepare("SELECT id, encrypted_data FROM entries")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut collected = Vec::new();
+        for row in rows {
+            collected.push(row?);
+        }
+        collected
+    };
+
+    for (id, encrypted_data) in encrypted_rows {
+        let plaintext: Zeroizing<Vec<u8>> = cipher::decrypt(old_key, &encrypted_data)?;
+        let reencrypted = cipher::encrypt(new_key, &plaintext)?;
+        tx.execute(
+            "UPDATE entries SET encrypted_data = ?1 WHERE id = ?2",
+            params![reencrypted, id],
+        )?;
+    }
+
+    let new_verifier = cipher::encrypt(new_key, VERIFIER_TOKEN_V1)?;
+    tx.execute(
+        "UPDATE vault_meta
+         SET salt = ?1, verifier = ?2, kdf_memory = ?3, kdf_iterations = ?4, kdf_parallelism = ?5
+         WHERE id = 1",
+        params![
+            new_salt.as_slice(),
+            new_verifier,
+            new_params.memory_kib,
+            new_params.iterations,
+            new_params.parallelism
+        ],
+    )?;
+
+    tx.commit()?;
+    Ok(())
 }

@@ -4,6 +4,7 @@
 //              argon2id CPU offloading, unlock verification, and lock purge.
 // ============================================================================
 
+use std::sync::Arc;
 use tauri::State;
 use zeroize::Zeroizing;
 
@@ -314,4 +315,101 @@ pub async fn set_auto_lock_timeout(
     timeout_secs: u64,
 ) -> Result<(), CommandError> {
     exec_set_auto_lock_timeout(&state, timeout_secs).await
+}
+
+/// Verifies the current master password, derives a fresh key with a new random salt,
+/// atomically re-encrypts all entries + vault_meta, and keeps the session unlocked.
+pub async fn exec_change_master_password(
+    state: &AppState,
+    current_password: Zeroizing<String>,
+    new_password: Zeroizing<String>,
+) -> Result<(), CommandError> {
+    if new_password.chars().count() < MIN_MASTER_PASSWORD_LEN {
+        return Err(CommandError::InvalidInput(format!(
+            "Master password must be at least {} characters long",
+            MIN_MASTER_PASSWORD_LEN
+        )));
+    }
+    if current_password.is_empty() {
+        return Err(CommandError::InvalidMasterPassword);
+    }
+    if *current_password == *new_password {
+        return Err(CommandError::InvalidInput(
+            "New master password must be different from current password".to_string(),
+        ));
+    }
+
+    let _kdf_guard = state.acquire_kdf_guard()?;
+    let _active_key = state.get_active_session_key()?;
+
+    let (current_salt, current_params) = {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        if !db::is_vault_initialized(&conn)? {
+            return Err(CommandError::VaultUninitialized);
+        }
+        (
+            db::get_vault_salt(&conn)?,
+            db::get_vault_kdf_params(&conn)?,
+        )
+    };
+
+    let old_key = tauri::async_runtime::spawn_blocking(move || {
+        kdf::derive_key_with_params(current_password, &current_salt, &current_params)
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))??;
+
+    {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        if !db::verify_master_key(&conn, &old_key)? {
+            return Err(CommandError::InvalidMasterPassword);
+        }
+    }
+
+    let new_salt = kdf::generate_salt();
+    let new_params = KdfParams::default();
+    let new_key = tauri::async_runtime::spawn_blocking(move || {
+        kdf::derive_key_with_params(new_password, &new_salt, &new_params)
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))??;
+
+    let _still_unlocked = state.get_active_session_key()?;
+
+    let db = Arc::clone(&state.db);
+    let rotation_key = new_key.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        Ok::<_, CommandError>(db::rotate_master_key(
+            &conn,
+            &old_key,
+            &rotation_key,
+            &new_salt,
+            &new_params,
+        )?)
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))??;
+
+    let mut session = state.write_session()?;
+    session.unlock(new_key);
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn change_master_password(
+    state: State<'_, AppState>,
+    current_password: Zeroizing<String>,
+    new_password: Zeroizing<String>,
+) -> Result<(), CommandError> {
+    exec_change_master_password(&state, current_password, new_password).await
 }
