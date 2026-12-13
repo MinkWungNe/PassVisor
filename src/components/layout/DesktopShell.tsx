@@ -51,6 +51,8 @@ export interface DesktopShellProps {
   onOpenGeneratorForField: (fieldId: string) => void;
   generatedPassword: { fieldId: string; value: string } | null;
   onConsumeGeneratedPassword: () => void;
+  onNotify: (message: string, type?: "info" | "error") => void;
+  onVaultChanged: () => Promise<void> | void;
   sharedOverlays: React.ReactNode;
 }
 
@@ -90,6 +92,8 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   onOpenGeneratorForField,
   generatedPassword,
   onConsumeGeneratedPassword,
+  onNotify,
+  onVaultChanged,
   sharedOverlays,
 }) => {
   const {
@@ -161,6 +165,8 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             theme={theme}
             onThemeChange={onThemeChange}
             onClose={onCloseSettings}
+            onNotify={onNotify}
+            onVaultChanged={onVaultChanged}
           />
         ) : (
           <EntryDetail

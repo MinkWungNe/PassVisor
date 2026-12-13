@@ -55,6 +55,8 @@ export interface MobileShellProps {
   onDeleteCategory: (cat: CustomCategory) => void;
   counts: Record<string, number>;
   onLock: () => void;
+  onNotify: (message: string, type?: "info" | "error") => void;
+  onVaultChanged: () => Promise<void> | void;
   sharedOverlays: React.ReactNode;
 }
 
@@ -94,6 +96,8 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   onDeleteCategory,
   counts,
   onLock,
+  onNotify,
+  onVaultChanged,
   sharedOverlays,
 }) => {
   const { t } = useI18n();
@@ -193,6 +197,8 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               theme={theme}
               onThemeChange={onThemeChange}
               onClose={() => onMobileTabChange("vault")}
+              onNotify={onNotify}
+              onVaultChanged={onVaultChanged}
               isMobile={true}
             />
           </div>

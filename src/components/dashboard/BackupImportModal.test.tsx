@@ -1,0 +1,204 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { BackupImportModal } from "./BackupImportModal";
+import * as tauriApi from "../../services/tauriApi";
+import * as fileTransfer from "../../services/fileTransfer";
+
+vi.mock("../../services/tauriApi", () => ({
+  isTauri: vi.fn(() => true),
+  exportVaultBackup: vi.fn(),
+  previewVaultBackup: vi.fn(),
+  importVaultBackup: vi.fn(),
+  previewThirdPartyImport: vi.fn(),
+  importThirdParty: vi.fn(),
+}));
+
+vi.mock("../../services/fileTransfer", () => ({
+  pickSaveBackupPath: vi.fn(),
+  pickOpenImportFile: vi.fn(),
+}));
+
+describe("BackupImportModal", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("exports vault backup across the 2-step flow using Master Password by default", async () => {
+    vi.mocked(fileTransfer.pickSaveBackupPath).mockResolvedValue("D:\\backups\\vault.pvbackup");
+    vi.mocked(tauriApi.exportVaultBackup).mockResolvedValue(2048);
+
+    const onNotify = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <BackupImportModal
+        isOpen={true}
+        onClose={onClose}
+        onNotify={onNotify}
+        onImported={vi.fn()}
+      />
+    );
+
+    // Step 1 -> Continue -> Step 2 (confirm + minimalist warning)
+    fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+    expect(screen.getByText(/Note:/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Choose Location & Export/i }));
+
+    await waitFor(() => {
+      expect(tauriApi.exportVaultBackup).toHaveBeenCalledWith("D:\\backups\\vault.pvbackup", null);
+      expect(onNotify).toHaveBeenCalledWith("Encrypted backup exported successfully", "info");
+      expect(onClose).toHaveBeenCalled();
+    });
+  });
+
+  it("validates custom export password mismatch on Step 2 without calling export IPC", () => {
+    render(
+      <BackupImportModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onNotify={vi.fn()}
+        onImported={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Custom Password/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+
+    const pwdInput = screen.getByPlaceholderText("At least 4 characters");
+    const confirmInput = screen.getByPlaceholderText("Re-enter backup password");
+
+    fireEvent.change(pwdInput, { target: { value: "BackupSecret1!" } });
+    fireEvent.change(confirmInput, { target: { value: "BackupSecret2!" } });
+    fireEvent.submit(pwdInput.closest("form")!);
+
+    expect(screen.getByRole("alert").textContent).toMatch(/do not match/i);
+    expect(tauriApi.exportVaultBackup).not.toHaveBeenCalled();
+  });
+
+  it("runs 2-step import flow for Chrome CSV with green preview summary and conflict resolution", async () => {
+    vi.mocked(fileTransfer.pickOpenImportFile).mockResolvedValue({
+      path: "D:\\imports\\chrome.csv",
+      displayName: "chrome.csv",
+    });
+    vi.mocked(tauriApi.previewThirdPartyImport).mockResolvedValue({
+      format: "chrome_csv",
+      total_entries: 5,
+      new_entries: 3,
+      conflicts: 2,
+      skipped_rows: 1,
+    });
+    vi.mocked(tauriApi.importThirdParty).mockResolvedValue({
+      imported: 3,
+      overwritten: 2,
+      skipped: 0,
+      categories_added: 0,
+    });
+
+    const onImported = vi.fn();
+    const onNotify = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <BackupImportModal
+        isOpen={true}
+        onClose={onClose}
+        onNotify={onNotify}
+        onImported={onImported}
+      />
+    );
+
+    // Step 1: pick source + file, Continue -> Step 2 automatic inspect
+    fireEvent.click(screen.getByRole("button", { name: /Import Data/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Chrome \/ Edge \(CSV\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Choose File/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("chrome.csv")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+    expect(screen.getByText(/Inspecting file/i)).toBeTruthy();
+
+    await waitFor(() => {
+      expect(screen.getByText(/Found 5 items \(3 new, 2 existing\)/i)).toBeTruthy();
+      expect(screen.getByText(/How to handle 2 existing items/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Overwrite existing/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Import Now/i }));
+
+    await waitFor(() => {
+      expect(tauriApi.importThirdParty).toHaveBeenCalledWith(
+        "D:\\imports\\chrome.csv",
+        "chrome_csv",
+        "overwrite",
+        undefined
+      );
+      expect(onImported).toHaveBeenCalled();
+      expect(onNotify).toHaveBeenCalledWith("Imported 3 new, updated 2, skipped 0", "info");
+      expect(onClose).toHaveBeenCalled();
+    });
+  });
+
+  it("reveals smart backup unlock input on Step 2 only when .pvbackup needs custom password", async () => {
+    vi.mocked(fileTransfer.pickOpenImportFile).mockResolvedValue({
+      path: "D:\\backups\\custom.pvbackup",
+      displayName: "custom.pvbackup",
+    });
+    vi.mocked(tauriApi.previewVaultBackup)
+      .mockRejectedValueOnce({ code: "INVALID_MASTER_PASSWORD", message: "Wrong key" })
+      .mockRejectedValueOnce({ code: "INVALID_MASTER_PASSWORD", message: "Wrong key" })
+      .mockResolvedValueOnce({
+        format: "passvisor-backup",
+        total_entries: 4,
+        new_entries: 4,
+        conflicts: 0,
+        categories_count: 1,
+        exported_at: 1718000000,
+      });
+
+    render(
+      <BackupImportModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onNotify={vi.fn()}
+        onImported={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Import Data/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Choose File/i }));
+    await waitFor(() => expect(screen.getByText("custom.pvbackup")).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+
+    // Auto-try failed -> unlocks password form cleanly with NO premature error
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText("Enter backup file password")).toBeTruthy();
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Wrong password attempt displays error alert
+    const pwdInput = screen.getByPlaceholderText("Enter backup file password");
+    fireEvent.change(pwdInput, { target: { value: "wrongpass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Unlock & Inspect/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toMatch(/Incorrect backup password/i);
+    });
+
+    // Correct password unlocks and hides conflict selector when conflicts === 0
+    fireEvent.change(pwdInput, { target: { value: "rightpass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Unlock & Inspect/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Found 4 items \(4 new, 0 existing\)/i)).toBeTruthy();
+    });
+    expect(screen.queryByText(/How to handle/i)).toBeNull();
+  });
+});

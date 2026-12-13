@@ -34,4 +34,7 @@ pub enum DbError {
 
     #[error("Category '{0}' already exists.")]
     CategoryAlreadyExists(String),
+
+    #[error("Invalid backup or import format: {0}")]
+    InvalidBackupFormat(String),
 }

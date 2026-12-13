@@ -100,6 +100,7 @@ export function App() {
     setSelectedCategory,
     setSearchQuery,
     selectEntryById,
+    reloadHeaders,
     saveEntry,
     removeEntry,
     toggleEntryFavorite,
@@ -123,6 +124,30 @@ export function App() {
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [deleteCategoryCandidate, setDeleteCategoryCandidate] =
     useState<CustomCategory | null>(null);
+  const [appNotice, setAppNotice] = useState<{
+    message: string;
+    type: "info" | "error";
+  } | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+
+  const notify = useCallback((message: string, type: "info" | "error" = "info") => {
+    setAppNotice({ message, type });
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setAppNotice(null);
+      noticeTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
 
   // Global Keyboard Shortcuts (Desktop environment)
   useEffect(() => {
@@ -167,6 +192,7 @@ export function App() {
       setDeleteCandidateId(null);
       setIsCategoryModalOpen(false);
       setDeleteCategoryCandidate(null);
+      setAppNotice(null);
       void clearSensitiveClipboard();
     }
   }, [isUnlocked, clearSensitiveClipboard]);
@@ -527,6 +553,8 @@ export function App() {
           onDeleteCategory={(cat) => setDeleteCategoryCandidate(cat)}
           counts={counts}
           onLock={lock}
+          onNotify={notify}
+          onVaultChanged={reloadHeaders}
           sharedOverlays={sharedOverlays}
         />
       ) : (
@@ -566,13 +594,15 @@ export function App() {
           onOpenGeneratorForField={handleOpenGeneratorForField}
           generatedPassword={generatedPasswordPayload}
           onConsumeGeneratedPassword={handleConsumeGeneratedPassword}
+          onNotify={notify}
+          onVaultChanged={reloadHeaders}
           sharedOverlays={sharedOverlays}
         />
       )}
 
       <Toast
-        message={copiedMessage ?? entriesError}
-        type={copiedMessage ? "info" : "error"}
+        message={copiedMessage ?? appNotice?.message ?? entriesError}
+        type={copiedMessage ? "info" : appNotice?.type ?? "error"}
       />
       {devSwitcher}
     </div>
