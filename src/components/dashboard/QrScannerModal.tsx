@@ -1,0 +1,294 @@
+// ============================================================================
+// File: QrScannerModal.tsx
+// Description: Adaptive 2FA QR scanner supporting native Android Camera via
+//              tauri-plugin-barcode-scanner, desktop getUserMedia + jsQR, and
+//              image file upload fallback with strict media-track cleanup.
+// ============================================================================
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Camera, ImageUp, RefreshCw } from "lucide-react";
+import { isTauri, parseTotpUri } from "../../services/tauriApi";
+import { useI18n } from "../../i18n";
+import { Modal } from "../common/Modal";
+import { Button } from "../common/Button";
+
+export interface QrScannerModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onScanned: (totpUri: string) => void;
+}
+
+function isNativeMobileTauri(): boolean {
+  return (
+    isTauri() &&
+    typeof navigator !== "undefined" &&
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+  );
+}
+
+export const QrScannerModal: React.FC<QrScannerModalProps> = ({
+  isOpen,
+  onClose,
+  onScanned,
+}) => {
+  const { t } = useI18n();
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [status, setStatus] = useState<"loading" | "streaming" | "denied" | "native">("loading");
+  const [error, setError] = useState<string | null>(null);
+
+  const stopCamera = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  }, []);
+
+  const validateAndAccept = useCallback(
+    async (rawText: string) => {
+      const trimmed = rawText.trim();
+      if (!trimmed.toLowerCase().startsWith("otpauth://totp/")) {
+        setError(t("qr.invalidQr"));
+        return false;
+      }
+      try {
+        await parseTotpUri(trimmed);
+        stopCamera();
+        onScanned(trimmed);
+        onClose();
+        return true;
+      } catch {
+        setError(t("qr.invalidQr"));
+        return false;
+      }
+    },
+    [onClose, onScanned, stopCamera, t]
+  );
+
+  const startDesktopCamera = useCallback(async () => {
+    stopCamera();
+    setError(null);
+    setStatus("loading");
+
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== "function"
+    ) {
+      setStatus("denied");
+      return;
+    }
+
+    try {
+      const { default: jsQR } = await import("jsqr");
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" },
+      });
+      streamRef.current = stream;
+
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+      setStatus("streaming");
+
+      timerRef.current = window.setInterval(() => {
+        const video = videoRef.current;
+        const canvas = canvasRef.current;
+        if (!video || !canvas || video.readyState < 2 || video.videoWidth === 0) return;
+
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return;
+
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const decoded = jsQR(imgData.data, imgData.width, imgData.height);
+        if (decoded?.data) {
+          void validateAndAccept(decoded.data);
+        }
+      }, 150);
+    } catch {
+      setStatus("denied");
+    }
+  }, [stopCamera, validateAndAccept]);
+
+  const startNativeMobileScan = useCallback(async () => {
+    setError(null);
+    setStatus("native");
+    try {
+      const scanner = await import("@tauri-apps/plugin-barcode-scanner");
+      let perm = await scanner.checkPermissions();
+      if (perm !== "granted") {
+        perm = await scanner.requestPermissions();
+      }
+      if (perm !== "granted") {
+        setStatus("denied");
+        return;
+      }
+
+      const result = await scanner.scan({
+        windowed: false,
+        formats: [scanner.Format.QRCode],
+      });
+      if (result?.content) {
+        await validateAndAccept(result.content);
+      } else {
+        setStatus("denied");
+      }
+    } catch {
+      setStatus("denied");
+    }
+  }, [validateAndAccept]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      stopCamera();
+      setError(null);
+      return;
+    }
+
+    if (isNativeMobileTauri()) {
+      void startNativeMobileScan();
+    } else {
+      void startDesktopCamera();
+    }
+
+    return () => {
+      stopCamera();
+    };
+  }, [isOpen, startDesktopCamera, startNativeMobileScan, stopCamera]);
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setError(null);
+
+    try {
+      const [{ default: jsQR }, dataUrl] = await Promise.all([
+        import("jsqr"),
+        new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ""));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        }),
+      ]);
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = dataUrl;
+      });
+      const canvas = canvasRef.current ?? document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) {
+        setError(t("qr.invalidQr"));
+        return;
+      }
+      ctx.drawImage(img, 0, 0);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const decoded = jsQR(data.data, data.width, data.height);
+      if (!decoded?.data) {
+        setError(t("qr.invalidQr"));
+        return;
+      }
+      await validateAndAccept(decoded.data);
+    } catch {
+      setError(t("qr.invalidQr"));
+    }
+  };
+
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} title={t("qr.modalTitle")} maxWidth="sm">
+      <div className="flex flex-col gap-3.5">
+        <div className="relative aspect-square w-full max-w-[280px] mx-auto rounded-2xl overflow-hidden bg-zinc-950 border border-zinc-800 flex items-center justify-center">
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            className={`w-full h-full object-cover ${status === "streaming" ? "block" : "hidden"}`}
+          />
+          <canvas ref={canvasRef} className="hidden" />
+
+          {status === "streaming" && (
+            <div className="pointer-events-none absolute inset-6 border-2 border-white/60 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
+          )}
+
+          {status !== "streaming" && (
+            <div className="p-4 text-center flex flex-col items-center gap-2.5 text-zinc-400">
+              <Camera size={28} className="text-zinc-500" />
+              <p className="text-xs leading-relaxed">
+                {status === "denied" ? t("qr.cameraDenied") : t("qr.cameraLoading")}
+              </p>
+            </div>
+          )}
+        </div>
+
+        <p className="text-[11px] text-center text-zinc-500 dark:text-zinc-400">
+          {t("qr.hint")}
+        </p>
+
+        {error && (
+          <p role="alert" className="text-xs text-center font-medium text-rose-500 dark:text-rose-400">
+            {error}
+          </p>
+        )}
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={handleImageUpload}
+        />
+
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <ImageUp size={14} />
+            <span>{t("qr.uploadImage")}</span>
+          </Button>
+
+          <div className="flex items-center gap-2">
+            {status === "denied" && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  void (isNativeMobileTauri() ? startNativeMobileScan() : startDesktopCamera())
+                }
+              >
+                <RefreshCw size={13} />
+                <span>{t("qr.retryCamera")}</span>
+              </Button>
+            )}
+            <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+              {t("common.cancel")}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+};

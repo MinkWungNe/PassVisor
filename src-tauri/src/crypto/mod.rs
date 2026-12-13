@@ -6,6 +6,7 @@
 
 pub mod cipher;
 pub mod kdf;
+pub mod totp;
 
 use thiserror::Error;
 
@@ -25,12 +26,19 @@ pub enum CryptoError {
 
     #[error("Decryption failed: invalid key or corrupted/tampered payload")]
     DecryptionFailed,
+
+    #[error("Invalid TOTP secret or otpauth URI: {0}")]
+    InvalidTotpInput(String),
 }
 
 pub use cipher::{decrypt, encrypt, CIPHER_VERSION_V1, MIN_PAYLOAD_LENGTH, NONCE_LENGTH};
 pub use kdf::{
     derive_key, derive_key_with_params, generate_salt, KdfParams, 
     ARGON2_ITERATIONS, ARGON2_MEMORY_KIB, ARGON2_PARALLELISM, KEY_LENGTH,
+};
+pub use totp::{
+    decode_base32, generate_totp_at, generate_totp_now, parse_totp_input, ParsedTotpUri,
+    TotpAlgorithm, TotpCodeResult, TotpConfig,
 };
 
 #[cfg(test)]
@@ -164,5 +172,72 @@ mod tests {
             Some(CryptoError::DecryptionFailed),
             "Decryption with wrong key must fail with DecryptionFailed error"
         );
+    }
+
+    #[test]
+    fn test_rfc6238_official_vectors_and_uri_parsing() {
+        // RFC 6238 Appendix B official SHA-1, SHA-256, SHA-512 8-digit vectors
+        let sha1_cfg = TotpConfig {
+            secret_base32: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".to_string(),
+            issuer: None,
+            account: None,
+            algorithm: TotpAlgorithm::SHA1,
+            digits: 8,
+            period: 30,
+        };
+        assert_eq!(generate_totp_at(&sha1_cfg, 59).unwrap().code, "94287082");
+        assert_eq!(generate_totp_at(&sha1_cfg, 1_111_111_109).unwrap().code, "07081804");
+        assert_eq!(generate_totp_at(&sha1_cfg, 1_234_567_890).unwrap().code, "89005924");
+        assert_eq!(generate_totp_at(&sha1_cfg, 2_000_000_000).unwrap().code, "69279037");
+        assert_eq!(generate_totp_at(&sha1_cfg, 20_000_000_000).unwrap().code, "65353130");
+
+        let sha256_cfg = TotpConfig {
+            secret_base32: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA====".to_string(),
+            issuer: None,
+            account: None,
+            algorithm: TotpAlgorithm::SHA256,
+            digits: 8,
+            period: 30,
+        };
+        assert_eq!(generate_totp_at(&sha256_cfg, 59).unwrap().code, "46119246");
+        assert_eq!(generate_totp_at(&sha256_cfg, 1_234_567_890).unwrap().code, "91819424");
+
+        let sha512_cfg = TotpConfig {
+            secret_base32: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA=".to_string(),
+            issuer: None,
+            account: None,
+            algorithm: TotpAlgorithm::SHA512,
+            digits: 8,
+            period: 30,
+        };
+        assert_eq!(generate_totp_at(&sha512_cfg, 59).unwrap().code, "90693936");
+        assert_eq!(generate_totp_at(&sha512_cfg, 1_234_567_890).unwrap().code, "93441116");
+
+        // Valid otpauth URI parsing + raw Base32 spaces/lowercase normalization
+        let parsed_uri = parse_totp_input(
+            "otpauth://totp/GitHub:alice%40example.com?secret=jbsw y3dp ehp k3pxp&issuer=GitHub&algorithm=SHA256&digits=6&period=60",
+        )
+        .unwrap();
+        assert_eq!(parsed_uri.secret_base32, "JBSWY3DPEHPK3PXP");
+        assert_eq!(parsed_uri.issuer.as_deref(), Some("GitHub"));
+        assert_eq!(parsed_uri.account.as_deref(), Some("alice@example.com"));
+        assert_eq!(parsed_uri.algorithm, TotpAlgorithm::SHA256);
+        assert_eq!(parsed_uri.digits, 6);
+        assert_eq!(parsed_uri.period, 60);
+
+        let raw = parse_totp_input("jbsw y3dp-ehpk3pxp").unwrap();
+        assert_eq!(raw.secret_base32, "JBSWY3DPEHPK3PXP");
+        assert_eq!(raw.digits, 6);
+        assert_eq!(raw.period, 30);
+
+        // Reject HOTP and invalid Base32 characters
+        assert!(matches!(
+            parse_totp_input("otpauth://hotp/Test?secret=JBSWY3DPEHPK3PXP"),
+            Err(CryptoError::InvalidTotpInput(_))
+        ));
+        assert!(matches!(
+            parse_totp_input("INVALID!189"),
+            Err(CryptoError::InvalidTotpInput(_))
+        ));
     }
 }

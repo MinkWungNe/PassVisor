@@ -18,6 +18,7 @@ import {
   Trash2,
   ExternalLink,
   Shield,
+  ShieldCheck,
   Clock,
   Plus,
   Sparkles,
@@ -34,6 +35,7 @@ import { isTauri } from "../../services/tauriApi";
 import { useI18n } from "../../i18n";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
+import { TotpFieldView } from "./TotpFieldView";
 
 export interface EntryDetailProps {
   entry: VaultEntry | null;
@@ -72,6 +74,7 @@ export function parseSafeHttpUrl(rawUrl: string): string | null {
 function getFieldIcon(field: CustomField, size = 14) {
   if (field.field_type === "url") return <Globe size={size} />;
   if (field.field_type === "concealed") return <Lock size={size} />;
+  if (field.field_type === "totp") return <ShieldCheck size={size} />;
 
   const lbl = field.label.toLowerCase();
   if (lbl.includes("user") || lbl.includes("email") || lbl.includes("login") || lbl.includes("account")) {
@@ -302,6 +305,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
 
             <div className="flex flex-col gap-2">
               {entry.fields.map((field) => {
+                const isTotp = field.field_type === "totp";
                 const isConcealed = field.field_type === "concealed";
                 const isRevealed = Boolean(revealedFields[field.id]);
                 const isCopied = copiedFieldId === field.id;
@@ -343,7 +347,8 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                       </div>
 
                       {/* Action Suite: Reveal / Open Link / Copy */}
-                      <div className="flex items-center gap-1 select-none shrink-0">
+                      {!isTotp && (
+                        <div className="flex items-center gap-1 select-none shrink-0">
                         {isConcealed && (
                           <Tooltip content={isRevealed ? t("detail.conceal") : t("detail.reveal")} placement="top">
                             <button
@@ -395,25 +400,30 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                             )}
                           </button>
                         )}
-                      </div>
-                    </div>
-
-                    {/* Bottom Row: Field Value Inset Box */}
-                    <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950/80 border border-zinc-200/60 dark:border-zinc-800/60 font-mono text-xs sm:text-sm text-zinc-900 dark:text-zinc-100 break-all select-text shadow-2xs">
-                      {isConcealed && !isRevealed ? (
-                        <span className="tracking-widest text-zinc-400 dark:text-zinc-500 font-sans">
-                          ••••••••••••••••
-                        </span>
-                      ) : (
-                        <span>
-                          {field.value || (
-                            <em className="text-zinc-400 dark:text-zinc-500 font-sans text-xs">
-                              {t("detail.none")}
-                            </em>
-                          )}
-                        </span>
+                        </div>
                       )}
                     </div>
+
+                    {/* Bottom Row: Live TOTP Authenticator OR Field Value Inset Box */}
+                    {isTotp ? (
+                      <TotpFieldView field={field} isCopied={isCopied} onCopy={onCopy} />
+                    ) : (
+                      <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950/80 border border-zinc-200/60 dark:border-zinc-800/60 font-mono text-xs sm:text-sm text-zinc-900 dark:text-zinc-100 break-all select-text shadow-2xs">
+                        {isConcealed && !isRevealed ? (
+                          <span className="tracking-widest text-zinc-400 dark:text-zinc-500 font-sans">
+                            ••••••••••••••••
+                          </span>
+                        ) : (
+                          <span>
+                            {field.value || (
+                              <em className="text-zinc-400 dark:text-zinc-500 font-sans text-xs">
+                                {t("detail.none")}
+                              </em>
+                            )}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}

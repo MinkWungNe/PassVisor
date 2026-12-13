@@ -15,6 +15,7 @@ pub enum FieldType {
     Concealed,
     Note,
     Url,
+    Totp,
 }
 
 /// An individual field within a vault item with custom label, order, and type.
@@ -35,7 +36,7 @@ pub struct CustomField {
 
 impl std::fmt::Debug for CustomField {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let display_val = if self.field_type == FieldType::Concealed {
+        let display_val = if matches!(self.field_type, FieldType::Concealed | FieldType::Totp) {
             "[REDACTED]"
         } else {
             &self.value

@@ -6,13 +6,14 @@
 // ============================================================================
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, Trash2, Sparkles, Check, X, ChevronUp, ChevronDown, GripVertical } from "lucide-react";
+import { Plus, Trash2, Sparkles, Check, X, ChevronUp, ChevronDown, GripVertical, QrCode } from "lucide-react";
 import { CustomCategory, CustomField, FieldType, VaultEntry } from "../../types";
 import { Input } from "../common/Input";
 import { Button } from "../common/Button";
 import { Tooltip } from "../common/Tooltip";
 import { useI18n } from "../../i18n";
 import { usePointerSortable } from "../../hooks/usePointerSortable";
+import { QrScannerModal } from "./QrScannerModal";
 
 export const MAX_FIELDS_PER_ENTRY = 30;
 
@@ -44,6 +45,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   const [notes, setNotes] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [scanTargetFieldId, setScanTargetFieldId] = useState<string | null>(null);
 
   const handleReorderField = useCallback((fromIndex: number, toIndex: number) => {
     setFields((prev) => {
@@ -350,6 +352,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                     <option value="text">{t("form.typeText")}</option>
                     <option value="concealed">{t("form.typePassword")}</option>
                     <option value="url">{t("form.typeUrl")}</option>
+                    <option value="totp">{t("form.typeTotp")}</option>
                   </select>
 
                   {field.field_type === "concealed" && (
@@ -361,6 +364,19 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                         className="p-1 rounded-md text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-white dark:hover:bg-zinc-800 hover:shadow-xs transition-colors cursor-pointer"
                       >
                         <Sparkles size={14} />
+                      </button>
+                    </Tooltip>
+                  )}
+
+                  {field.field_type === "totp" && (
+                    <Tooltip content={t("form.scanQr")} placement="top">
+                      <button
+                        type="button"
+                        onClick={() => setScanTargetFieldId(field.id)}
+                        aria-label={t("form.scanQr")}
+                        className="p-1 rounded-md text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-white dark:hover:bg-zinc-800 hover:shadow-xs transition-colors cursor-pointer"
+                      >
+                        <QrCode size={14} />
                       </button>
                     </Tooltip>
                   )}
@@ -380,11 +396,15 @@ export const EntryForm: React.FC<EntryFormProps> = ({
 
               {/* Value Input */}
               <Input
-                type={field.field_type === "concealed" ? "password" : "text"}
-                isPassword={field.field_type === "concealed"}
+                type={field.field_type === "concealed" || field.field_type === "totp" ? "password" : "text"}
+                isPassword={field.field_type === "concealed" || field.field_type === "totp"}
                 value={field.value}
                 onChange={(e) => handleFieldChange(field.id, e.target.value)}
-                placeholder={t("form.valuePlaceholder", { label: field.label.toLowerCase() })}
+                placeholder={
+                  field.field_type === "totp"
+                    ? t("form.totpPlaceholder")
+                    : t("form.valuePlaceholder", { label: field.label.toLowerCase() })
+                }
               />
             </div>
           ))}
@@ -428,6 +448,16 @@ export const EntryForm: React.FC<EntryFormProps> = ({
           <span>{initialEntry ? t("form.saveChanges") : t("form.createItem")}</span>
         </Button>
       </div>
+
+      <QrScannerModal
+        isOpen={scanTargetFieldId !== null}
+        onClose={() => setScanTargetFieldId(null)}
+        onScanned={(uri) => {
+          if (scanTargetFieldId) {
+            handleFieldChange(scanTargetFieldId, uri);
+          }
+        }}
+      />
     </form>
   );
 };

@@ -228,9 +228,9 @@ fn payload_matches_query(payload: &VaultItemPayload, query_lower: &str) -> bool 
         }
     }
 
-    // Never match concealed secrets
+    // Never match concealed secrets or TOTP seeds
     for field in &payload.fields {
-        if field.field_type == FieldType::Concealed {
+        if matches!(field.field_type, FieldType::Concealed | FieldType::Totp) {
             continue;
         }
         if field.label.to_lowercase().contains(query_lower)
