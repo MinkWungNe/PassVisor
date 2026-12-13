@@ -126,6 +126,8 @@ pub fn run() {
             commands::backup::import_third_party,
             commands::totp::parse_totp_uri,
             commands::totp::generate_totp_code,
+            commands::totp::list_totp_codes,
+            commands::totp::link_totp_to_entry,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

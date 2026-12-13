@@ -18,6 +18,7 @@ import { EntryForm } from "../dashboard/EntryForm";
 import { EntryDetail } from "../dashboard/EntryDetail";
 import { EntryList } from "../dashboard/EntryList";
 import { SettingsView } from "../dashboard/SettingsView";
+import { AuthenticatorView } from "../dashboard/AuthenticatorView";
 
 export interface MobileShellProps {
   theme: ThemeMode;
@@ -31,6 +32,7 @@ export interface MobileShellProps {
   onOpenGeneratorForField: (fieldId: string) => void;
   generatedPassword: { fieldId: string; value: string } | null;
   onConsumeGeneratedPassword: () => void;
+  isPromotingFromTotp: boolean;
   selectedEntry: VaultEntry | null;
   selectedId: string | null;
   isDetailLoading: boolean;
@@ -44,6 +46,7 @@ export interface MobileShellProps {
   onAddNew: () => void;
   onOpenGenerator: () => void;
   headers: VaultEntryHeader[];
+  vaultHeaders: VaultEntryHeader[];
   searchQuery: string;
   onSearchChange: (q: string) => void;
   isListLoading: boolean;
@@ -55,6 +58,11 @@ export interface MobileShellProps {
   onDeleteCategory: (cat: CustomCategory) => void;
   counts: Record<string, number>;
   onLock: () => void;
+  isUnlocked: boolean;
+  onOpenLinkedEntry: (entryId: string) => void;
+  onDeleteStandaloneTotp: (entryId: string, title: string) => void;
+  onToggleFavoriteStandalone: (entryId: string) => Promise<void>;
+  onPromoteTotpToCard: (entry: VaultEntry) => void;
   onNotify: (message: string, type?: "info" | "error") => void;
   onVaultChanged: () => Promise<void> | void;
   sharedOverlays: React.ReactNode;
@@ -72,6 +80,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   onOpenGeneratorForField,
   generatedPassword,
   onConsumeGeneratedPassword,
+  isPromotingFromTotp,
   selectedEntry,
   selectedId,
   isDetailLoading,
@@ -85,6 +94,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   onAddNew,
   onOpenGenerator,
   headers,
+  vaultHeaders,
   searchQuery,
   onSearchChange,
   isListLoading,
@@ -96,6 +106,11 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   onDeleteCategory,
   counts,
   onLock,
+  isUnlocked,
+  onOpenLinkedEntry,
+  onDeleteStandaloneTotp,
+  onToggleFavoriteStandalone,
+  onPromoteTotpToCard,
   onNotify,
   onVaultChanged,
   sharedOverlays,
@@ -103,11 +118,13 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   const { t } = useI18n();
 
   const mobileTitle = isFormOpen
-    ? editingEntry
+    ? editingEntry && !isPromotingFromTotp
       ? t("mobile.editCard")
       : t("mobile.addCard")
     : selectedEntry
     ? t("mobile.cardDetail")
+    : mobileTab === "authenticator"
+    ? t("auth2fa.title")
     : mobileTab === "generator"
     ? t("gen.title")
     : mobileTab === "settings"
@@ -141,6 +158,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               generatedPassword={generatedPassword}
               onConsumeGeneratedPassword={onConsumeGeneratedPassword}
               isMobilePage={true}
+              isPromotingFromTotp={isPromotingFromTotp}
             />
           </div>
         ) : selectedEntry ? (
@@ -186,6 +204,23 @@ export const MobileShell: React.FC<MobileShellProps> = ({
             </div>
 
             <MobileFloatingActionButton onClick={onAddNew} />
+          </div>
+        ) : mobileTab === "authenticator" ? (
+          <div className="flex-1 flex flex-col overflow-hidden animate-view-fade">
+            <AuthenticatorView
+              isUnlocked={isUnlocked}
+              vaultHeaders={vaultHeaders}
+              copiedFieldId={copiedFieldId}
+              onCopy={onCopy}
+              onOpenLinkedEntry={onOpenLinkedEntry}
+              onSaveEntry={onSaveEntry}
+              onDeleteStandalone={onDeleteStandaloneTotp}
+              onToggleFavoriteStandalone={onToggleFavoriteStandalone}
+              onPromoteToCard={onPromoteTotpToCard}
+              onVaultChanged={onVaultChanged}
+              onNotify={onNotify}
+              isMobile={true}
+            />
           </div>
         ) : mobileTab === "generator" ? (
           <div className="flex-1 flex flex-col overflow-hidden animate-view-fade">

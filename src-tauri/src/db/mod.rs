@@ -23,8 +23,9 @@ pub use categories::{
     MAX_CATEGORY_NAME_LEN,
 };
 pub use entries::{
-    create_entry, delete_entry, get_entry_by_id, list_entry_headers, search_entry_headers,
-    search_entry_headers_deep, toggle_favorite, update_entry,
+    create_entry, delete_entry, get_entry_by_id, link_totp_to_entry, list_entry_headers,
+    list_totp_summaries, search_entry_headers, search_entry_headers_deep, toggle_favorite,
+    update_entry, TotpItemSummary,
 };
 pub use error::DbError;
 pub use importers::{
@@ -1114,6 +1115,120 @@ mod tests {
         assert!(search_entry_headers_deep(&conn, &key, "JBSWY3DPEHPK3PXP", None)
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn test_list_totp_summaries_and_atomic_linking() {
+        let conn = setup_test_db();
+        let key = [0x55u8; 32];
+        initialize_vault(&conn, &key, &[0x21u8; 16], &KdfParams::default()).unwrap();
+
+        // Reserved check: custom category named "totp" must be rejected
+        assert!(matches!(
+            validate_category_name("totp"),
+            Err(DbError::InvalidCategoryName(_))
+        ));
+
+        // 1. Standalone TOTP (starred), Linked card TOTP, and Broken TOTP
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "solo-1".to_string(),
+                title: "VPN Work".to_string(),
+                category: "totp".to_string(),
+                is_favorite: true,
+                fields: vec![
+                    CustomField {
+                        id: "acc".to_string(),
+                        label: "Account".to_string(),
+                        field_type: FieldType::Text,
+                        value: "alice@work.io".to_string(),
+                    },
+                    CustomField {
+                        id: "t-solo".to_string(),
+                        label: "2FA".to_string(),
+                        field_type: FieldType::Totp,
+                        value: "JBSWY3DPEHPK3PXP".to_string(),
+                    },
+                ],
+                notes: None,
+                created_at: 1000,
+                updated_at: 1000,
+            },
+        )
+        .unwrap();
+
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "login-1".to_string(),
+                title: "Acme Login".to_string(),
+                category: "login".to_string(),
+                is_favorite: false,
+                fields: vec![CustomField {
+                    id: "u1".to_string(),
+                    label: "Username".to_string(),
+                    field_type: FieldType::Text,
+                    value: "bob@acme.com".to_string(),
+                }],
+                notes: None,
+                created_at: 1000,
+                updated_at: 1000,
+            },
+        )
+        .unwrap();
+
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "broken-totp".to_string(),
+                title: "Broken".to_string(),
+                category: "totp".to_string(),
+                is_favorite: false,
+                fields: vec![CustomField {
+                    id: "t-bad".to_string(),
+                    label: "2FA".to_string(),
+                    field_type: FieldType::Totp,
+                    value: "INVALID!1".to_string(),
+                }],
+                notes: None,
+                created_at: 1000,
+                updated_at: 1000,
+            },
+        )
+        .unwrap();
+
+        let summaries = list_totp_summaries(&conn, &key).unwrap();
+        assert_eq!(summaries.len(), 2);
+        // Starred standalone comes first with valid 6-digit code and account_hint fallback
+        assert_eq!(summaries[0].entry_id, "solo-1");
+        assert!(summaries[0].is_standalone);
+        assert_eq!(summaries[0].account_hint.as_deref(), Some("alice@work.io"));
+        assert!(!summaries[0].is_invalid);
+        assert_eq!(summaries[0].code.as_ref().unwrap().len(), 6);
+        // Broken item isolated cleanly
+        assert_eq!(summaries[1].entry_id, "broken-totp");
+        assert!(summaries[1].is_invalid);
+        assert!(summaries[1].code.is_none());
+
+        // 2. Link standalone solo-1 into login-1 atomically
+        assert!(link_totp_to_entry(&conn, &key, "solo-1", "solo-1").is_err());
+        link_totp_to_entry(&conn, &key, "solo-1", "login-1").unwrap();
+
+        assert!(get_entry_by_id(&conn, &key, "solo-1").unwrap().is_none());
+        let linked = get_entry_by_id(&conn, &key, "login-1").unwrap().unwrap();
+        assert!(linked.is_favorite); // Preserved star
+        assert_eq!(linked.fields.len(), 2);
+        assert_eq!(linked.fields[1].field_type, FieldType::Totp);
+
+        // Now summary points to login-1 as non-standalone with username fallback
+        let after = list_totp_summaries(&conn, &key).unwrap();
+        let linked_summary = after.iter().find(|s| s.entry_id == "login-1").unwrap();
+        assert!(!linked_summary.is_standalone);
+        assert_eq!(linked_summary.account_hint.as_deref(), Some("bob@acme.com"));
     }
 }
 

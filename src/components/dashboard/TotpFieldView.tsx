@@ -1,7 +1,7 @@
 // ============================================================================
 // File: TotpFieldView.tsx
-// Description: Live RFC 6238 TOTP code display with circular countdown ring,
-//              grouped digits formatting, and 1-click sensitive clipboard copy.
+// Description: Live RFC 6238 TOTP code display with shared circular countdown ring,
+//              grouped digits formatting, sleep/wake resync, and sensitive copy.
 // ============================================================================
 
 import React, { useCallback, useEffect, useState } from "react";
@@ -21,6 +21,65 @@ export function formatTotpDigits(code: string): string {
   if (code.length === 8) return `${code.slice(0, 4)} ${code.slice(4)}`;
   return code;
 }
+
+export interface TotpCountdownRingProps {
+  remaining: number;
+  period: number;
+  ariaLabel: string;
+}
+
+export const TotpCountdownRing: React.FC<TotpCountdownRingProps> = ({
+  remaining,
+  period,
+  ariaLabel,
+}) => {
+  const safePeriod = period > 0 ? period : 30;
+  const progress = Math.max(0, Math.min(1, remaining / safePeriod));
+  const radius = 10;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - progress);
+  const isExpiringSoon = remaining <= 5;
+
+  return (
+    <div
+      className="relative flex items-center justify-center w-7 h-7 shrink-0"
+      aria-label={ariaLabel}
+    >
+      <svg className="w-7 h-7 -rotate-90" viewBox="0 0 26 26">
+        <circle
+          cx="13"
+          cy="13"
+          r={radius}
+          fill="none"
+          strokeWidth="2.5"
+          className="stroke-zinc-200 dark:stroke-zinc-800"
+        />
+        <circle
+          cx="13"
+          cy="13"
+          r={radius}
+          fill="none"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          className={`transition-[stroke-dashoffset] duration-300 ${
+            isExpiringSoon
+              ? "stroke-rose-500"
+              : "stroke-emerald-500 dark:stroke-emerald-400"
+          }`}
+        />
+      </svg>
+      <span
+        className={`absolute text-[9px] font-mono font-bold tabular-nums ${
+          isExpiringSoon ? "text-rose-500" : "text-zinc-600 dark:text-zinc-300"
+        }`}
+      >
+        {remaining}
+      </span>
+    </div>
+  );
+};
 
 export const TotpFieldView: React.FC<TotpFieldViewProps> = ({
   field,
@@ -52,6 +111,21 @@ export const TotpFieldView: React.FC<TotpFieldViewProps> = ({
 
   useEffect(() => {
     void refreshCode();
+  }, [refreshCode]);
+
+  // Immediately re-sync code after device sleep or background tab switch
+  useEffect(() => {
+    const handleResume = () => {
+      if (document.visibilityState === "visible") {
+        void refreshCode();
+      }
+    };
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("focus", handleResume);
+    return () => {
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", handleResume);
+    };
   }, [refreshCode]);
 
   useEffect(() => {
@@ -89,53 +163,16 @@ export const TotpFieldView: React.FC<TotpFieldViewProps> = ({
   }
 
   const period = totp?.period ?? 30;
-  const progress = Math.max(0, Math.min(1, remaining / period));
-  const radius = 10;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - progress);
   const isExpiringSoon = remaining <= 5;
 
   return (
     <div className="p-2.5 sm:px-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/80 border border-zinc-200/60 dark:border-zinc-800/60 flex items-center justify-between gap-3">
       <div className="flex items-center gap-3 min-w-0">
-        {/* Circular countdown indicator */}
-        <div
-          className="relative flex items-center justify-center w-7 h-7 shrink-0"
-          aria-label={t("detail.totpExpiresIn", { seconds: remaining })}
-        >
-          <svg className="w-7 h-7 -rotate-90" viewBox="0 0 26 26">
-            <circle
-              cx="13"
-              cy="13"
-              r={radius}
-              fill="none"
-              strokeWidth="2.5"
-              className="stroke-zinc-200 dark:stroke-zinc-800"
-            />
-            <circle
-              cx="13"
-              cy="13"
-              r={radius}
-              fill="none"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeDasharray={circumference}
-              strokeDashoffset={dashOffset}
-              className={`transition-[stroke-dashoffset] duration-300 ${
-                isExpiringSoon
-                  ? "stroke-rose-500"
-                  : "stroke-emerald-500 dark:stroke-emerald-400"
-              }`}
-            />
-          </svg>
-          <span
-            className={`absolute text-[9px] font-mono font-bold tabular-nums ${
-              isExpiringSoon ? "text-rose-500" : "text-zinc-600 dark:text-zinc-300"
-            }`}
-          >
-            {remaining}
-          </span>
-        </div>
+        <TotpCountdownRing
+          remaining={remaining}
+          period={period}
+          ariaLabel={t("detail.totpExpiresIn", { seconds: remaining })}
+        />
 
         <span
           className={`font-mono text-lg sm:text-xl font-bold tracking-wider tabular-nums select-all ${

@@ -88,6 +88,7 @@ export function App() {
 
   const {
     headers,
+    vaultHeaders,
     customCategories,
     counts,
     selectedEntry,
@@ -109,9 +110,11 @@ export function App() {
   } = useEntries(isUnlocked);
 
   // View & Modal Dialog States
+  const [isAuthenticatorOpen, setIsAuthenticatorOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<VaultEntry | null>(null);
+  const [isPromotingTotp, setIsPromotingTotp] = useState(false);
 
   const [isGeneratorOpen, setIsGeneratorOpen] = useState(false);
   const [targetFieldForGen, setTargetFieldForGen] = useState<string | null>(null);
@@ -120,7 +123,11 @@ export function App() {
     value: string;
   } | null>(null);
 
-  const [deleteCandidateId, setDeleteCandidateId] = useState<string | null>(null);
+  const [deleteCandidate, setDeleteCandidate] = useState<{
+    id: string;
+    hasTotp: boolean;
+    standaloneTitle?: string;
+  } | null>(null);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [deleteCategoryCandidate, setDeleteCategoryCandidate] =
     useState<CustomCategory | null>(null);
@@ -183,13 +190,15 @@ export function App() {
   // Clear transient modal/form states and sensitive clipboard when vault locks
   useEffect(() => {
     if (!isUnlocked) {
+      setIsAuthenticatorOpen(false);
       setIsSettingsOpen(false);
       setIsFormOpen(false);
       setEditingEntry(null);
+      setIsPromotingTotp(false);
       setIsGeneratorOpen(false);
       setTargetFieldForGen(null);
       setGeneratedPasswordPayload(null);
-      setDeleteCandidateId(null);
+      setDeleteCandidate(null);
       setIsCategoryModalOpen(false);
       setDeleteCategoryCandidate(null);
       setAppNotice(null);
@@ -198,22 +207,74 @@ export function App() {
   }, [isUnlocked, clearSensitiveClipboard]);
 
   const handleSelectCategory = (cat: string) => {
+    setIsAuthenticatorOpen(false);
     setIsSettingsOpen(false);
     setSelectedCategory(cat);
   };
 
   const handleSelectEntry = (id: string) => {
+    setIsAuthenticatorOpen(false);
     setIsSettingsOpen(false);
     void selectEntryById(id);
   };
 
+  const handleOpenLinkedEntry = (entryId: string) => {
+    setIsAuthenticatorOpen(false);
+    setIsSettingsOpen(false);
+    setSelectedCategory("all");
+    setSearchQuery("");
+    setMobileTab("vault");
+    void selectEntryById(entryId);
+  };
+
+  const handlePromoteTotpToCard = (standalone: VaultEntry) => {
+    const accountField = standalone.fields.find((f) => f.field_type === "text");
+    const totpFields = standalone.fields.filter((f) => f.field_type === "totp");
+    const prefilled: VaultEntry = {
+      ...standalone,
+      category: "login",
+      fields: [
+        {
+          id: crypto.randomUUID(),
+          label: t("form.tplUsername"),
+          field_type: "text",
+          value: accountField?.value ?? "",
+        },
+        {
+          id: crypto.randomUUID(),
+          label: t("form.tplPassword"),
+          field_type: "concealed",
+          value: "",
+        },
+        {
+          id: crypto.randomUUID(),
+          label: t("form.tplUrl"),
+          field_type: "url",
+          value: "",
+        },
+        ...totpFields,
+      ],
+    };
+    setIsAuthenticatorOpen(false);
+    setIsSettingsOpen(false);
+    setSelectedCategory("all");
+    setSearchQuery("");
+    setMobileTab("vault");
+    setIsPromotingTotp(true);
+    setEditingEntry(prefilled);
+    setGeneratedPasswordPayload(null);
+    setIsFormOpen(true);
+  };
+
   const handleAddNew = () => {
+    setIsPromotingTotp(false);
     setEditingEntry(null);
     setGeneratedPasswordPayload(null);
     setIsFormOpen(true);
   };
 
   const handleEdit = (entry: VaultEntry) => {
+    setIsPromotingTotp(false);
     setEditingEntry(entry);
     setGeneratedPasswordPayload(null);
     setIsFormOpen(true);
@@ -221,6 +282,7 @@ export function App() {
 
   const handleCloseForm = () => {
     setIsFormOpen(false);
+    setIsPromotingTotp(false);
     setEditingEntry(null);
     setGeneratedPasswordPayload(null);
     setTargetFieldForGen(null);
@@ -252,9 +314,13 @@ export function App() {
   };
 
   const confirmDelete = async () => {
-    if (deleteCandidateId) {
-      await removeEntry(deleteCandidateId);
-      setDeleteCandidateId(null);
+    if (deleteCandidate) {
+      const wasStandalone = Boolean(deleteCandidate.standaloneTitle);
+      const deleted = await removeEntry(deleteCandidate.id);
+      setDeleteCandidate(null);
+      if (deleted && wasStandalone) {
+        notify(t("auth2fa.deletedToast"), "info");
+      }
     }
   };
 
@@ -339,8 +405,8 @@ export function App() {
       setDeleteCategoryCandidate(null);
       return true;
     }
-    if (deleteCandidateId) {
-      setDeleteCandidateId(null);
+    if (deleteCandidate) {
+      setDeleteCandidate(null);
       return true;
     }
     if (isCategoryModalOpen) {
@@ -467,17 +533,24 @@ export function App() {
       />
 
       <Modal
-        isOpen={Boolean(deleteCandidateId)}
-        onClose={() => setDeleteCandidateId(null)}
-        title={t("delete.title")}
+        isOpen={Boolean(deleteCandidate)}
+        onClose={() => setDeleteCandidate(null)}
+        title={deleteCandidate?.standaloneTitle ? t("auth2fa.deleteAction") : t("delete.title")}
         maxWidth="sm"
       >
         <div className="flex flex-col gap-4 text-left">
           <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
-            {t("delete.confirm")}
+            {deleteCandidate?.standaloneTitle
+              ? t("auth2fa.deleteConfirm", { title: deleteCandidate.standaloneTitle })
+              : t("delete.confirm")}
           </p>
+          {!deleteCandidate?.standaloneTitle && deleteCandidate?.hasTotp && (
+            <p className="text-xs font-medium text-rose-600 dark:text-rose-400 leading-relaxed">
+              {t("delete.totpWarning")}
+            </p>
+          )}
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="secondary" size="sm" onClick={() => setDeleteCandidateId(null)}>
+            <Button variant="secondary" size="sm" onClick={() => setDeleteCandidate(null)}>
               {t("common.cancel")}
             </Button>
             <Button variant="danger" size="sm" onClick={confirmDelete}>
@@ -529,19 +602,29 @@ export function App() {
           onOpenGeneratorForField={handleOpenGeneratorForField}
           generatedPassword={generatedPasswordPayload}
           onConsumeGeneratedPassword={handleConsumeGeneratedPassword}
+          isPromotingFromTotp={isPromotingTotp}
           selectedEntry={selectedEntry}
           selectedId={selectedId}
           isDetailLoading={isDetailLoading}
           onClearSelectedEntry={() => void selectEntryById(null)}
           onSelectEntry={handleSelectEntry}
           onEdit={handleEdit}
-          onDeleteEntry={(id) => setDeleteCandidateId(id)}
+          onDeleteEntry={(id) =>
+            setDeleteCandidate({
+              id,
+              hasTotp: Boolean(
+                selectedEntry?.id === id &&
+                  selectedEntry.fields.some((f) => f.field_type === "totp")
+              ),
+            })
+          }
           onToggleFavorite={toggleEntryFavorite}
           onCopy={copyToClipboard}
           copiedFieldId={copiedFieldId}
           onAddNew={handleAddNew}
           onOpenGenerator={handleOpenStandaloneGenerator}
           headers={headers}
+          vaultHeaders={vaultHeaders}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           isListLoading={isListLoading}
@@ -553,6 +636,15 @@ export function App() {
           onDeleteCategory={(cat) => setDeleteCategoryCandidate(cat)}
           counts={counts}
           onLock={lock}
+          isUnlocked={isUnlocked}
+          onOpenLinkedEntry={handleOpenLinkedEntry}
+          onDeleteStandaloneTotp={(id, title) =>
+            setDeleteCandidate({ id, hasTotp: true, standaloneTitle: title })
+          }
+          onToggleFavoriteStandalone={async (id) => {
+            await toggleEntryFavorite(id);
+          }}
+          onPromoteTotpToCard={handlePromoteTotpToCard}
           onNotify={notify}
           onVaultChanged={reloadHeaders}
           sharedOverlays={sharedOverlays}
@@ -567,12 +659,22 @@ export function App() {
           onOpenCreateCategory={() => setIsCategoryModalOpen(true)}
           onDeleteCategory={(cat) => setDeleteCategoryCandidate(cat)}
           onOpenGenerator={handleOpenStandaloneGenerator}
+          isAuthenticatorOpen={isAuthenticatorOpen}
+          onOpenAuthenticator={() => {
+            setIsSettingsOpen(false);
+            setIsAuthenticatorOpen(true);
+          }}
+          onCloseAuthenticator={() => setIsAuthenticatorOpen(false)}
           isSettingsOpen={isSettingsOpen}
-          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenSettings={() => {
+            setIsAuthenticatorOpen(false);
+            setIsSettingsOpen(true);
+          }}
           onCloseSettings={() => setIsSettingsOpen(false)}
           onLock={lock}
           counts={counts}
           headers={headers}
+          vaultHeaders={vaultHeaders}
           selectedId={selectedId}
           selectedEntry={selectedEntry}
           onSelectEntry={handleSelectEntry}
@@ -583,7 +685,15 @@ export function App() {
           searchInputRef={searchInputRef}
           onAddNew={handleAddNew}
           onEdit={handleEdit}
-          onDeleteEntry={(id) => setDeleteCandidateId(id)}
+          onDeleteEntry={(id) =>
+            setDeleteCandidate({
+              id,
+              hasTotp: Boolean(
+                selectedEntry?.id === id &&
+                  selectedEntry.fields.some((f) => f.field_type === "totp")
+              ),
+            })
+          }
           onToggleFavorite={toggleEntryFavorite}
           onCopy={copyToClipboard}
           copiedFieldId={copiedFieldId}
@@ -594,6 +704,16 @@ export function App() {
           onOpenGeneratorForField={handleOpenGeneratorForField}
           generatedPassword={generatedPasswordPayload}
           onConsumeGeneratedPassword={handleConsumeGeneratedPassword}
+          isPromotingFromTotp={isPromotingTotp}
+          isUnlocked={isUnlocked}
+          onOpenLinkedEntry={handleOpenLinkedEntry}
+          onDeleteStandaloneTotp={(id, title) =>
+            setDeleteCandidate({ id, hasTotp: true, standaloneTitle: title })
+          }
+          onToggleFavoriteStandalone={async (id) => {
+            await toggleEntryFavorite(id);
+          }}
+          onPromoteTotpToCard={handlePromoteTotpToCard}
           onNotify={notify}
           onVaultChanged={reloadHeaders}
           sharedOverlays={sharedOverlays}

@@ -90,3 +90,20 @@ export interface TotpCodeResult {
   issuer: string | null;
   account: string | null;
 }
+
+export interface TotpItemSummary {
+  entry_id: string;
+  entry_title: string;
+  entry_category: string;
+  is_standalone: boolean;
+  is_favorite: boolean;
+  field_id: string;
+  field_label: string;
+  account_hint: string | null;
+  issuer: string | null;
+  code: string | null;
+  digits: number;
+  period: number;
+  remaining_seconds: number;
+  is_invalid: boolean;
+}

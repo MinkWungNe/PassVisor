@@ -22,6 +22,7 @@ import { getErrorMessage } from "../utils/error";
 
 export interface EntriesHookState {
   headers: VaultEntryHeader[];
+  vaultHeaders: VaultEntryHeader[];
   customCategories: CustomCategory[];
   counts: Record<string, number>;
   selectedEntry: VaultEntry | null;
@@ -144,9 +145,14 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     };
   }, [isUnlocked, searchQuery, searchRevision]);
 
+  const vaultHeaders = useMemo<VaultEntryHeader[]>(
+    () => allHeaders.filter((item) => item.category.toLowerCase() !== "totp"),
+    [allHeaders]
+  );
+
   const counts = useMemo<Record<string, number>>(() => {
     const next: Record<string, number> = {
-      all: allHeaders.length,
+      all: vaultHeaders.length,
       favorites: 0,
       login: 0,
       card: 0,
@@ -155,18 +161,20 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     for (const cat of customCategories) {
       next[cat.name] = 0;
     }
-    for (const item of allHeaders) {
+    for (const item of vaultHeaders) {
       if (item.is_favorite) next.favorites += 1;
       next[item.category] = (next[item.category] ?? 0) + 1;
     }
     return next;
-  }, [allHeaders, customCategories]);
+  }, [vaultHeaders, customCategories]);
 
   const headers = useMemo<VaultEntryHeader[]>(() => {
     const queryLower = searchQuery.trim().toLowerCase();
     const source = queryLower
-      ? searchMatches ?? allHeaders.filter((item) => item.title.toLowerCase().includes(queryLower))
-      : allHeaders;
+      ? (searchMatches ?? vaultHeaders.filter((item) => item.title.toLowerCase().includes(queryLower))).filter(
+          (item) => item.category.toLowerCase() !== "totp"
+        )
+      : vaultHeaders;
 
     return source.filter((item) => {
       if (selectedCategory === "favorites" && !item.is_favorite) return false;
@@ -179,7 +187,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
       }
       return true;
     });
-  }, [allHeaders, searchMatches, selectedCategory, searchQuery]);
+  }, [vaultHeaders, searchMatches, selectedCategory, searchQuery]);
 
   const selectEntryById = useCallback(async (id: string | null) => {
     const requestId = ++detailRequestIdRef.current;
@@ -314,6 +322,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
 
   return {
     headers,
+    vaultHeaders,
     customCategories,
     counts,
     selectedEntry,

@@ -1,0 +1,466 @@
+// ============================================================================
+// File: AddEditTotpModal.tsx
+// Description: Modal for adding standalone or card-attached 2FA codes, editing
+//              standalone 2FA entries, and linking/promoting them into Vault cards.
+// ============================================================================
+
+import React, { useEffect, useState } from "react";
+import { KeyRound, Link2, PlusSquare, QrCode, ShieldCheck } from "lucide-react";
+import { VaultEntry, VaultEntryHeader } from "../../types";
+import { getEntry, linkTotpToEntry, parseTotpUri } from "../../services/tauriApi";
+import { useI18n } from "../../i18n";
+import { Modal } from "../common/Modal";
+import { Input } from "../common/Input";
+import { Button } from "../common/Button";
+import { Tooltip } from "../common/Tooltip";
+import { SpotlightBorder } from "../common/SpotlightBorder";
+import { QrScannerModal } from "./QrScannerModal";
+
+export interface AddEditTotpModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  editingEntry: VaultEntry | null;
+  vaultHeaders: VaultEntryHeader[];
+  onSaveEntry: (entry: VaultEntry, isNew: boolean) => Promise<boolean>;
+  onPromoteToCard: (entry: VaultEntry) => void;
+  onVaultChanged: () => Promise<void> | void;
+  onNotify: (message: string, type?: "info" | "error") => void;
+}
+
+export const AddEditTotpModal: React.FC<AddEditTotpModalProps> = ({
+  isOpen,
+  onClose,
+  editingEntry,
+  vaultHeaders,
+  onSaveEntry,
+  onPromoteToCard,
+  onVaultChanged,
+  onNotify,
+}) => {
+  const { t } = useI18n();
+  const [serviceName, setServiceName] = useState("");
+  const [accountName, setAccountName] = useState("");
+  const [secretInput, setSecretInput] = useState("");
+  const [saveTarget, setSaveTarget] = useState<"standalone" | "existing">("standalone");
+  const [selectedCardId, setSelectedCardId] = useState("");
+  const [linkCardId, setLinkCardId] = useState("");
+  const [isQrOpen, setIsQrOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+
+  const isEditing = Boolean(editingEntry);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setServiceName("");
+      setAccountName("");
+      setSecretInput("");
+      setSaveTarget("standalone");
+      setSelectedCardId("");
+      setLinkCardId("");
+      setIsQrOpen(false);
+      setError(null);
+      setIsBusy(false);
+      return;
+    }
+
+    if (editingEntry) {
+      const textField = editingEntry.fields.find((f) => f.field_type === "text");
+      const totpField = editingEntry.fields.find((f) => f.field_type === "totp");
+      setServiceName(editingEntry.title);
+      setAccountName(textField?.value ?? "");
+      setSecretInput(totpField?.value ?? "");
+    } else {
+      setServiceName("");
+      setAccountName("");
+      setSecretInput("");
+      setSaveTarget("standalone");
+    }
+
+    const defaultCardId = vaultHeaders[0]?.id ?? "";
+    setSelectedCardId(defaultCardId);
+    setLinkCardId(defaultCardId);
+    setError(null);
+  }, [isOpen, editingEntry, vaultHeaders]);
+
+  const handleClose = () => {
+    if (isBusy) return;
+    setSecretInput("");
+    onClose();
+  };
+
+  const handleQrScanned = async (uri: string) => {
+    setSecretInput(uri);
+    setError(null);
+    try {
+      const parsed = await parseTotpUri(uri);
+      if (!serviceName.trim() && parsed.issuer) {
+        setServiceName(parsed.issuer);
+      }
+      if (!accountName.trim() && parsed.account) {
+        setAccountName(parsed.account);
+      }
+    } catch {
+      // QR modal already validated otpauth://totp
+    }
+  };
+
+  const handleSubmit = async (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    if (isBusy) return;
+    setError(null);
+
+    const cleanSecret = secretInput.trim();
+    if (!cleanSecret) {
+      setError(t("auth2fa.errInvalidSecret"));
+      return;
+    }
+
+    let parsedUri;
+    try {
+      parsedUri = await parseTotpUri(cleanSecret);
+    } catch {
+      setError(t("auth2fa.errInvalidSecret"));
+      return;
+    }
+
+    const resolvedTitle = serviceName.trim() || parsedUri.issuer || "";
+    if (!resolvedTitle) {
+      setError(t("auth2fa.errServiceRequired"));
+      return;
+    }
+
+    if (!isEditing && saveTarget === "existing" && !selectedCardId) {
+      setError(t("auth2fa.errSelectCard"));
+      return;
+    }
+
+    setIsBusy(true);
+    try {
+      const now = Math.floor(Date.now() / 1000);
+
+      if (!isEditing && saveTarget === "existing") {
+        const target = await getEntry(selectedCardId);
+        if (!target) {
+          setError(t("auth2fa.errSelectCard"));
+          setIsBusy(false);
+          return;
+        }
+        const ok = await onSaveEntry(
+          {
+            ...target,
+            fields: [
+              ...target.fields,
+              {
+                id: crypto.randomUUID(),
+                label:
+                  serviceName.trim() && serviceName.trim() !== target.title
+                    ? serviceName.trim()
+                    : t("form.typeTotp"),
+                field_type: "totp",
+                value: cleanSecret,
+              },
+            ],
+            updated_at: now,
+          },
+          false
+        );
+        if (ok) {
+          await onVaultChanged();
+          onNotify(t("auth2fa.addedToast"), "info");
+          handleClose();
+        }
+        return;
+      }
+
+      const resolvedAccount = accountName.trim() || parsedUri.account || "";
+      const existingTotpId = editingEntry?.fields.find((f) => f.field_type === "totp")?.id;
+      const existingTextId = editingEntry?.fields.find((f) => f.field_type === "text")?.id;
+
+      const fields = [
+        ...(resolvedAccount
+          ? [
+              {
+                id: existingTextId ?? crypto.randomUUID(),
+                label: "Account",
+                field_type: "text" as const,
+                value: resolvedAccount,
+              },
+            ]
+          : []),
+        {
+          id: existingTotpId ?? crypto.randomUUID(),
+          label: "2FA Authenticator",
+          field_type: "totp" as const,
+          value: cleanSecret,
+        },
+      ];
+
+      const payload: VaultEntry = {
+        id: editingEntry ? editingEntry.id : crypto.randomUUID(),
+        title: resolvedTitle,
+        category: "totp",
+        is_favorite: editingEntry ? editingEntry.is_favorite : false,
+        fields,
+        created_at: editingEntry ? editingEntry.created_at : now,
+        updated_at: now,
+      };
+
+      const ok = await onSaveEntry(payload, !editingEntry);
+      if (ok) {
+        await onVaultChanged();
+        onNotify(editingEntry ? t("auth2fa.updatedToast") : t("auth2fa.addedToast"), "info");
+        handleClose();
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleLinkToExisting = async () => {
+    if (!editingEntry || !linkCardId || isBusy) return;
+    setError(null);
+    setIsBusy(true);
+    try {
+      await linkTotpToEntry(editingEntry.id, linkCardId);
+      await onVaultChanged();
+      onNotify(t("auth2fa.linkedToast"), "info");
+      handleClose();
+    } catch {
+      setError(t("backup.errGeneric"));
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={handleClose}
+      title={isEditing ? t("auth2fa.editTitle") : t("auth2fa.addTitle")}
+      maxWidth="md"
+    >
+      <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
+        <Input
+          label={t("auth2fa.serviceLabel")}
+          value={serviceName}
+          onChange={(e) => {
+            setServiceName(e.target.value);
+            setError(null);
+          }}
+          placeholder={t("auth2fa.servicePlaceholder")}
+          disabled={isBusy}
+          spotlight
+          autoFocus
+        />
+
+        <Input
+          label={t("auth2fa.accountLabel")}
+          value={accountName}
+          onChange={(e) => {
+            setAccountName(e.target.value);
+            setError(null);
+          }}
+          placeholder={t("auth2fa.accountPlaceholder")}
+          disabled={isBusy}
+          spotlight
+        />
+
+        <div className="flex flex-col gap-1.5 w-full text-left">
+          <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400 select-none tracking-wide">
+            {t("auth2fa.secretLabel")}
+          </label>
+          <div className="flex items-center gap-2">
+            <div className="flex-1">
+              <Input
+                isPassword
+                value={secretInput}
+                onChange={(e) => {
+                  setSecretInput(e.target.value);
+                  setError(null);
+                }}
+                placeholder={t("auth2fa.secretPlaceholder")}
+                disabled={isBusy}
+                spotlight
+              />
+            </div>
+            <Tooltip content={t("form.scanQr")} placement="top">
+              <button
+                type="button"
+                onClick={() => setIsQrOpen(true)}
+                disabled={isBusy}
+                aria-label={t("form.scanQr")}
+                className="relative spotlight-card h-[38px] w-[38px] shrink-0 rounded-xl border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <SpotlightBorder radius={12} glowSize={140} />
+                <QrCode size={16} />
+              </button>
+            </Tooltip>
+          </div>
+        </div>
+
+        {/* Save mode toggle (Create mode only) */}
+        {!isEditing && (
+          <div className="flex flex-col gap-2 pt-1">
+            <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+              {t("auth2fa.targetLabel")}
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => setSaveTarget("standalone")}
+                className={`p-3 rounded-xl border text-left flex flex-col gap-1 transition-colors cursor-pointer ${
+                  saveTarget === "standalone"
+                    ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100"
+                    : "bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border-zinc-200 dark:border-zinc-800"
+                }`}
+              >
+                <div className="flex items-center gap-1.5">
+                  <ShieldCheck size={14} />
+                  <span className="text-xs font-bold">{t("auth2fa.targetStandalone")}</span>
+                </div>
+                <span
+                  className={`text-[11px] ${
+                    saveTarget === "standalone"
+                      ? "text-zinc-300 dark:text-zinc-600"
+                      : "text-zinc-500 dark:text-zinc-400"
+                  }`}
+                >
+                  {t("auth2fa.targetStandaloneDesc")}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => setSaveTarget("existing")}
+                className={`p-3 rounded-xl border text-left flex flex-col gap-1 transition-colors cursor-pointer ${
+                  saveTarget === "existing"
+                    ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100"
+                    : "bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border-zinc-200 dark:border-zinc-800"
+                }`}
+              >
+                <div className="flex items-center gap-1.5">
+                  <Link2 size={14} />
+                  <span className="text-xs font-bold">{t("auth2fa.targetExisting")}</span>
+                </div>
+                <span
+                  className={`text-[11px] ${
+                    saveTarget === "existing"
+                      ? "text-zinc-300 dark:text-zinc-600"
+                      : "text-zinc-500 dark:text-zinc-400"
+                  }`}
+                >
+                  {t("auth2fa.targetExistingDesc")}
+                </span>
+              </button>
+            </div>
+
+            {saveTarget === "existing" && (
+              <div className="flex flex-col gap-1 pt-1">
+                <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                  {t("auth2fa.selectCardLabel")}
+                </label>
+                {vaultHeaders.length > 0 ? (
+                  <select
+                    value={selectedCardId}
+                    onChange={(e) => setSelectedCardId(e.target.value)}
+                    disabled={isBusy}
+                    className="w-full bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
+                  >
+                    {vaultHeaders.map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {h.title}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    {t("auth2fa.noCardsAvailable")}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Standalone Edit Mode: Link to existing OR Promote to a new card */}
+        {editingEntry && editingEntry.category === "totp" && (
+          <div className="flex flex-col gap-2.5 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+            <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+              {t("auth2fa.linkSectionTitle")}
+            </span>
+
+            {vaultHeaders.length > 0 && (
+              <div className="flex items-center gap-2">
+                <select
+                  value={linkCardId}
+                  onChange={(e) => setLinkCardId(e.target.value)}
+                  disabled={isBusy}
+                  className="flex-1 min-w-0 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
+                >
+                  {vaultHeaders.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.title}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={isBusy || !linkCardId}
+                  onClick={() => void handleLinkToExisting()}
+                  className="shrink-0"
+                >
+                  <Link2 size={13} />
+                  <span>{t("auth2fa.linkExistingBtn")}</span>
+                </Button>
+              </div>
+            )}
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={isBusy}
+              onClick={() => {
+                onClose();
+                onPromoteToCard(editingEntry);
+              }}
+              className="self-start text-zinc-700 dark:text-zinc-300"
+            >
+              <PlusSquare size={13} />
+              <span>{t("auth2fa.createNewCardBtn")}</span>
+            </Button>
+          </div>
+        )}
+
+        <div className="min-h-[18px]">
+          {error && (
+            <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+              {error}
+            </p>
+          )}
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+          <Button type="button" variant="ghost" size="sm" onClick={handleClose} disabled={isBusy}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" variant="primary" size="sm" isLoading={isBusy}>
+            <KeyRound size={14} />
+            <span>{t("auth2fa.saveBtn")}</span>
+          </Button>
+        </div>
+      </form>
+
+      <QrScannerModal
+        isOpen={isQrOpen}
+        onClose={() => setIsQrOpen(false)}
+        onScanned={(uri) => void handleQrScanned(uri)}
+      />
+    </Modal>
+  );
+};

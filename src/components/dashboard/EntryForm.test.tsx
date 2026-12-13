@@ -228,4 +228,55 @@ describe("EntryForm", () => {
     const labelInputs = screen.getAllByPlaceholderText("Field Label") as HTMLInputElement[];
     expect(labelInputs.map((i) => i.value)).toEqual(["TallSecond", "ShortFirst"]);
   });
+
+  it("switches category template fields dynamically when promoting standalone 2FA while preserving totp field", () => {
+    const promotedEntry: VaultEntry = {
+      id: "solo-vpn-promote",
+      title: "Company VPN",
+      category: "login",
+      is_favorite: false,
+      fields: [
+        { id: "u-1", label: "Username / Email", field_type: "text", value: "alex@corp.io" },
+        { id: "p-1", label: "Password", field_type: "concealed", value: "" },
+        { id: "w-1", label: "Website URL", field_type: "url", value: "" },
+        { id: "t-1", label: "2FA Authenticator", field_type: "totp", value: "JBSWY3DPEHPK3PXP" },
+      ],
+      created_at: 1000,
+      updated_at: 1000,
+    };
+
+    const { container } = render(
+      <EntryForm
+        initialEntry={promotedEntry}
+        isPromotingFromTotp={true}
+        onSave={vi.fn(async () => true)}
+        onCancel={vi.fn()}
+        onOpenGeneratorForField={vi.fn()}
+      />
+    );
+
+    const categorySelect = container.querySelector("select") as HTMLSelectElement;
+    expect(screen.getByRole("button", { name: "Create Item" })).toBeTruthy();
+
+    // Switch to Card -> swaps login fields for Card template while keeping 2FA Authenticator
+    fireEvent.change(categorySelect, { target: { value: "card" } });
+    let labels = (screen.getAllByPlaceholderText("Field Label") as HTMLInputElement[]).map((i) => i.value);
+    expect(labels).toEqual([
+      "Cardholder Name",
+      "Card Number",
+      "Expiry Date (MM/YY)",
+      "Security Code (CVV)",
+      "2FA Authenticator",
+    ]);
+
+    // Switch to Note -> keeps only 2FA Authenticator
+    fireEvent.change(categorySelect, { target: { value: "note" } });
+    labels = (screen.getAllByPlaceholderText("Field Label") as HTMLInputElement[]).map((i) => i.value);
+    expect(labels).toEqual(["2FA Authenticator"]);
+
+    // Switch back to Login -> restores promoted account hint into Username
+    fireEvent.change(categorySelect, { target: { value: "login" } });
+    expect((screen.getByDisplayValue("alex@corp.io") as HTMLInputElement).value).toBe("alex@corp.io");
+    expect((screen.getByDisplayValue("JBSWY3DPEHPK3PXP") as HTMLInputElement).value).toBe("JBSWY3DPEHPK3PXP");
+  });
 });

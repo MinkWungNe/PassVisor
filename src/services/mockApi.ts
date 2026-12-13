@@ -14,6 +14,7 @@ import {
   ThirdPartyPreview,
   TotpAlgorithm,
   TotpCodeResult,
+  TotpItemSummary,
   VaultEntry,
   VaultEntryHeader,
   VaultStatus,
@@ -105,6 +106,23 @@ const INITIAL_DEMO_ENTRIES: VaultEntry[] = [
     created_at: 1718300000,
     updated_at: 1718310000,
   },
+  {
+    id: "demo-totp-vpn",
+    title: "Company VPN",
+    category: "totp",
+    is_favorite: false,
+    fields: [
+      { id: "f-vpn-acc", label: "Account", field_type: "text", value: "alex.chen@corp.io" },
+      {
+        id: "f-vpn-totp",
+        label: "2FA Authenticator",
+        field_type: "totp",
+        value: "otpauth://totp/CompanyVPN:alex.chen%40corp.io?secret=MFRGGZDFMZTWQ2LK&issuer=CompanyVPN",
+      },
+    ],
+    created_at: 1718320000,
+    updated_at: 1718320000,
+  },
 ];
 
 class MockVaultService {
@@ -137,6 +155,14 @@ class MockVaultService {
               value:
                 "otpauth://totp/GitHub:octocat_engineer?secret=JBSWY3DPEHPK3PXP&issuer=GitHub",
             });
+            this.persist();
+          }
+        }
+        const hasStandaloneTotp = this.entries.some((e) => e.category === "totp");
+        if (!hasStandaloneTotp) {
+          const vpnDemo = INITIAL_DEMO_ENTRIES.find((e) => e.id === "demo-totp-vpn");
+          if (vpnDemo) {
+            this.entries.push(JSON.parse(JSON.stringify(vpnDemo)));
             this.persist();
           }
         }
@@ -537,6 +563,92 @@ class MockVaultService {
       issuer: cfg.issuer,
       account: cfg.account,
     };
+  }
+
+  async listTotpCodes(): Promise<TotpItemSummary[]> {
+    const ordered = [...this.entries].sort((a, b) => {
+      if (a.is_favorite !== b.is_favorite) return a.is_favorite ? -1 : 1;
+      return a.title.localeCompare(b.title);
+    });
+
+    const summaries: TotpItemSummary[] = [];
+    for (const entry of ordered) {
+      const isStandalone = entry.category.toLowerCase() === "totp";
+      const accountField = entry.fields.find(
+        (f) =>
+          f.field_type === "text" &&
+          f.value.trim().length > 0 &&
+          (isStandalone ||
+            /account|user|email|login/i.test(f.label))
+      );
+
+      for (const field of entry.fields) {
+        if (field.field_type !== "totp") continue;
+        try {
+          const res = await this.generateTotpCode(field.value);
+          summaries.push({
+            entry_id: entry.id,
+            entry_title: entry.title,
+            entry_category: entry.category,
+            is_standalone: isStandalone,
+            is_favorite: entry.is_favorite,
+            field_id: field.id,
+            field_label: field.label,
+            account_hint: res.account ?? accountField?.value.trim() ?? null,
+            issuer: res.issuer,
+            code: res.code,
+            digits: res.digits,
+            period: res.period,
+            remaining_seconds: res.remaining_seconds,
+            is_invalid: false,
+          });
+        } catch {
+          summaries.push({
+            entry_id: entry.id,
+            entry_title: entry.title,
+            entry_category: entry.category,
+            is_standalone: isStandalone,
+            is_favorite: entry.is_favorite,
+            field_id: field.id,
+            field_label: field.label,
+            account_hint: accountField?.value.trim() ?? null,
+            issuer: null,
+            code: null,
+            digits: 6,
+            period: 30,
+            remaining_seconds: 0,
+            is_invalid: true,
+          });
+        }
+      }
+    }
+    return summaries;
+  }
+
+  async linkTotpToEntry(standaloneId: string, targetEntryId: string): Promise<void> {
+    if (standaloneId === targetEntryId) {
+      throw new Error(JSON.stringify({ code: "INVALID_INPUT", message: "Cannot link to self" }));
+    }
+    const standalone = this.entries.find((e) => e.id === standaloneId);
+    const target = this.entries.find((e) => e.id === targetEntryId);
+    if (!standalone || !target || standalone.category !== "totp" || target.category === "totp") {
+      throw new Error(JSON.stringify({ code: "INVALID_INPUT", message: "Invalid link entries" }));
+    }
+    const totpFields = standalone.fields.filter((f) => f.field_type === "totp");
+    if (totpFields.length === 0) {
+      throw new Error(JSON.stringify({ code: "INVALID_INPUT", message: "No TOTP fields" }));
+    }
+    const usedIds = new Set(target.fields.map((f) => f.id));
+    for (const tf of totpFields) {
+      target.fields.push({
+        ...tf,
+        id: usedIds.has(tf.id) ? crypto.randomUUID() : tf.id,
+      });
+    }
+    target.is_favorite = target.is_favorite || standalone.is_favorite;
+    target.updated_at = Math.floor(Date.now() / 1000);
+    this.entries = this.entries.filter((e) => e.id !== standaloneId);
+    this.persist();
   }
 }
 

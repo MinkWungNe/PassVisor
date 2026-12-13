@@ -5,7 +5,7 @@
 //              Designed for both desktop modal embedding and full mobile screen views.
 // ============================================================================
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Plus, Trash2, Sparkles, Check, X, ChevronUp, ChevronDown, GripVertical, QrCode } from "lucide-react";
 import { CustomCategory, CustomField, FieldType, VaultEntry } from "../../types";
 import { Input } from "../common/Input";
@@ -26,6 +26,7 @@ export interface EntryFormProps {
   generatedPassword?: { fieldId: string; value: string } | null;
   onConsumeGeneratedPassword?: () => void;
   isMobilePage?: boolean;
+  isPromotingFromTotp?: boolean;
 }
 
 export const EntryForm: React.FC<EntryFormProps> = ({
@@ -37,6 +38,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   generatedPassword,
   onConsumeGeneratedPassword,
   isMobilePage = false,
+  isPromotingFromTotp = false,
 }) => {
   const { t } = useI18n();
   const [title, setTitle] = useState("");
@@ -45,6 +47,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   const [notes, setNotes] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const promotedAccountRef = useRef<string>("");
   const [scanTargetFieldId, setScanTargetFieldId] = useState<string | null>(null);
 
   const handleReorderField = useCallback((fromIndex: number, toIndex: number) => {
@@ -96,14 +99,17 @@ export const EntryForm: React.FC<EntryFormProps> = ({
       setCategory(initialEntry.category);
       setFields([...initialEntry.fields]);
       setNotes(initialEntry.notes || "");
+      const acc = initialEntry.fields.find((f) => f.field_type === "text")?.value ?? "";
+      promotedAccountRef.current = isPromotingFromTotp ? acc : "";
     } else {
       setTitle("");
       setCategory("login");
       setFields(getTemplateFields("login"));
       setNotes("");
+      promotedAccountRef.current = "";
     }
     setError(null);
-  }, [initialEntry]);
+  }, [initialEntry, isPromotingFromTotp]);
 
   useEffect(() => {
     if (generatedPassword) {
@@ -120,6 +126,16 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     setCategory(newCat);
     if (!initialEntry) {
       setFields(getTemplateFields(newCat));
+    } else if (isPromotingFromTotp) {
+      setFields((prev) => {
+        const preservedTotp = prev.filter((f) => f.field_type === "totp");
+        const nextTemplates = getTemplateFields(newCat).map((f) =>
+          newCat === "login" && f.id === "username" && promotedAccountRef.current
+            ? { ...f, value: promotedAccountRef.current }
+            : f
+        );
+        return [...nextTemplates, ...preservedTotp];
+      });
     }
   };
 
@@ -445,7 +461,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
         </Button>
         <Button type="submit" variant="primary" size="sm" isLoading={isSaving}>
           <Check size={15} />
-          <span>{initialEntry ? t("form.saveChanges") : t("form.createItem")}</span>
+          <span>{initialEntry && !isPromotingFromTotp ? t("form.saveChanges") : t("form.createItem")}</span>
         </Button>
       </div>
 

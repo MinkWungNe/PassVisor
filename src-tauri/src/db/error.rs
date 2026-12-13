@@ -37,4 +37,7 @@ pub enum DbError {
 
     #[error("Invalid backup or import format: {0}")]
     InvalidBackupFormat(String),
+
+    #[error("Invalid operation: {0}")]
+    InvalidOperation(String),
 }

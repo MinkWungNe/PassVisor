@@ -14,6 +14,7 @@ import {
   ThirdPartyFormat,
   ThirdPartyPreview,
   TotpCodeResult,
+  TotpItemSummary,
   VaultEntry,
   VaultEntryHeader,
   VaultStatus,
@@ -260,4 +261,21 @@ export async function generateTotpCode(input: string): Promise<TotpCodeResult> {
     return await (await getMockVaultService()).generateTotpCode(input);
   }
   return await invoke<TotpCodeResult>("generate_totp_code", { input });
+}
+
+export async function listTotpCodes(): Promise<TotpItemSummary[]> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).listTotpCodes();
+  }
+  return await invoke<TotpItemSummary[]>("list_totp_codes");
+}
+
+export async function linkTotpToEntry(
+  standaloneId: string,
+  targetEntryId: string
+): Promise<void> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).linkTotpToEntry(standaloneId, targetEntryId);
+  }
+  await invoke<void>("link_totp_to_entry", { standaloneId, targetEntryId });
 }

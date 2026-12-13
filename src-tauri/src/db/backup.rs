@@ -235,7 +235,7 @@ pub fn apply_vault_import(
 ) -> Result<ImportResult, DbError> {
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
 
-    let mut valid_categories: HashSet<String> = ["login", "card", "note"]
+    let mut valid_categories: HashSet<String> = ["login", "card", "note", "totp"]
         .iter()
         .map(|s| (*s).to_string())
         .collect();

@@ -5,10 +5,10 @@
 // ============================================================================
 
 import React from "react";
-import { KeyRound, Sparkles, Settings } from "lucide-react";
+import { KeyRound, ShieldCheck, Sparkles, Settings } from "lucide-react";
 import { useI18n } from "../../i18n";
 
-export type MobileTab = "vault" | "generator" | "settings";
+export type MobileTab = "vault" | "authenticator" | "generator" | "settings";
 
 export interface BottomNavProps {
   currentTab: MobileTab;
@@ -22,6 +22,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   const { t } = useI18n();
   const tabs = [
     { id: "vault" as MobileTab, label: t("nav.vault"), icon: KeyRound },
+    { id: "authenticator" as MobileTab, label: t("nav.authenticatorShort"), icon: ShieldCheck },
     { id: "generator" as MobileTab, label: t("nav.generator"), icon: Sparkles },
     { id: "settings" as MobileTab, label: t("nav.settings"), icon: Settings },
   ];

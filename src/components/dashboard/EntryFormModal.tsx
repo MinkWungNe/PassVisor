@@ -18,6 +18,7 @@ export interface EntryFormModalProps {
   onOpenGeneratorForField: (fieldId: string) => void;
   generatedPassword?: { fieldId: string; value: string } | null;
   onConsumeGeneratedPassword?: () => void;
+  isPromotingFromTotp?: boolean;
 }
 
 export const EntryFormModal: React.FC<EntryFormModalProps> = ({
@@ -29,6 +30,7 @@ export const EntryFormModal: React.FC<EntryFormModalProps> = ({
   onOpenGeneratorForField,
   generatedPassword,
   onConsumeGeneratedPassword,
+  isPromotingFromTotp = false,
 }) => {
   const { t } = useI18n();
 
@@ -36,7 +38,7 @@ export const EntryFormModal: React.FC<EntryFormModalProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={initialEntry ? t("form.editTitle") : t("form.newTitle")}
+      title={initialEntry && !isPromotingFromTotp ? t("form.editTitle") : t("form.newTitle")}
       maxWidth="lg"
     >
       <EntryForm
@@ -48,6 +50,7 @@ export const EntryFormModal: React.FC<EntryFormModalProps> = ({
         generatedPassword={generatedPassword}
         onConsumeGeneratedPassword={onConsumeGeneratedPassword}
         isMobilePage={false}
+        isPromotingFromTotp={isPromotingFromTotp}
       />
     </Modal>
   );

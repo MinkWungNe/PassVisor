@@ -11,7 +11,7 @@ use crate::models::CustomCategory;
 use super::error::DbError;
 
 pub const MAX_CATEGORY_NAME_LEN: usize = 32;
-const RESERVED_CATEGORIES: &[&str] = &["all", "favorites", "login", "card", "note"];
+const RESERVED_CATEGORIES: &[&str] = &["all", "favorites", "login", "card", "note", "totp"];
 
 fn current_unix_timestamp() -> i64 {
     SystemTime::now()

@@ -16,6 +16,7 @@ export function useSpotlight(): void {
     }
 
     let currentTarget: HTMLElement | null = null;
+    let currentGrad: Element | null = null;
     let rafId: number | null = null;
     let pendingEvent: MouseEvent | null = null;
 
@@ -23,6 +24,12 @@ export function useSpotlight(): void {
       if (!el) return;
       el.style.removeProperty("--mouse-x");
       el.style.removeProperty("--mouse-y");
+      const grad = currentGrad ?? el.querySelector("[data-spotlight-grad]");
+      if (grad) {
+        grad.setAttribute("cx", "-9999");
+        grad.setAttribute("cy", "-9999");
+      }
+      currentGrad = null;
     };
 
     const flush = () => {
@@ -40,13 +47,23 @@ export function useSpotlight(): void {
           clearTarget(currentTarget);
         }
         currentTarget = null;
+        currentGrad = null;
       }
 
       if (nextTarget) {
+        if (currentTarget !== nextTarget) {
+          currentGrad = nextTarget.querySelector("[data-spotlight-grad]");
+        }
         currentTarget = nextTarget;
         const rect = nextTarget.getBoundingClientRect();
-        nextTarget.style.setProperty("--mouse-x", `${e.clientX - rect.left}px`);
-        nextTarget.style.setProperty("--mouse-y", `${e.clientY - rect.top}px`);
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        nextTarget.style.setProperty("--mouse-x", `${x}px`);
+        nextTarget.style.setProperty("--mouse-y", `${y}px`);
+        if (currentGrad) {
+          currentGrad.setAttribute("cx", String(x));
+          currentGrad.setAttribute("cy", String(y));
+        }
       }
     };
 

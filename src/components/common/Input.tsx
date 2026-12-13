@@ -7,6 +7,7 @@
 import React, { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { Tooltip } from "./Tooltip";
+import { SpotlightBorder } from "./SpotlightBorder";
 
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label?: string;
@@ -57,18 +58,31 @@ export const Input: React.FC<InputProps> = ({
       )}
       <div
         className={`relative flex items-center rounded-xl ${
-          spotlight ? "spotlight-card [--glow-size:200px]" : ""
+          spotlight
+            ? `spotlight-card border bg-white dark:bg-zinc-900 transition-colors duration-150 ${
+                error
+                  ? "border-rose-500 focus-within:border-rose-400"
+                  : "border-zinc-300 dark:border-zinc-800 focus-within:border-zinc-500 dark:focus-within:border-zinc-600"
+              }`
+            : ""
         }`}
       >
+        {spotlight && <SpotlightBorder radius={12} glowSize={200} />}
         <input
           type={effectiveType}
-          className={`w-full bg-white dark:bg-zinc-900 border ${
-            error
-              ? "border-rose-500 focus:border-rose-400"
-              : "border-zinc-300 dark:border-zinc-800 focus:border-zinc-500 dark:focus:border-zinc-700"
-          } rounded-xl px-3.5 py-2 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-1 ${
-            error ? "focus:ring-rose-500" : "focus:ring-zinc-400 dark:focus:ring-zinc-700"
-          } transition-all duration-150 ${isPassword ? "pr-10" : ""} ${className}`}
+          className={
+            spotlight
+              ? `w-full bg-transparent border-0 rounded-xl px-3.5 py-2 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none ${
+                  isPassword ? "pr-10" : ""
+                } ${className}`
+              : `w-full bg-white dark:bg-zinc-900 border ${
+                  error
+                    ? "border-rose-500 focus:border-rose-400"
+                    : "border-zinc-300 dark:border-zinc-800 focus:border-zinc-500 dark:focus:border-zinc-700"
+                } rounded-xl px-3.5 py-2 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-1 ${
+                  error ? "focus:ring-rose-500" : "focus:ring-zinc-400 dark:focus:ring-zinc-700"
+                } transition-all duration-150 ${isPassword ? "pr-10" : ""} ${className}`
+          }
           {...sensitiveInputAttrs}
           {...props}
         />

@@ -20,6 +20,7 @@ import { useI18n } from "../../i18n";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { Tooltip } from "../common/Tooltip";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
+import { SpotlightBorder } from "../common/SpotlightBorder";
 
 export interface EntryListProps {
   headers: VaultEntryHeader[];
@@ -118,7 +119,8 @@ export const EntryList: React.FC<EntryListProps> = ({
         )}
 
         {/* Search Input Box */}
-        <div className="spotlight-card [--glow-size:200px] relative flex items-center rounded-xl">
+        <div className="spotlight-card relative flex items-center rounded-xl border border-zinc-200/90 dark:border-zinc-800 focus-within:border-zinc-400 dark:focus-within:border-zinc-700 bg-zinc-100/80 dark:bg-zinc-900/90 transition-colors shadow-xs">
+          <SpotlightBorder radius={12} glowSize={200} />
           <Search
             size={14}
             className="absolute left-3 text-zinc-400 dark:text-zinc-500 pointer-events-none"
@@ -134,9 +136,9 @@ export const EntryList: React.FC<EntryListProps> = ({
             autoCorrect="off"
             autoCapitalize="none"
             spellCheck={false}
-            className={`w-full bg-zinc-100/80 dark:bg-zinc-900/90 border border-zinc-200/90 dark:border-zinc-800 rounded-xl pl-9 ${
+            className={`w-full bg-transparent border-0 rounded-xl pl-9 ${
               isMobile ? "pr-10 py-2 text-sm" : "pr-16 py-1.5 text-xs"
-            } text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:border-zinc-400 dark:focus:border-zinc-700 transition-colors shadow-xs`}
+            } text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none`}
           />
           {searchQuery ? (
             <Tooltip content={t("list.clearSearch")} placement="top">
@@ -229,12 +231,13 @@ export const EntryList: React.FC<EntryListProps> = ({
                   <div
                     key={item.id}
                     onClick={() => onSelectId(item.id)}
-                    className={`group spotlight-card flex items-center justify-between p-2.5 sm:p-3 rounded-2xl cursor-pointer transition-all duration-150 border ${
+                    className={`relative group spotlight-card flex items-center justify-between p-2.5 sm:p-3 rounded-2xl cursor-pointer transition-all duration-150 border active:scale-[0.99] ${
                       isSelected
                         ? "bg-zinc-100 dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-300 dark:border-zinc-600 shadow-sm ring-1 ring-zinc-300/40 dark:ring-zinc-600/50 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-                        : "bg-white dark:bg-zinc-900 border-zinc-200/90 dark:border-zinc-800/90 text-zinc-600 dark:text-zinc-400 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] hover:border-zinc-300 dark:hover:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800/60 active:scale-[0.99]"
+                        : "bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800/60 border-zinc-200/90 dark:border-zinc-800/90 hover:border-zinc-300 dark:hover:border-zinc-700 text-zinc-600 dark:text-zinc-400 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
                     }`}
                   >
+                    <SpotlightBorder radius={16} />
                     <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
                       <div
                         className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${

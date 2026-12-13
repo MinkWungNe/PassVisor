@@ -13,6 +13,7 @@ import { Sidebar } from "../dashboard/Sidebar";
 import { EntryList } from "../dashboard/EntryList";
 import { EntryDetail } from "../dashboard/EntryDetail";
 import { SettingsView } from "../dashboard/SettingsView";
+import { AuthenticatorView } from "../dashboard/AuthenticatorView";
 import { EntryFormModal } from "../dashboard/EntryFormModal";
 
 export interface DesktopShellProps {
@@ -24,12 +25,16 @@ export interface DesktopShellProps {
   onOpenCreateCategory: () => void;
   onDeleteCategory: (cat: CustomCategory) => void;
   onOpenGenerator: () => void;
+  isAuthenticatorOpen: boolean;
+  onOpenAuthenticator: () => void;
+  onCloseAuthenticator: () => void;
   isSettingsOpen: boolean;
   onOpenSettings: () => void;
   onCloseSettings: () => void;
   onLock: () => void;
   counts: Record<string, number>;
   headers: VaultEntryHeader[];
+  vaultHeaders: VaultEntryHeader[];
   selectedId: string | null;
   selectedEntry: VaultEntry | null;
   onSelectEntry: (id: string) => void;
@@ -51,6 +56,12 @@ export interface DesktopShellProps {
   onOpenGeneratorForField: (fieldId: string) => void;
   generatedPassword: { fieldId: string; value: string } | null;
   onConsumeGeneratedPassword: () => void;
+  isPromotingFromTotp: boolean;
+  isUnlocked: boolean;
+  onOpenLinkedEntry: (entryId: string) => void;
+  onDeleteStandaloneTotp: (entryId: string, title: string) => void;
+  onToggleFavoriteStandalone: (entryId: string) => Promise<void>;
+  onPromoteTotpToCard: (entry: VaultEntry) => void;
   onNotify: (message: string, type?: "info" | "error") => void;
   onVaultChanged: () => Promise<void> | void;
   sharedOverlays: React.ReactNode;
@@ -65,12 +76,16 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   onOpenCreateCategory,
   onDeleteCategory,
   onOpenGenerator,
+  isAuthenticatorOpen,
+  onOpenAuthenticator,
+  onCloseAuthenticator,
   isSettingsOpen,
   onOpenSettings,
   onCloseSettings,
   onLock,
   counts,
   headers,
+  vaultHeaders,
   selectedId,
   selectedEntry,
   onSelectEntry,
@@ -92,6 +107,12 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   onOpenGeneratorForField,
   generatedPassword,
   onConsumeGeneratedPassword,
+  isPromotingFromTotp,
+  isUnlocked,
+  onOpenLinkedEntry,
+  onDeleteStandaloneTotp,
+  onToggleFavoriteStandalone,
+  onPromoteTotpToCard,
   onNotify,
   onVaultChanged,
   sharedOverlays,
@@ -122,8 +143,10 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           onOpenCreateCategory={onOpenCreateCategory}
           onDeleteCategory={onDeleteCategory}
           onOpenGenerator={onOpenGenerator}
+          onOpenAuthenticator={onOpenAuthenticator}
           onOpenSettings={onOpenSettings}
           onLock={onLock}
+          isAuthenticatorActive={isAuthenticatorOpen}
           isSettingsActive={isSettingsOpen}
           counts={counts}
         />
@@ -160,7 +183,22 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           <span className="splitter-line w-[1.5px] h-full pointer-events-none" />
         </div>
 
-        {isSettingsOpen ? (
+        {isAuthenticatorOpen ? (
+          <AuthenticatorView
+            isUnlocked={isUnlocked}
+            vaultHeaders={vaultHeaders}
+            copiedFieldId={copiedFieldId}
+            onCopy={onCopy}
+            onOpenLinkedEntry={onOpenLinkedEntry}
+            onSaveEntry={onSaveEntry}
+            onDeleteStandalone={onDeleteStandaloneTotp}
+            onToggleFavoriteStandalone={onToggleFavoriteStandalone}
+            onPromoteToCard={onPromoteTotpToCard}
+            onVaultChanged={onVaultChanged}
+            onNotify={onNotify}
+            onClose={onCloseAuthenticator}
+          />
+        ) : isSettingsOpen ? (
           <SettingsView
             theme={theme}
             onThemeChange={onThemeChange}
@@ -191,6 +229,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           onOpenGeneratorForField={onOpenGeneratorForField}
           generatedPassword={generatedPassword}
           onConsumeGeneratedPassword={onConsumeGeneratedPassword}
+          isPromotingFromTotp={isPromotingFromTotp}
         />
 
         {sharedOverlays}

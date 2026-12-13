@@ -149,40 +149,24 @@ html.dark #root {
   }
 }
 
-/* Spotlight Border Effect (Centralized Zero-Rerender Cursor Glow) */
+/* Spotlight Border Effect (Single-Pass Vector SVG Stroke) */
+.spotlight-card {
+  position: relative;
+}
+
+.spotlight-svg {
+  display: none;
+}
+
 @media (hover: hover) {
-  .spotlight-card {
-    position: relative;
-  }
-
-  .spotlight-card::before {
-    content: "";
-    position: absolute;
-    inset: calc(-1 * var(--border-width, 1px));
-    border-radius: inherit;
-    padding: var(--border-width, 1px);
-    background-image: radial-gradient(
-      var(--glow-size, 130px) circle at var(--mouse-x, -9999px) var(--mouse-y, -9999px),
-      var(--glow-color, var(--spotlight-default-color)),
-      transparent 80%
-    );
-    background-color: color-mix(
-      in srgb,
-      var(--glow-color, var(--spotlight-default-color)) var(--ambient-tint, 0%),
-      transparent
-    );
-    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-    -webkit-mask-composite: xor;
-    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-    mask-composite: exclude;
-    pointer-events: none;
+  .spotlight-svg {
+    display: block;
     opacity: 0;
-    transition: opacity 0.25s ease;
-    z-index: 1;
+    transition: opacity 0.2s ease;
   }
 
-  .spotlight-card:hover::before,
-  .spotlight-card:focus-within::before {
+  .spotlight-card:hover > .spotlight-svg,
+  .spotlight-card:focus-within > .spotlight-svg {
     opacity: 1;
   }
 }

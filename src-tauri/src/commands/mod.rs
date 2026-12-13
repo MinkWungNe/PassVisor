@@ -28,7 +28,10 @@ pub use entries::{
 };
 pub use error::CommandError;
 pub use state::{AppState, KdfFlightGuard, VaultSession, DEFAULT_AUTO_LOCK_TIMEOUT_SECS};
-pub use totp::{exec_generate_totp_code, exec_parse_totp_uri, generate_totp_code, parse_totp_uri};
+pub use totp::{
+    exec_generate_totp_code, exec_link_totp_to_entry, exec_list_totp_codes, exec_parse_totp_uri,
+    generate_totp_code, link_totp_to_entry, list_totp_codes, parse_totp_uri,
+};
 pub use vault::{
     change_master_password, exec_change_master_password, exec_get_auto_lock_timeout,
     exec_get_vault_status, exec_init_vault, exec_lock_vault, exec_reset_activity,
@@ -635,6 +638,72 @@ mod tests {
                 exec_generate_totp_code(&state, Zeroizing::new(uri.to_string())).await,
                 Err(CommandError::VaultLocked)
             ));
+        });
+    }
+
+    #[test]
+    fn test_list_and_link_totp_commands() {
+        tauri::async_runtime::block_on(async {
+            let state = setup_test_app_state(300);
+            exec_init_vault(&state, Zeroizing::new("HubMasterPass!1".to_string()))
+                .await
+                .unwrap();
+
+            exec_create_entry(
+                &state,
+                VaultEntry {
+                    id: "hub-solo".to_string(),
+                    title: "Cloud Auth".to_string(),
+                    category: "totp".to_string(),
+                    is_favorite: false,
+                    fields: vec![CustomField {
+                        id: "f-totp".to_string(),
+                        label: "2FA".to_string(),
+                        field_type: FieldType::Totp,
+                        value: "JBSWY3DPEHPK3PXP".to_string(),
+                    }],
+                    notes: None,
+                    created_at: 1000,
+                    updated_at: 1000,
+                },
+            )
+            .await
+            .unwrap();
+
+            exec_create_entry(
+                &state,
+                VaultEntry {
+                    id: "hub-card".to_string(),
+                    title: "Cloud Console".to_string(),
+                    category: "login".to_string(),
+                    is_favorite: false,
+                    fields: vec![CustomField {
+                        id: "f-user".to_string(),
+                        label: "Email".to_string(),
+                        field_type: FieldType::Text,
+                        value: "admin@cloud.io".to_string(),
+                    }],
+                    notes: None,
+                    created_at: 1000,
+                    updated_at: 1000,
+                },
+            )
+            .await
+            .unwrap();
+
+            let before = exec_list_totp_codes(&state).await.unwrap();
+            assert_eq!(before.len(), 1);
+            assert!(before[0].is_standalone);
+
+            exec_link_totp_to_entry(&state, "hub-solo".to_string(), "hub-card".to_string())
+                .await
+                .unwrap();
+
+            let after = exec_list_totp_codes(&state).await.unwrap();
+            assert_eq!(after.len(), 1);
+            assert_eq!(after[0].entry_id, "hub-card");
+            assert!(!after[0].is_standalone);
+            assert_eq!(after[0].account_hint.as_deref(), Some("admin@cloud.io"));
         });
     }
 }

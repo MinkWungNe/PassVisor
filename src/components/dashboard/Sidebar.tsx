@@ -17,10 +17,12 @@ import {
   Tag,
   Plus,
   X,
+  ShieldCheck,
 } from "lucide-react";
 import { CustomCategory } from "../../types";
 import { useI18n } from "../../i18n";
 import { Tooltip } from "../common/Tooltip";
+import { SpotlightBorder } from "../common/SpotlightBorder";
 
 export interface SidebarProps {
   selectedCategory: string;
@@ -29,8 +31,10 @@ export interface SidebarProps {
   onOpenCreateCategory: () => void;
   onDeleteCategory: (cat: CustomCategory) => void;
   onOpenGenerator: () => void;
+  onOpenAuthenticator: () => void;
   onOpenSettings: () => void;
   onLock: () => void;
+  isAuthenticatorActive: boolean;
   isSettingsActive: boolean;
   counts?: Record<string, number>;
   width?: number;
@@ -44,8 +48,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenCreateCategory,
   onDeleteCategory,
   onOpenGenerator,
+  onOpenAuthenticator,
   onOpenSettings,
   onLock,
+  isAuthenticatorActive,
   isSettingsActive,
   counts,
   width = 224,
@@ -96,12 +102,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 <button
                   onClick={() => onSelectCategory(cat.id)}
-                  className={`group spotlight-card relative flex items-center h-9 w-full px-3 gap-2.5 overflow-hidden rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer min-w-0 ${
+                  className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer min-w-0 ${
                     isActive
                       ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
-                      : "bg-zinc-50 dark:bg-zinc-950 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
+                      : "bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100"
                   }`}
                 >
+                  <SpotlightBorder radius={12} />
                   <Icon
                     size={16}
                     className={`shrink-0 ${
@@ -158,12 +165,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
             return (
               <div
                 key={cat.id}
-                className={`group spotlight-card relative flex items-center h-9 w-full px-3 gap-2.5 overflow-hidden rounded-xl text-xs font-medium border transition-colors duration-150 min-w-0 ${
+                className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 rounded-xl text-xs font-medium border transition-colors duration-150 min-w-0 ${
                   isActive
                     ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
-                    : "bg-zinc-50 dark:bg-zinc-950 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
+                    : "bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100"
                 }`}
               >
+                <SpotlightBorder radius={12} />
                 <Tooltip content={cat.name} badge={count} placement="right" disabled={!isCollapsed}>
                   <button
                     type="button"
@@ -211,6 +219,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Bottom Actions */}
       <div className="flex flex-col gap-1 pt-3 border-t border-zinc-200 dark:border-zinc-800 w-full">
+        <Tooltip content={t("nav.authenticator")} placement="right" disabled={!isCollapsed}>
+          <button
+            onClick={onOpenAuthenticator}
+            className={`group flex items-center h-9 w-full px-3 gap-2.5 overflow-hidden rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
+              isAuthenticatorActive
+                ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
+                : "bg-zinc-50 dark:bg-zinc-950 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
+            }`}
+          >
+            <ShieldCheck
+              size={16}
+              className={`shrink-0 ${
+                isAuthenticatorActive
+                  ? "text-zinc-950 dark:text-white"
+                  : "text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100"
+              }`}
+            />
+            {!isCollapsed && <span className="animate-sidebar-mode truncate">{t("nav.authenticator")}</span>}
+          </button>
+        </Tooltip>
+
         <Tooltip content={t("gen.title")} placement="right" disabled={!isCollapsed}>
           <button
             onClick={onOpenGenerator}

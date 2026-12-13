@@ -84,7 +84,8 @@ impl From<DbError> for CommandError {
             DbError::EntryNotFound(id) => Self::EntryNotFound(id),
             DbError::InvalidCategoryName(msg)
             | DbError::CategoryAlreadyExists(msg)
-            | DbError::InvalidBackupFormat(msg) => {
+            | DbError::InvalidBackupFormat(msg)
+            | DbError::InvalidOperation(msg) => {
                 Self::InvalidInput(msg)
             }
             DbError::CryptoError(e) => Self::CryptoError(e.to_string()),
