@@ -82,7 +82,9 @@ impl From<DbError> for CommandError {
             DbError::VaultAlreadyInitialized => Self::VaultAlreadyInitialized,
             DbError::InvalidMasterPassword => Self::InvalidMasterPassword,
             DbError::EntryNotFound(id) => Self::EntryNotFound(id),
-            DbError::InvalidCategoryName(msg) | DbError::CategoryAlreadyExists(msg) => {
+            DbError::InvalidCategoryName(msg)
+            | DbError::CategoryAlreadyExists(msg)
+            | DbError::InvalidBackupFormat(msg) => {
                 Self::InvalidInput(msg)
             }
             DbError::CryptoError(e) => Self::CryptoError(e.to_string()),
@@ -93,6 +95,9 @@ impl From<DbError> for CommandError {
 
 impl From<CryptoError> for CommandError {
     fn from(err: CryptoError) -> Self {
-        Self::CryptoError(err.to_string())
+        match err {
+            CryptoError::InvalidTotpInput(msg) => Self::InvalidInput(msg),
+            other => Self::CryptoError(other.to_string()),
+        }
     }
 }

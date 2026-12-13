@@ -5,7 +5,19 @@
 // ============================================================================
 
 import { invoke } from "@tauri-apps/api/core";
-import { CustomCategory, VaultEntry, VaultEntryHeader, VaultStatus } from "../types";
+import {
+  BackupPreview,
+  ConflictMode,
+  CustomCategory,
+  ImportResult,
+  ParsedTotpUri,
+  ThirdPartyFormat,
+  ThirdPartyPreview,
+  TotpCodeResult,
+  VaultEntry,
+  VaultEntryHeader,
+  VaultStatus,
+} from "../types";
 
 async function getMockVaultService() {
   if (!import.meta.env.DEV) {
@@ -143,4 +155,109 @@ export async function setAutoLockTimeout(timeoutSecs: number): Promise<void> {
     return await (await getMockVaultService()).setAutoLockTimeout(timeoutSecs);
   }
   await invoke<void>("set_auto_lock_timeout", { timeoutSecs });
+}
+
+export async function changeMasterPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).changeMasterPassword(currentPassword, newPassword);
+  }
+  await invoke<void>("change_master_password", { currentPassword, newPassword });
+}
+
+export async function exportVaultBackup(
+  filePath: string,
+  backupPassword?: string | null
+): Promise<number> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).exportVaultBackup(filePath, backupPassword);
+  }
+  return await invoke<number>("export_vault_backup", {
+    filePath,
+    backupPassword: backupPassword || null,
+  });
+}
+
+export async function previewVaultBackup(
+  filePath: string,
+  backupPassword?: string | null,
+  webText?: string
+): Promise<BackupPreview> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).previewVaultBackup(webText ?? "", backupPassword);
+  }
+  return await invoke<BackupPreview>("preview_vault_backup", {
+    filePath,
+    backupPassword: backupPassword || null,
+  });
+}
+
+export async function importVaultBackup(
+  filePath: string,
+  backupPassword: string | null | undefined,
+  conflictMode: ConflictMode,
+  webText?: string
+): Promise<ImportResult> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).importVaultBackup(
+      webText ?? "",
+      backupPassword,
+      conflictMode
+    );
+  }
+  return await invoke<ImportResult>("import_vault_backup", {
+    filePath,
+    backupPassword: backupPassword || null,
+    conflictMode,
+  });
+}
+
+export async function previewThirdPartyImport(
+  filePath: string,
+  format: ThirdPartyFormat,
+  webText?: string
+): Promise<ThirdPartyPreview> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).previewThirdPartyImport(webText ?? "", format);
+  }
+  return await invoke<ThirdPartyPreview>("preview_third_party_import", {
+    filePath,
+    format,
+  });
+}
+
+export async function importThirdParty(
+  filePath: string,
+  format: ThirdPartyFormat,
+  conflictMode: ConflictMode,
+  webText?: string
+): Promise<ImportResult> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).importThirdParty(
+      webText ?? "",
+      format,
+      conflictMode
+    );
+  }
+  return await invoke<ImportResult>("import_third_party", {
+    filePath,
+    format,
+    conflictMode,
+  });
+}
+
+export async function parseTotpUri(input: string): Promise<ParsedTotpUri> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).parseTotpUri(input);
+  }
+  return await invoke<ParsedTotpUri>("parse_totp_uri", { input });
+}
+
+export async function generateTotpCode(input: string): Promise<TotpCodeResult> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).generateTotpCode(input);
+  }
+  return await invoke<TotpCodeResult>("generate_totp_code", { input });
 }

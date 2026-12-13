@@ -3,7 +3,7 @@
 // Description: Frontend TypeScript type definitions for vault entities and state.
 // ============================================================================
 
-export type FieldType = "text" | "concealed" | "note" | "url";
+export type FieldType = "text" | "concealed" | "note" | "url" | "totp";
 
 export interface CustomField {
   id: string;
@@ -40,4 +40,53 @@ export interface CustomCategory {
   id: string;
   name: string;
   created_at: number;
+}
+
+export type ConflictMode = "skip" | "overwrite" | "keep_both";
+
+export type ThirdPartyFormat = "bitwarden_json" | "bitwarden_csv" | "chrome_csv";
+
+export interface BackupPreview {
+  format: string;
+  total_entries: number;
+  new_entries: number;
+  conflicts: number;
+  categories_count: number;
+  exported_at: number;
+}
+
+export interface ThirdPartyPreview {
+  format: ThirdPartyFormat;
+  total_entries: number;
+  new_entries: number;
+  conflicts: number;
+  skipped_rows: number;
+}
+
+export interface ImportResult {
+  imported: number;
+  overwritten: number;
+  skipped: number;
+  categories_added: number;
+}
+
+export type TotpAlgorithm = "SHA1" | "SHA256" | "SHA512";
+
+export interface ParsedTotpUri {
+  secret: string;
+  issuer: string | null;
+  account: string | null;
+  algorithm: TotpAlgorithm;
+  digits: number;
+  period: number;
+}
+
+export interface TotpCodeResult {
+  code: string;
+  digits: number;
+  period: number;
+  remaining_seconds: number;
+  algorithm: TotpAlgorithm;
+  issuer: string | null;
+  account: string | null;
 }

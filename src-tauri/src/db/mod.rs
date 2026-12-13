@@ -4,13 +4,20 @@
 //              schema migration, dynamic card CRUD, verification, and tests.
 // ============================================================================
 
+pub mod backup;
 pub mod categories;
 pub mod entries;
 pub mod error;
+pub mod importers;
 pub mod schema;
 pub mod settings;
 pub mod vault;
 
+pub use backup::{
+    apply_vault_import, collect_vault_backup_payload, open_backup_envelope,
+    parse_backup_envelope, preview_entries_against_vault, seal_backup_payload, BackupEnvelope,
+    BackupPreview, ConflictMode, ImportResult, VaultBackupPayload,
+};
 pub use categories::{
     create_category, delete_category, list_categories, validate_category_name,
     MAX_CATEGORY_NAME_LEN,
@@ -20,13 +27,17 @@ pub use entries::{
     search_entry_headers_deep, toggle_favorite, update_entry,
 };
 pub use error::DbError;
+pub use importers::{
+    parse_bitwarden_csv, parse_bitwarden_json, parse_chrome_csv, parse_third_party_import,
+    ParsedImportBatch, ThirdPartyFormat, ThirdPartyPreview,
+};
 pub use schema::{init_schema, SCHEMA_VERSION, VERIFIER_TOKEN_V1};
 pub use settings::{
     get_auto_lock_timeout_secs, set_auto_lock_timeout_secs, ALLOWED_AUTO_LOCK_TIMEOUTS_SECS,
 };
 pub use vault::{
     get_vault_kdf_params, get_vault_salt, initialize_vault, is_vault_initialized,
-    verify_master_key,
+    rotate_master_key, verify_master_key,
 };
 
 #[cfg(test)]
@@ -758,6 +769,351 @@ mod tests {
 
         set_auto_lock_timeout_secs(&conn, 900).unwrap();
         assert_eq!(get_auto_lock_timeout_secs(&conn, 300).unwrap(), 900);
+    }
+
+    #[test]
+    fn test_rotate_master_key_reencrypts_all_entries_and_invalidates_old_key() {
+        let conn = setup_test_db();
+        let old_salt = kdf::generate_salt();
+        let old_key = [0x12u8; 32];
+        let old_params = KdfParams::default();
+        initialize_vault(&conn, &old_key, &old_salt, &old_params).unwrap();
+
+        let entry1 = VaultEntry {
+            id: "rot-1".to_string(),
+            title: "Gmail".to_string(),
+            category: "login".to_string(),
+            is_favorite: true,
+            fields: vec![CustomField {
+                id: "pw".to_string(),
+                label: "Password".to_string(),
+                field_type: FieldType::Concealed,
+                value: "OldVaultSecret#1".to_string(),
+            }],
+            notes: Some("Primary mail".to_string()),
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        let entry2 = VaultEntry {
+            id: "rot-2".to_string(),
+            title: "SSH Root".to_string(),
+            category: "note".to_string(),
+            is_favorite: false,
+            fields: vec![],
+            notes: Some("SSH key backup".to_string()),
+            created_at: 1000,
+            updated_at: 2000,
+        };
+        create_entry(&conn, &old_key, &entry1).unwrap();
+        create_entry(&conn, &old_key, &entry2).unwrap();
+
+        let blob_before: Vec<u8> = conn
+            .query_row("SELECT encrypted_data FROM entries WHERE id = 'rot-1'", [], |r| r.get(0))
+            .unwrap();
+
+        let new_salt = kdf::generate_salt();
+        let new_key = [0x9Au8; 32];
+        let new_params = KdfParams {
+            memory_kib: 64 * 1024,
+            iterations: 4,
+            parallelism: 2,
+        };
+        rotate_master_key(&conn, &old_key, &new_key, &new_salt, &new_params).unwrap();
+
+        assert!(verify_master_key(&conn, &new_key).unwrap());
+        assert!(!verify_master_key(&conn, &old_key).unwrap());
+        assert_eq!(get_vault_salt(&conn).unwrap(), new_salt);
+        assert_eq!(get_vault_kdf_params(&conn).unwrap(), new_params);
+
+        let blob_after: Vec<u8> = conn
+            .query_row("SELECT encrypted_data FROM entries WHERE id = 'rot-1'", [], |r| r.get(0))
+            .unwrap();
+        assert_ne!(blob_before, blob_after);
+
+        assert!(get_entry_by_id(&conn, &old_key, "rot-1").is_err());
+        let decrypted1 = get_entry_by_id(&conn, &new_key, "rot-1").unwrap().unwrap();
+        assert_eq!(decrypted1.fields[0].value, "OldVaultSecret#1");
+        let decrypted2 = get_entry_by_id(&conn, &new_key, "rot-2").unwrap().unwrap();
+        assert_eq!(decrypted2.notes.as_deref(), Some("SSH key backup"));
+    }
+
+    #[test]
+    fn test_rotate_master_key_rolls_back_atomically_on_corrupted_entry() {
+        let conn = setup_test_db();
+        let old_salt = kdf::generate_salt();
+        let old_key = [0x21u8; 32];
+        let old_params = KdfParams::default();
+        initialize_vault(&conn, &old_key, &old_salt, &old_params).unwrap();
+
+        let entry1 = VaultEntry {
+            id: "rb-1".to_string(),
+            title: "First Valid".to_string(),
+            category: "login".to_string(),
+            is_favorite: false,
+            fields: vec![CustomField {
+                id: "pw".to_string(),
+                label: "Password".to_string(),
+                field_type: FieldType::Concealed,
+                value: "KeepIntact123!".to_string(),
+            }],
+            notes: None,
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        let entry2 = VaultEntry {
+            id: "rb-2".to_string(),
+            title: "Second Corrupted".to_string(),
+            category: "note".to_string(),
+            is_favorite: false,
+            fields: vec![],
+            notes: Some("Broken later".to_string()),
+            created_at: 1000,
+            updated_at: 2000,
+        };
+        create_entry(&conn, &old_key, &entry1).unwrap();
+        create_entry(&conn, &old_key, &entry2).unwrap();
+
+        conn.execute(
+            "UPDATE entries SET encrypted_data = X'010203' WHERE id = 'rb-2'",
+            [],
+        )
+        .unwrap();
+
+        let new_salt = kdf::generate_salt();
+        let new_key = [0x7Fu8; 32];
+        let res = rotate_master_key(&conn, &old_key, &new_key, &new_salt, &KdfParams::default());
+        assert!(matches!(res, Err(DbError::CryptoError(_))));
+
+        // Atomicity check: vault_meta and entry1 must still work strictly with old_key
+        assert!(verify_master_key(&conn, &old_key).unwrap());
+        assert!(!verify_master_key(&conn, &new_key).unwrap());
+        assert_eq!(get_vault_salt(&conn).unwrap(), old_salt);
+        let recovered = get_entry_by_id(&conn, &old_key, "rb-1").unwrap().unwrap();
+        assert_eq!(recovered.fields[0].value, "KeepIntact123!");
+    }
+
+    #[test]
+    fn test_pvbackup_seal_open_tamper_and_bounds() {
+        let conn = setup_test_db();
+        let salt = kdf::generate_salt();
+        let params = KdfParams::default();
+        let key = kdf::derive_key_with_params(
+            zeroize::Zeroizing::new("VaultPass!1".to_string()),
+            &salt,
+            &params,
+        )
+        .unwrap();
+        initialize_vault(&conn, &key, &salt, &params).unwrap();
+        create_category(&conn, "Finance").unwrap();
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "bk-1".to_string(),
+                title: "Brokerage".to_string(),
+                category: "finance".to_string(),
+                is_favorite: true,
+                fields: vec![CustomField {
+                    id: "f1".to_string(),
+                    label: "PIN".to_string(),
+                    field_type: FieldType::Concealed,
+                    value: "908070".to_string(),
+                }],
+                notes: Some("Multi-factor enabled".to_string()),
+                created_at: 1000,
+                updated_at: 2000,
+            },
+        )
+        .unwrap();
+
+        let (payload, v_salt, v_params) = collect_vault_backup_payload(&conn, &key).unwrap();
+        let sealed = seal_backup_payload(&payload, &key, v_salt, v_params).unwrap();
+
+        // Parse and open with matching password and wrong password
+        let mut envelope = parse_backup_envelope(&sealed).unwrap();
+        let opened = open_backup_envelope(
+            &envelope,
+            Some(zeroize::Zeroizing::new("VaultPass!1".to_string())),
+            &[0u8; 32],
+        )
+        .unwrap();
+        assert_eq!(opened.categories.len(), 1);
+        assert_eq!(opened.entries.len(), 1);
+        assert_eq!(opened.entries[0].fields[0].value, "908070");
+
+        let wrong_pwd = open_backup_envelope(
+            &envelope,
+            Some(zeroize::Zeroizing::new("WrongPass!".to_string())),
+            &[0u8; 32],
+        );
+        assert!(matches!(wrong_pwd, Err(DbError::InvalidMasterPassword)));
+
+        // Tamper ciphertext byte -> AEAD MAC must reject
+        let last_idx = envelope.ciphertext.len() - 1;
+        envelope.ciphertext[last_idx] ^= 0xFF;
+        assert!(matches!(
+            open_backup_envelope(&envelope, None, &key),
+            Err(DbError::InvalidMasterPassword)
+        ));
+
+        // Excessive KDF memory claim must be rejected before derivation
+        let mut hostile = serde_json::from_slice::<BackupEnvelope>(&sealed).unwrap();
+        hostile.kdf_memory_kib = 2 * 1024 * 1024;
+        let hostile_bytes = serde_json::to_vec(&hostile).unwrap();
+        assert!(matches!(
+            parse_backup_envelope(&hostile_bytes),
+            Err(DbError::InvalidBackupFormat(_))
+        ));
+    }
+
+    #[test]
+    fn test_third_party_importers_and_conflict_modes() {
+        // 1. Bitwarden JSON with folders, login, card, note
+        let bw_json = r#"{
+          "encrypted": false,
+          "folders": [{ "id": "fld-1", "name": "Dev Ops" }],
+          "items": [
+            {
+              "type": 1,
+              "folderId": "fld-1",
+              "name": "AWS Console",
+              "favorite": true,
+              "login": {
+                "username": "admin@corp.io",
+                "password": "bw!SecretLogin",
+                "uris": [{ "uri": "https://console.aws.amazon.com" }],
+                "totp": "JBSWY3DPEHPK3PXP"
+              }
+            },
+            {
+              "type": 3,
+              "name": "Corp Visa",
+              "card": { "cardholderName": "Jane", "number": "4111222233334444", "expMonth": "08", "expYear": "2028", "code": "999" }
+            }
+          ]
+        }"#;
+        let json_batch = parse_bitwarden_json(bw_json).unwrap();
+        assert_eq!(json_batch.categories.len(), 1);
+        assert_eq!(json_batch.categories[0].name, "Dev Ops");
+        assert_eq!(json_batch.entries.len(), 2);
+        assert_eq!(json_batch.entries[0].category, "dev ops");
+        assert_eq!(json_batch.entries[1].category, "card");
+
+        // Encrypted Bitwarden JSON rejected
+        assert!(matches!(
+            parse_bitwarden_json(r#"{"encrypted":true,"items":[]}"#),
+            Err(DbError::InvalidBackupFormat(_))
+        ));
+
+        // 2. Chrome CSV edge cases: quoted comma, missing name -> hostname, invalid empty row
+        let chrome_csv = "name,url,username,password,note\n\"GitHub, Inc.\",https://github.com/login,octo,pass1,\"SSH, & key\"\n,https://news.ycombinator.com/login,hn_user,hn_pass,\n,,,,\n";
+        let chrome_batch = parse_chrome_csv(chrome_csv).unwrap();
+        assert_eq!(chrome_batch.entries.len(), 2);
+        assert_eq!(chrome_batch.skipped_rows, 1);
+        assert_eq!(chrome_batch.entries[0].title, "GitHub, Inc.");
+        assert_eq!(chrome_batch.entries[0].notes.as_deref(), Some("SSH, & key"));
+        assert_eq!(chrome_batch.entries[1].title, "news.ycombinator.com");
+
+        // 3. Bitwarden CSV with Unicode & multiline custom fields
+        let bw_csv = "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n\"Tài chính\",1,login,\"Ngân hàng ACB\",\"Ghi chú tiếng Việt\",\"PIN: 123456\nChi nhánh: HCM\",0,https://acb.com.vn,user_vn,PassVN!9,\n";
+        let bw_csv_batch = parse_bitwarden_csv(bw_csv).unwrap();
+        assert_eq!(bw_csv_batch.entries.len(), 1);
+        assert_eq!(bw_csv_batch.entries[0].category, "tài chính");
+        assert!(bw_csv_batch.entries[0].is_favorite);
+        assert_eq!(bw_csv_batch.entries[0].fields.len(), 5);
+
+        // 4. Atomic apply_vault_import with Skip, Overwrite, KeepBoth
+        let conn = setup_test_db();
+        let key = [0x3Au8; 32];
+        initialize_vault(&conn, &key, &[0x11u8; 16], &KdfParams::default()).unwrap();
+
+        let res1 = apply_vault_import(
+            &conn,
+            &key,
+            &chrome_batch.categories,
+            &chrome_batch.entries,
+            ConflictMode::Skip,
+        )
+        .unwrap();
+        assert_eq!(res1.imported, 2);
+
+        let skip_res = apply_vault_import(
+            &conn,
+            &key,
+            &chrome_batch.categories,
+            &chrome_batch.entries,
+            ConflictMode::Skip,
+        )
+        .unwrap();
+        assert_eq!(skip_res.skipped, 2);
+        assert_eq!(list_entry_headers(&conn).unwrap().len(), 2);
+
+        let overwrite_res = apply_vault_import(
+            &conn,
+            &key,
+            &chrome_batch.categories,
+            &chrome_batch.entries,
+            ConflictMode::Overwrite,
+        )
+        .unwrap();
+        assert_eq!(overwrite_res.overwritten, 2);
+        assert_eq!(list_entry_headers(&conn).unwrap().len(), 2);
+
+        let both_res = apply_vault_import(
+            &conn,
+            &key,
+            &chrome_batch.categories,
+            &chrome_batch.entries,
+            ConflictMode::KeepBoth,
+        )
+        .unwrap();
+        assert_eq!(both_res.imported, 2);
+        assert_eq!(list_entry_headers(&conn).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn test_search_entry_headers_deep_excludes_totp() {
+        let conn = setup_test_db();
+        let key = [0x44u8; 32];
+        initialize_vault(&conn, &key, &[0x12u8; 16], &KdfParams::default()).unwrap();
+
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "totp-search-1".to_string(),
+                title: "Cloudflare".to_string(),
+                category: "login".to_string(),
+                is_favorite: false,
+                fields: vec![
+                    CustomField {
+                        id: "u1".to_string(),
+                        label: "Username".to_string(),
+                        field_type: FieldType::Text,
+                        value: "ops@passvisor.org".to_string(),
+                    },
+                    CustomField {
+                        id: "t1".to_string(),
+                        label: "2FA".to_string(),
+                        field_type: FieldType::Totp,
+                        value: "otpauth://totp/Cloudflare?secret=JBSWY3DPEHPK3PXP".to_string(),
+                    },
+                ],
+                notes: None,
+                created_at: 1000,
+                updated_at: 1000,
+            },
+        )
+        .unwrap();
+
+        // Must match non-secret username, must NEVER expose TOTP seed via search
+        assert_eq!(
+            search_entry_headers_deep(&conn, &key, "passvisor.org", None).unwrap().len(),
+            1
+        );
+        assert!(search_entry_headers_deep(&conn, &key, "JBSWY3DPEHPK3PXP", None)
+            .unwrap()
+            .is_empty());
     }
 }
 

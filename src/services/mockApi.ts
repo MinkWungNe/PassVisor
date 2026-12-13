@@ -4,7 +4,20 @@
 //              localStorage simulated vault data for fast browser UI/UX design.
 // ============================================================================
 
-import { CustomCategory, VaultEntry, VaultEntryHeader, VaultStatus } from "../types";
+import {
+  BackupPreview,
+  ConflictMode,
+  CustomCategory,
+  ImportResult,
+  ParsedTotpUri,
+  ThirdPartyFormat,
+  ThirdPartyPreview,
+  TotpAlgorithm,
+  TotpCodeResult,
+  VaultEntry,
+  VaultEntryHeader,
+  VaultStatus,
+} from "../types";
 import { validateCategoryName } from "./categoryValidation";
 
 const STORAGE_KEY = "passvisor_web_mock_entries_v1";
@@ -37,6 +50,12 @@ const INITIAL_DEMO_ENTRIES: VaultEntry[] = [
       { id: "f-5", label: "Account Password", field_type: "concealed", value: "p@ssw0rd!GH-8902-Secure" },
       { id: "f-6", label: "Repository URL", field_type: "url", value: "https://github.com" },
       { id: "f-7", label: "Personal Access Token", field_type: "concealed", value: "ghp_984fjk324098fkldsj09324aZbC" },
+      {
+        id: "f-totp-demo",
+        label: "2FA Authenticator",
+        field_type: "totp",
+        value: "otpauth://totp/GitHub:octocat_engineer?secret=JBSWY3DPEHPK3PXP&issuer=GitHub",
+      },
     ],
     notes: "Production organization access with Ed25519 signing key.",
     created_at: 1718100000,
@@ -93,6 +112,7 @@ class MockVaultService {
   private categories: CustomCategory[] = [];
   private isUnlocked: boolean = true;
   private isInitialized: boolean = true;
+  private masterPassword: string | null = null;
 
   constructor() {
     this.loadState();
@@ -103,6 +123,23 @@ class MockVaultService {
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
         this.entries = JSON.parse(stored);
+        // Ensure existing localStorage previews receive the live Phase 3 2FA sample field once
+        const hasAnyTotp = this.entries.some((e) =>
+          e.fields?.some((f) => f.field_type === "totp")
+        );
+        if (!hasAnyTotp) {
+          const githubDemo = this.entries.find((e) => e.id === "demo-github");
+          if (githubDemo) {
+            githubDemo.fields.push({
+              id: "f-totp-demo",
+              label: "2FA Authenticator",
+              field_type: "totp",
+              value:
+                "otpauth://totp/GitHub:octocat_engineer?secret=JBSWY3DPEHPK3PXP&issuer=GitHub",
+            });
+            this.persist();
+          }
+        }
       } else {
         this.entries = [...INITIAL_DEMO_ENTRIES];
         this.persist();
@@ -138,15 +175,32 @@ class MockVaultService {
     };
   }
 
-  async initVault(_masterPassword: string): Promise<void> {
+  async initVault(masterPassword: string): Promise<void> {
     this.isInitialized = true;
+    this.isUnlocked = true;
+    this.masterPassword = masterPassword;
+    sessionStorage.removeItem(LOCK_STATE_KEY);
+  }
+
+  async unlockVault(masterPassword: string): Promise<void> {
+    if (this.masterPassword !== null && masterPassword !== this.masterPassword) {
+      throw { code: "INVALID_MASTER_PASSWORD", message: "Invalid master password" };
+    }
     this.isUnlocked = true;
     sessionStorage.removeItem(LOCK_STATE_KEY);
   }
 
-  async unlockVault(_masterPassword: string): Promise<void> {
-    this.isUnlocked = true;
-    sessionStorage.removeItem(LOCK_STATE_KEY);
+  async changeMasterPassword(currentPassword: string, newPassword: string): Promise<void> {
+    if (!currentPassword || (this.masterPassword !== null && currentPassword !== this.masterPassword)) {
+      throw { code: "INVALID_MASTER_PASSWORD", message: "Invalid master password" };
+    }
+    if (newPassword.length < 8) {
+      throw { code: "INVALID_INPUT", message: "Master password must be at least 8 characters long" };
+    }
+    if (newPassword === currentPassword) {
+      throw { code: "INVALID_INPUT", message: "New master password must be different from current password" };
+    }
+    this.masterPassword = newPassword;
   }
 
   async lockVault(): Promise<void> {
@@ -232,6 +286,7 @@ class MockVaultService {
       const fieldMatch = e.fields.some(
         (f) =>
           f.field_type !== "concealed" &&
+          f.field_type !== "totp" &&
           (f.label.toLowerCase().includes(q) || f.value.toLowerCase().includes(q))
       );
       return titleMatch || noteMatch || fieldMatch;
@@ -297,6 +352,307 @@ class MockVaultService {
       // Ignore in restricted storage environments
     }
   }
+
+  async exportVaultBackup(_filePath: string, backupPassword?: string | null): Promise<number> {
+    const payload = {
+      format: "passvisor-backup",
+      version: 1,
+      mock_password: backupPassword || null,
+      exported_at: Math.floor(Date.now() / 1000),
+      categories: this.categories,
+      entries: this.entries,
+    };
+    const json = JSON.stringify(payload, null, 2);
+    if (typeof document !== "undefined") {
+      const blob = new Blob([json], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "passvisor-backup.pvbackup";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+    return json.length;
+  }
+
+  private parseMockPvBackup(
+    webText: string,
+    backupPassword?: string | null
+  ): {
+    exported_at: number;
+    categories: CustomCategory[];
+    entries: VaultEntry[];
+  } {
+    const parsed = JSON.parse(webText);
+    if (parsed?.format !== "passvisor-backup" || !Array.isArray(parsed?.entries)) {
+      throw new Error(JSON.stringify({ code: "INVALID_INPUT", message: "Invalid backup file." }));
+    }
+    if (parsed.mock_password && parsed.mock_password !== (backupPassword || null)) {
+      throw { code: "INVALID_MASTER_PASSWORD", message: "Incorrect backup password" };
+    }
+    return {
+      exported_at: Number(parsed.exported_at || 0),
+      categories: Array.isArray(parsed.categories) ? parsed.categories : [],
+      entries: parsed.entries,
+    };
+  }
+
+  private countMatches(incoming: VaultEntry[]): { new_entries: number; conflicts: number } {
+    const ids = new Set(this.entries.map((e) => e.id));
+    const keys = new Set(this.entries.map((e) => `${e.title.toLowerCase()}::${e.category.toLowerCase()}`));
+    let conflicts = 0;
+    let new_entries = 0;
+    for (const entry of incoming) {
+      const key = `${entry.title.toLowerCase()}::${entry.category.toLowerCase()}`;
+      if (ids.has(entry.id) || keys.has(key)) conflicts += 1;
+      else new_entries += 1;
+    }
+    return { new_entries, conflicts };
+  }
+
+  private commitImportBatch(
+    cats: CustomCategory[],
+    incoming: VaultEntry[],
+    conflictMode: ConflictMode
+  ): ImportResult {
+    let categories_added = 0;
+    for (const c of cats) {
+      if (!this.categories.some((existing) => existing.id === c.id)) {
+        this.categories.push(c);
+        categories_added += 1;
+      }
+    }
+    let imported = 0;
+    let overwritten = 0;
+    let skipped = 0;
+    for (const entry of incoming) {
+      const existingIdx = this.entries.findIndex(
+        (e) =>
+          e.id === entry.id ||
+          (e.title.toLowerCase() === entry.title.toLowerCase() &&
+            e.category.toLowerCase() === entry.category.toLowerCase())
+      );
+      if (existingIdx >= 0) {
+        if (conflictMode === "skip") {
+          skipped += 1;
+        } else if (conflictMode === "overwrite") {
+          this.entries[existingIdx] = { ...entry, id: this.entries[existingIdx].id };
+          overwritten += 1;
+        } else {
+          this.entries.push({ ...entry, id: crypto.randomUUID() });
+          imported += 1;
+        }
+      } else {
+        this.entries.push({ ...entry, id: entry.id || crypto.randomUUID() });
+        imported += 1;
+      }
+    }
+    this.persist();
+    return { imported, overwritten, skipped, categories_added };
+  }
+
+  async previewVaultBackup(webText: string, backupPassword?: string | null): Promise<BackupPreview> {
+    const parsed = this.parseMockPvBackup(webText, backupPassword);
+    const { new_entries, conflicts } = this.countMatches(parsed.entries);
+    return {
+      format: "passvisor-backup",
+      total_entries: parsed.entries.length,
+      new_entries,
+      conflicts,
+      categories_count: parsed.categories.length,
+      exported_at: parsed.exported_at,
+    };
+  }
+
+  async importVaultBackup(
+    webText: string,
+    backupPassword: string | null | undefined,
+    conflictMode: ConflictMode
+  ): Promise<ImportResult> {
+    const parsed = this.parseMockPvBackup(webText, backupPassword);
+    return this.commitImportBatch(parsed.categories, parsed.entries, conflictMode);
+  }
+
+  async previewThirdPartyImport(webText: string, format: ThirdPartyFormat): Promise<ThirdPartyPreview> {
+    const parsed = parseMockThirdParty(webText, format);
+    const { new_entries, conflicts } = this.countMatches(parsed.entries);
+    return {
+      format,
+      total_entries: parsed.entries.length,
+      new_entries,
+      conflicts,
+      skipped_rows: parsed.skipped,
+    };
+  }
+
+  async importThirdParty(
+    webText: string,
+    format: ThirdPartyFormat,
+    conflictMode: ConflictMode
+  ): Promise<ImportResult> {
+    const parsed = parseMockThirdParty(webText, format);
+    return this.commitImportBatch([], parsed.entries, conflictMode);
+  }
+
+  async parseTotpUri(input: string): Promise<ParsedTotpUri> {
+    return parseMockTotpConfig(input);
+  }
+
+  async generateTotpCode(input: string): Promise<TotpCodeResult> {
+    const cfg = parseMockTotpConfig(input);
+    const keyBytes = decodeBase32Mock(cfg.secret);
+    const now = Math.floor(Date.now() / 1000);
+    const counter = Math.floor(now / cfg.period);
+    const remaining_seconds = cfg.period - (now % cfg.period);
+
+    const counterBuf = new ArrayBuffer(8);
+    const view = new DataView(counterBuf);
+    view.setUint32(0, Math.floor(counter / 0x100000000), false);
+    view.setUint32(4, counter >>> 0, false);
+
+    const algoName =
+      cfg.algorithm === "SHA256" ? "SHA-256" : cfg.algorithm === "SHA512" ? "SHA-512" : "SHA-1";
+    const cryptoKey = await crypto.subtle.importKey(
+      "raw",
+      keyBytes.buffer as ArrayBuffer,
+      { name: "HMAC", hash: algoName },
+      false,
+      ["sign"]
+    );
+    const sig = new Uint8Array(await crypto.subtle.sign("HMAC", cryptoKey, counterBuf));
+    const offset = sig[sig.length - 1] & 0x0f;
+    const bin =
+      ((sig[offset] & 0x7f) << 24) |
+      ((sig[offset + 1] & 0xff) << 16) |
+      ((sig[offset + 2] & 0xff) << 8) |
+      (sig[offset + 3] & 0xff);
+    const code = String(bin % 10 ** cfg.digits).padStart(cfg.digits, "0");
+
+    return {
+      code,
+      digits: cfg.digits,
+      period: cfg.period,
+      remaining_seconds,
+      algorithm: cfg.algorithm,
+      issuer: cfg.issuer,
+      account: cfg.account,
+    };
+  }
+}
+
+function decodeBase32Mock(raw: string): Uint8Array {
+  const cleaned = raw.replace(/[\s-]/g, "").replace(/=+$/, "").toUpperCase();
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bytes: number[] = [];
+  let buf = 0;
+  let bits = 0;
+  for (const ch of cleaned) {
+    const idx = alphabet.indexOf(ch);
+    if (idx < 0) {
+      throw new Error(JSON.stringify({ code: "INVALID_INPUT", message: "Invalid Base32 secret" }));
+    }
+    buf = (buf << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((buf >> bits) & 0xff);
+    }
+  }
+  if (bytes.length < 8) {
+    throw new Error(JSON.stringify({ code: "INVALID_INPUT", message: "Secret too short" }));
+  }
+  return new Uint8Array(bytes);
+}
+
+function parseMockTotpConfig(rawInput: string): ParsedTotpUri {
+  const trimmed = rawInput.trim();
+  if (!trimmed.toLowerCase().startsWith("otpauth://")) {
+    decodeBase32Mock(trimmed);
+    return {
+      secret: trimmed.replace(/[\s-]/g, "").toUpperCase(),
+      issuer: null,
+      account: null,
+      algorithm: "SHA1",
+      digits: 6,
+      period: 30,
+    };
+  }
+  const url = new URL(trimmed);
+  if (url.hostname.toLowerCase() !== "totp") {
+    throw new Error(JSON.stringify({ code: "INVALID_INPUT", message: "Only TOTP is supported" }));
+  }
+  const secretRaw = url.searchParams.get("secret") ?? "";
+  decodeBase32Mock(secretRaw);
+  const algoParam = (url.searchParams.get("algorithm") ?? "SHA1").toUpperCase();
+  const algorithm: TotpAlgorithm =
+    algoParam === "SHA256" || algoParam === "SHA512" ? algoParam : "SHA1";
+  const digits = Number(url.searchParams.get("digits") ?? "6");
+  const period = Number(url.searchParams.get("period") ?? "30");
+  const label = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
+  const [iss, acct] = label.includes(":") ? label.split(":", 2) : ["", label];
+  return {
+    secret: secretRaw.replace(/[\s-]/g, "").toUpperCase(),
+    issuer: url.searchParams.get("issuer") || iss || null,
+    account: acct || null,
+    algorithm,
+    digits: digits === 8 ? 8 : 6,
+    period: period >= 15 && period <= 120 ? period : 30,
+  };
+}
+
+function parseMockThirdParty(
+  webText: string,
+  format: ThirdPartyFormat
+): { entries: VaultEntry[]; skipped: number } {
+  const now = Math.floor(Date.now() / 1000);
+  if (format === "bitwarden_json") {
+    const data = JSON.parse(webText);
+    if (!Array.isArray(data?.items)) {
+      throw new Error(JSON.stringify({ code: "INVALID_INPUT", message: "Invalid Bitwarden JSON." }));
+    }
+    const entries: VaultEntry[] = data.items.map((item: { name?: string; type?: number; login?: { username?: string; password?: string; uris?: Array<{ uri?: string }> }; notes?: string }) => ({
+      id: crypto.randomUUID(),
+      title: item.name || "Untitled",
+      category: item.type === 3 ? "card" : item.type === 2 ? "note" : "login",
+      is_favorite: false,
+      fields: [
+        ...(item.login?.username ? [{ id: crypto.randomUUID(), label: "Username", field_type: "text" as const, value: item.login.username }] : []),
+        ...(item.login?.password ? [{ id: crypto.randomUUID(), label: "Password", field_type: "concealed" as const, value: item.login.password }] : []),
+        ...(item.login?.uris?.[0]?.uri ? [{ id: crypto.randomUUID(), label: "Website", field_type: "url" as const, value: item.login.uris[0].uri }] : []),
+      ],
+      notes: item.notes || undefined,
+      created_at: now,
+      updated_at: now,
+    }));
+    return { entries, skipped: 0 };
+  }
+
+  const lines = webText.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length < 2) return { entries: [], skipped: 0 };
+  const headers = lines[0].split(",").map((h) => h.trim().toLowerCase());
+  const entries: VaultEntry[] = [];
+  for (let i = 1; i < lines.length; i += 1) {
+    const cols = lines[i].split(",");
+    const get = (k: string) => cols[headers.indexOf(k)]?.trim() ?? "";
+    const title = get("name") || "Untitled";
+    const user = get("username") || get("login_username");
+    const pass = get("password") || get("login_password");
+    const url = get("url") || get("login_uri");
+    entries.push({
+      id: crypto.randomUUID(),
+      title,
+      category: "login",
+      is_favorite: false,
+      fields: [
+        ...(user ? [{ id: crypto.randomUUID(), label: "Username", field_type: "text" as const, value: user }] : []),
+        ...(pass ? [{ id: crypto.randomUUID(), label: "Password", field_type: "concealed" as const, value: pass }] : []),
+        ...(url ? [{ id: crypto.randomUUID(), label: "Website", field_type: "url" as const, value: url }] : []),
+      ],
+      created_at: now,
+      updated_at: now,
+    });
+  }
+  return { entries, skipped: 0 };
 }
 
 export const mockVaultService = new MockVaultService();

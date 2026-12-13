@@ -8,8 +8,8 @@ pub mod commands;
 pub mod crypto;
 pub mod db;
 pub mod models;
+pub mod storage;
 
-use std::fs;
 use std::time::Duration;
 use rusqlite::Connection;
 use tauri::Manager;
@@ -26,22 +26,58 @@ use tauri::Manager;
 // ----------------------------------------------------------------------------
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    #[cfg(target_os = "windows")]
+    {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+        if let Some(webview_dir) = storage::resolve_portable_webview_dir(exe_dir.as_deref()) {
+            let _ = std::fs::create_dir_all(&webview_dir);
+            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &webview_dir);
+        }
+    }
+
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init());
+
+    #[cfg(mobile)]
+    {
+        builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    }
+
+    builder
         .setup(|app| {
-            // Step 1. Resolve application data directory path
+            // Step 1. Resolve application data directory path and Portable vs Installed storage location
             let app_handle = app.handle();
             let app_dir = app_handle
                 .path()
                 .app_data_dir()
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
 
-            // Step 2. Ensure application storage directory exists
-            fs::create_dir_all(&app_dir)?;
+            #[cfg(not(mobile))]
+            let location = {
+                let exe_dir = std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+                storage::resolve_desktop_storage_location(exe_dir.as_deref(), &app_dir)
+            };
+
+            #[cfg(mobile)]
+            let location = storage::StorageLocation {
+                mode: storage::StorageMode::Installed,
+                data_dir: app_dir.clone(),
+                db_path: app_dir.join("vault.db"),
+            };
+
+            // Step 2. Ensure storage directory exists and is writable before opening SQLite
+            storage::ensure_writable_storage_dir(&location)
+                .map_err(|msg| Box::new(std::io::Error::new(std::io::ErrorKind::PermissionDenied, msg)) as Box<dyn std::error::Error>)?;
 
             // Step 3. Connect to local SQLite database with busy timeout & initialize schema
-            let db_path = app_dir.join("vault.db");
-            let conn = Connection::open(db_path)?;
+            let conn = Connection::open(&location.db_path)?;
             conn.busy_timeout(Duration::from_secs(5))?;
             db::init_schema(&conn)?;
 
@@ -72,6 +108,7 @@ pub fn run() {
             commands::vault::reset_activity,
             commands::vault::get_auto_lock_timeout,
             commands::vault::set_auto_lock_timeout,
+            commands::vault::change_master_password,
             commands::entries::list_entry_headers,
             commands::entries::get_entry,
             commands::entries::create_entry,
@@ -82,6 +119,13 @@ pub fn run() {
             commands::categories::list_categories,
             commands::categories::create_category,
             commands::categories::delete_category,
+            commands::backup::export_vault_backup,
+            commands::backup::preview_vault_backup,
+            commands::backup::import_vault_backup,
+            commands::backup::preview_third_party_import,
+            commands::backup::import_third_party,
+            commands::totp::parse_totp_uri,
+            commands::totp::generate_totp_code,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

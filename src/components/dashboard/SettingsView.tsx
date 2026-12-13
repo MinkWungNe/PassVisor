@@ -5,13 +5,16 @@
 // ============================================================================
 
 import React, { useEffect, useState } from "react";
-import { Moon, Sun, ArrowLeft, Clock, Info, Languages } from "lucide-react";
+import { Moon, Sun, ArrowLeft, Clock, Info, Languages, KeyRound, DatabaseBackup } from "lucide-react";
 import { ThemeMode } from "../../hooks/useTheme";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { Language, TranslationKey, useI18n } from "../../i18n";
 import { getAutoLockTimeout, setAutoLockTimeout } from "../../services/tauriApi";
 import { Tooltip } from "../common/Tooltip";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
+import { Button } from "../common/Button";
+import { ChangePasswordModal } from "./ChangePasswordModal";
+import { BackupImportModal } from "./BackupImportModal";
 import logoBlack from "../../../assets/brand/PassVisor_Logo-Detail-Black.svg";
 import logoWhite from "../../../assets/brand/PassVisor_Logo-Detail-White.svg";
 
@@ -26,6 +29,8 @@ export interface SettingsViewProps {
   theme: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
   onClose: () => void;
+  onNotify?: (message: string, type?: "info" | "error") => void;
+  onVaultChanged?: () => Promise<void> | void;
   isMobile?: boolean;
 }
 
@@ -33,10 +38,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   theme,
   onThemeChange,
   onClose,
+  onNotify,
+  onVaultChanged,
   isMobile = false,
 }) => {
   const { lang, setLang, t } = useI18n();
   const [timeoutSecs, setTimeoutSecs] = useState<number>(300);
+  const [isChangePwdOpen, setIsChangePwdOpen] = useState(false);
+  const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
   const { scrollRef, innerRef, startGlowRef, endGlowRef, handlers } = useRubberBand({
     axis: "y",
     enableWheel: !isMobile,
@@ -228,9 +237,72 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <p className="text-[11px] text-zinc-500">{t("settings.timeoutNote")}</p>
           </div>
+
+          <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 shadow-xs">
+            <div className="flex flex-col gap-0.5 min-w-0">
+              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {t("settings.changePwdTitle")}
+              </span>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                {t("settings.changePwdDesc")}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setIsChangePwdOpen(true)}
+              className="shrink-0"
+            >
+              <KeyRound size={13} />
+              <span>{t("settings.changePwdBtn")}</span>
+            </Button>
+          </div>
         </div>
 
-        {/* Section 4: About */}
+        <ChangePasswordModal
+          isOpen={isChangePwdOpen}
+          onClose={() => setIsChangePwdOpen(false)}
+          onSuccess={() => onNotify?.(t("settings.changePwdSuccess"), "info")}
+        />
+
+        {/* Section 4: Data & Backup */}
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+            <DatabaseBackup size={14} />
+            <span>{t("settings.dataHeading")}</span>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 shadow-xs">
+            <div className="flex flex-col gap-0.5 min-w-0">
+              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {t("settings.backupExportTitle")}
+              </span>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                {t("settings.backupExportDesc")}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setIsBackupModalOpen(true)}
+              className="shrink-0"
+            >
+              <DatabaseBackup size={13} />
+              <span>{t("settings.backupManageBtn")}</span>
+            </Button>
+          </div>
+        </div>
+
+        <BackupImportModal
+          isOpen={isBackupModalOpen}
+          onClose={() => setIsBackupModalOpen(false)}
+          onNotify={(msg, type) => onNotify?.(msg, type)}
+          onImported={() => onVaultChanged?.()}
+        />
+
+        {/* Section 5: About */}
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
             <Info size={14} />
@@ -264,15 +336,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="divide-y divide-zinc-200/80 dark:divide-zinc-800/80 border-t border-zinc-200/80 dark:border-zinc-800/80 text-xs">
               <div className="py-2.5 flex items-center justify-between gap-4">
                 <span className="text-zinc-500 dark:text-zinc-400">{t("settings.versionLabel")}</span>
-                <span className="font-mono font-medium text-zinc-800 dark:text-zinc-200">0.1.0</span>
+                <span className="font-mono font-medium text-zinc-800 dark:text-zinc-200">0.2.0</span>
               </div>
               <div className="py-2.5 flex items-center justify-between gap-4">
                 <span className="text-zinc-500 dark:text-zinc-400">{t("settings.devBy")}</span>
                 <span className="font-medium text-zinc-800 dark:text-zinc-200 text-right">MinkWungNe Studio</span>
-              </div>
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-zinc-500 dark:text-zinc-400">{t("settings.archLabel")}</span>
-                <span className="font-medium text-zinc-800 dark:text-zinc-200 text-right">{t("settings.archValue")}</span>
               </div>
               <div className="py-2.5 flex items-center justify-between gap-4">
                 <span className="text-zinc-500 dark:text-zinc-400">{t("settings.cryptoLabel")}</span>
