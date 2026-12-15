@@ -1,13 +1,14 @@
 {
   "name": "passvisor",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "build:installer": "tsc && vite build && tauri build",
     "build:portable": "tsc && vite build && tauri build --no-bundle",
+    "build:release": "powershell -ExecutionPolicy Bypass -File scripts/build.ps1",
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run"
