@@ -12,6 +12,7 @@ import {
   Star,
   Layers,
   X,
+  Trash2,
 } from "lucide-react";
 import { VaultEntryHeader } from "../../types";
 import { EntryListSkeleton } from "../common/Skeleton";
@@ -34,6 +35,15 @@ export interface EntryListProps {
   width?: number | string;
   isMobile?: boolean;
   afterSearch?: React.ReactNode;
+  isTrashMode?: boolean;
+  onEmptyTrash?: () => void;
+}
+
+function getTrashDaysLeft(deletedAt?: number | null): number {
+  if (!deletedAt) return 30;
+  const expiresAt = deletedAt + 30 * 86400;
+  const nowSec = Math.floor(Date.now() / 1000);
+  return Math.max(1, Math.ceil((expiresAt - nowSec) / 86400));
 }
 
 // ----------------------------------------------------------------------------
@@ -67,6 +77,8 @@ export const EntryList: React.FC<EntryListProps> = ({
   width = 320,
   isMobile = false,
   afterSearch,
+  isTrashMode = false,
+  onEmptyTrash,
 }) => {
   const { t } = useI18n();
   const widthStyle = typeof width === "number" ? `${width}px` : width;
@@ -101,19 +113,34 @@ export const EntryList: React.FC<EntryListProps> = ({
         {!isMobile && (
           <div className="h-8 flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
-              {t("list.itemsCount", { count: headers.length })}
+              {isTrashMode
+                ? t("trash.itemsCount", { count: headers.length })
+                : t("list.itemsCount", { count: headers.length })}
             </span>
-            {/* Shows [+ New Item] on Desktop only when list is non-empty to avoid duplicate buttons during empty states */}
-            {headers.length > 0 && (
-              <button
-                type="button"
-                onClick={onAddNew}
-                className="flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-950 text-xs font-semibold px-2.5 py-1 rounded-xl transition-all duration-150 cursor-pointer shadow-xs active:scale-[0.98]"
-              >
-                <Plus size={14} />
-                <span>{t("list.newItem")}</span>
-                <kbd className="text-[9px] font-mono opacity-60 ml-0.5 font-normal">Ctrl+N</kbd>
-              </button>
+            {isTrashMode ? (
+              headers.length > 0 && onEmptyTrash && (
+                <button
+                  type="button"
+                  onClick={onEmptyTrash}
+                  className="flex items-center gap-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-semibold px-2.5 py-1 rounded-xl transition-all duration-150 cursor-pointer active:scale-[0.98]"
+                >
+                  <Trash2 size={13} />
+                  <span>{t("trash.emptyBtn")}</span>
+                </button>
+              )
+            ) : (
+              /* Shows [+ New Item] on Desktop only when list is non-empty to avoid duplicate buttons during empty states */
+              headers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onAddNew}
+                  className="flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-950 text-xs font-semibold px-2.5 py-1 rounded-xl transition-all duration-150 cursor-pointer shadow-xs active:scale-[0.98]"
+                >
+                  <Plus size={14} />
+                  <span>{t("list.newItem")}</span>
+                  <kbd className="text-[9px] font-mono opacity-60 ml-0.5 font-normal">Ctrl+N</kbd>
+                </button>
+              )
             )}
           </div>
         )}
@@ -205,6 +232,18 @@ export const EntryList: React.FC<EntryListProps> = ({
                       </button>
                     </p>
                   </>
+                ) : isTrashMode ? (
+                  <>
+                    <div className="w-10 h-10 rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-zinc-500 dark:text-zinc-400 mb-2 shadow-xs">
+                      <Trash2 size={18} />
+                    </div>
+                    <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                      {t("trash.emptyTitle")}
+                    </p>
+                    <p className="text-[11px] text-zinc-500 mt-0.5 max-w-[200px] leading-relaxed">
+                      {t("trash.emptySubtitle")}
+                    </p>
+                  </>
                 ) : (
                   <>
                     <div className="w-10 h-10 rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-zinc-500 dark:text-zinc-400 mb-2 shadow-xs">
@@ -264,8 +303,14 @@ export const EntryList: React.FC<EntryListProps> = ({
                       </div>
                     </div>
 
-                    {item.is_favorite && (
-                      <Star size={13} className="text-amber-500 dark:text-amber-400 fill-current shrink-0 ml-2" />
+                    {isTrashMode ? (
+                      <span className="shrink-0 ml-2 text-[10px] font-mono font-medium text-amber-600 dark:text-amber-400 tabular-nums">
+                        {t("trash.daysLeft", { days: getTrashDaysLeft(item.deleted_at) })}
+                      </span>
+                    ) : (
+                      item.is_favorite && (
+                        <Star size={13} className="text-amber-500 dark:text-amber-400 fill-current shrink-0 ml-2" />
+                      )
                     )}
                   </div>
                 );

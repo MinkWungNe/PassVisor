@@ -277,3 +277,63 @@ pub async fn search_entry_headers(
     exec_search_entry_headers(&state, query, category).await
 }
 
+/// Soft-deletes an active entry into Trash while preserving its encrypted payload.
+pub async fn exec_soft_delete_entry(state: &AppState, id: String) -> Result<bool, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::soft_delete_entry(&conn, &id)?)
+}
+
+#[tauri::command]
+pub async fn soft_delete_entry(state: State<'_, AppState>, id: String) -> Result<bool, CommandError> {
+    exec_soft_delete_entry(&state, id).await
+}
+
+/// Lists lightweight headers of all recoverable entries currently in Trash.
+pub async fn exec_list_trashed_entries(state: &AppState) -> Result<Vec<VaultEntryHeader>, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::list_trashed_entries(&conn)?)
+}
+
+#[tauri::command]
+pub async fn list_trashed_entries(state: State<'_, AppState>) -> Result<Vec<VaultEntryHeader>, CommandError> {
+    exec_list_trashed_entries(&state).await
+}
+
+/// Restores a trashed entry back to the active vault.
+pub async fn exec_restore_entry(state: &AppState, id: String) -> Result<bool, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::restore_entry(&conn, &id)?)
+}
+
+#[tauri::command]
+pub async fn restore_entry(state: State<'_, AppState>, id: String) -> Result<bool, CommandError> {
+    exec_restore_entry(&state, id).await
+}
+
+/// Permanently scrubs a single entry into a purged tombstone.
+pub async fn exec_purge_entry(state: &AppState, id: String) -> Result<bool, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::purge_entry(&conn, &id)?)
+}
+
+#[tauri::command]
+pub async fn purge_entry(state: State<'_, AppState>, id: String) -> Result<bool, CommandError> {
+    exec_purge_entry(&state, id).await
+}
+
+/// Permanently scrubs all entries in Trash into purged tombstones.
+pub async fn exec_empty_trash(state: &AppState) -> Result<usize, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::empty_trash(&conn)?)
+}
+
+#[tauri::command]
+pub async fn empty_trash(state: State<'_, AppState>) -> Result<usize, CommandError> {
+    exec_empty_trash(&state).await
+}
+

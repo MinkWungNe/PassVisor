@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">"PassVisor"</string>
+    <string name="main_activity_title">"PassVisor"</string>
+    <string name="autofill_unlock_prompt_title">"Autofill with PassVisor"</string>
+    <string name="autofill_auth_header">"PassVisor Autofill"</string>
+    <string name="autofill_password_hint">"Master Password"</string>
+    <string name="autofill_unlock_btn">"Unlock &amp; Fill"</string>
+    <string name="autofill_bio_btn">"Unlock with Biometrics"</string>
+    <string name="autofill_bio_title">"PassVisor Autofill"</string>
+    <string name="autofill_bio_subtitle">"Verify your identity to fill credentials"</string>
+    <string name="autofill_use_password">"Use Password"</string>
+    <string name="autofill_search_hint">"Search all logins..."</string>
+    <string name="autofill_search_btn">"Search"</string>
+    <string name="autofill_no_matches">"No matching logins found. Try searching above."</string>
+    <string name="autofill_totp_copied">"2FA code copied to clipboard"</string>
+    <string name="autofill_err_empty_pwd">"Please enter your Master Password."</string>
+    <string name="autofill_err_wrong_pwd">"Incorrect Master Password."</string>
+    <string name="autofill_err_bio_invalidated">"Biometric unlock reset. Enter your Master Password."</string>
+    <string name="autofill_err_generic">"Could not unlock PassVisor vault."</string>
+</resources>

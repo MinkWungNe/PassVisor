@@ -139,10 +139,11 @@ fn register_folder_category(
 ) -> String {
     if let Some(raw_name) = folder_name {
         if let Ok((clean_name, norm_id)) = validate_category_name(raw_name) {
-            seen_cats.entry(norm_id.clone()).or_insert(CustomCategory {
-                id: norm_id.clone(),
+            seen_cats.entry(norm_id.clone()).or_insert_with(|| CustomCategory {
+                id: generate_uuid_v4(),
                 name: clean_name,
                 created_at: now,
+                updated_at: now,
             });
             return norm_id;
         }
@@ -278,6 +279,9 @@ pub fn parse_bitwarden_json(raw: &str) -> Result<ParsedImportBatch, DbError> {
             is_favorite: item.favorite,
             fields,
             notes,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
             created_at: now,
             updated_at: now,
         });
@@ -382,6 +386,9 @@ pub fn parse_bitwarden_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
             is_favorite,
             fields,
             notes,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
             created_at: now,
             updated_at: now,
         });
@@ -461,6 +468,9 @@ pub fn parse_chrome_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
             is_favorite: false,
             fields,
             notes,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
             created_at: now,
             updated_at: now,
         });

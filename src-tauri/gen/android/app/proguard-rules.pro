@@ -9,6 +9,24 @@
 -keepclassmembers class com.minkwungne.passvisor.MainActivity$InsetsBridge {
     public *;
 }
+-keep class com.minkwungne.passvisor.BiometricVaultManager {
+    *;
+}
+-keep class com.minkwungne.passvisor.BiometricResult {
+    *;
+}
+-keep class com.minkwungne.passvisor.AutofillNativeBridge {
+    *;
+}
+-keep class com.minkwungne.passvisor.AutofillSettingsHelper {
+    *;
+}
+-keep class com.minkwungne.passvisor.PassVisorAutofillService {
+    *;
+}
+-keep class com.minkwungne.passvisor.AutofillAuthActivity {
+    *;
+}
 
 # Uncomment this to preserve the line number information for
 # debugging stack traces.

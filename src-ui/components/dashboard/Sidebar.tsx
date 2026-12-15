@@ -18,6 +18,8 @@ import {
   Plus,
   X,
   ShieldCheck,
+  ShieldAlert,
+  Trash2,
 } from "lucide-react";
 import { CustomCategory } from "../../types";
 import { useI18n } from "../../i18n";
@@ -32,9 +34,11 @@ export interface SidebarProps {
   onDeleteCategory: (cat: CustomCategory) => void;
   onOpenGenerator: () => void;
   onOpenAuthenticator: () => void;
+  onOpenSecurityAudit: () => void;
   onOpenSettings: () => void;
   onLock: () => void;
   isAuthenticatorActive: boolean;
+  isSecurityAuditActive: boolean;
   isSettingsActive: boolean;
   counts?: Record<string, number>;
   width?: number;
@@ -49,9 +53,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteCategory,
   onOpenGenerator,
   onOpenAuthenticator,
+  onOpenSecurityAudit,
   onOpenSettings,
   onLock,
   isAuthenticatorActive,
+  isSecurityAuditActive,
   isSettingsActive,
   counts,
   width = 224,
@@ -91,7 +97,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
           {categories.map((cat) => {
             const Icon = cat.icon;
-            const isActive = !isSettingsActive && selectedCategory === cat.id;
+            const isActive =
+              !isSettingsActive &&
+              !isAuthenticatorActive &&
+              !isSecurityAuditActive &&
+              selectedCategory === cat.id;
             return (
               <Tooltip
                 key={cat.id}
@@ -160,7 +170,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
 
           {customCategories.map((cat) => {
-            const isActive = !isSettingsActive && selectedCategory === cat.name;
+            const isActive =
+              !isSettingsActive &&
+              !isAuthenticatorActive &&
+              !isSecurityAuditActive &&
+              selectedCategory === cat.name;
             const count = counts?.[cat.name] ?? 0;
             return (
               <div
@@ -240,6 +254,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </Tooltip>
 
+        <Tooltip content={t("nav.health")} placement="right" disabled={!isCollapsed}>
+          <button
+            type="button"
+            onClick={onOpenSecurityAudit}
+            className={`group flex items-center h-9 w-full px-3 gap-2.5 overflow-hidden rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
+              isSecurityAuditActive
+                ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
+                : "bg-zinc-50 dark:bg-zinc-950 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
+            }`}
+          >
+            <ShieldAlert
+              size={16}
+              className={`shrink-0 ${
+                isSecurityAuditActive
+                  ? "text-zinc-950 dark:text-white"
+                  : "text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100"
+              }`}
+            />
+            {!isCollapsed && <span className="animate-sidebar-mode truncate">{t("nav.health")}</span>}
+          </button>
+        </Tooltip>
+
         <Tooltip content={t("gen.title")} placement="right" disabled={!isCollapsed}>
           <button
             onClick={onOpenGenerator}
@@ -249,6 +285,59 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {!isCollapsed && <span className="animate-sidebar-mode truncate">{t("nav.generator")}</span>}
           </button>
         </Tooltip>
+
+        {(() => {
+          const isTrashActive =
+            !isSettingsActive &&
+            !isAuthenticatorActive &&
+            !isSecurityAuditActive &&
+            selectedCategory === "trash";
+          const trashCount = counts?.trash ?? 0;
+          return (
+            <Tooltip
+              content={t("cat.trash")}
+              badge={trashCount}
+              placement="right"
+              disabled={!isCollapsed}
+            >
+              <button
+                type="button"
+                onClick={() => onSelectCategory("trash")}
+                className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 overflow-hidden rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer min-w-0 ${
+                  isTrashActive
+                    ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
+                    : "bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100"
+                }`}
+              >
+                <SpotlightBorder radius={12} />
+                <Trash2
+                  size={16}
+                  className={`shrink-0 ${
+                    isTrashActive
+                      ? "text-zinc-950 dark:text-white"
+                      : "text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100"
+                  }`}
+                />
+                {!isCollapsed && (
+                  <>
+                    <span className="animate-sidebar-mode truncate flex-1 min-w-0 text-left">
+                      {t("cat.trash")}
+                    </span>
+                    <span
+                      className={`animate-sidebar-mode shrink-0 ml-1.5 text-[10px] font-mono font-semibold tabular-nums ${
+                        isTrashActive
+                          ? "text-zinc-600 dark:text-zinc-400"
+                          : "text-zinc-400 dark:text-zinc-500 group-hover:text-zinc-700 dark:group-hover:text-zinc-300"
+                      }`}
+                    >
+                      {trashCount}
+                    </span>
+                  </>
+                )}
+              </button>
+            </Tooltip>
+          );
+        })()}
 
         <Tooltip content={t("nav.settings")} placement="right" disabled={!isCollapsed}>
           <button

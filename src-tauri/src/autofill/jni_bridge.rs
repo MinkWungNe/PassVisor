@@ -1,0 +1,325 @@
+// ============================================================================
+// File: jni_bridge.rs
+// Description: Android JNI endpoints for PassVisorAutofillService and helpers
+//              querying/opening Android system Autofill settings via AutofillSettingsHelper.
+// ============================================================================
+
+use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
+use jni::sys::{jboolean, jstring};
+use jni::{JNIEnv, JavaVM};
+use serde::Serialize;
+use zeroize::{Zeroize, Zeroizing};
+
+use super::{
+    get_android_biometric_slot_info, query_autofill_with_password, query_autofill_with_raw_key,
+    AutofillCredential, AutofillError,
+};
+
+const SETTINGS_HELPER_CLASS: &str = "com.minkwungne.passvisor.AutofillSettingsHelper";
+
+#[derive(Serialize)]
+struct SlotInfoJson {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key_alias: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wrapped_key_hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct AutofillQueryResponse {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    items: Option<Vec<AutofillCredential>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+fn opt_jstring(env: &mut JNIEnv<'_>, s: JString<'_>) -> Option<String> {
+    if s.is_null() {
+        return None;
+    }
+    env.get_string(&s).ok().map(Into::into).filter(|v: &String| !v.is_empty())
+}
+
+fn new_zeroized_jstring(env: &mut JNIEnv<'_>, mut json: Zeroizing<String>) -> jstring {
+    let jstr = env
+        .new_string(json.as_str())
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut());
+    json.zeroize();
+    jstr
+}
+
+fn map_error_response(err: AutofillError) -> Zeroizing<String> {
+    let code = match err {
+        AutofillError::VaultUninitialized => "UNINITIALIZED",
+        AutofillError::InvalidPassword => "INVALID_PASSWORD",
+        AutofillError::InvalidKey => "INVALID_KEY",
+        AutofillError::Database(_) => "ERROR",
+    };
+    let resp = AutofillQueryResponse {
+        ok: false,
+        items: None,
+        code: Some(code),
+        message: Some(err.to_string()),
+    };
+    Zeroizing::new(serde_json::to_string(&resp).unwrap_or_else(|_| {
+        r#"{"ok":false,"code":"ERROR","message":"Serialization failed"}"#.to_string()
+    }))
+}
+
+fn with_settings_helper<F, T>(f: F) -> Result<T, String>
+where
+    F: FnOnce(&mut JNIEnv<'_>, &JObject<'_>, &JClass<'_>) -> Result<T, String>,
+{
+    let android_ctx = ndk_context::android_context();
+    let vm_ptr = android_ctx.vm();
+    let ctx_ptr = android_ctx.context();
+    if vm_ptr.is_null() || ctx_ptr.is_null() {
+        return Err("Android runtime context unavailable".to_string());
+    }
+
+    let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.map_err(|e| e.to_string())?;
+    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+
+    let context_obj = unsafe { JObject::from_raw(ctx_ptr.cast()) };
+    let local_context = env.new_local_ref(&context_obj).map_err(|e| e.to_string())?;
+    std::mem::forget(context_obj);
+
+    let class_loader = env
+        .call_method(&local_context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+        .and_then(|v| v.l())
+        .map_err(|e| e.to_string())?;
+    let class_name = env.new_string(SETTINGS_HELPER_CLASS).map_err(|e| e.to_string())?;
+    let loaded_cls_obj = env
+        .call_method(
+            &class_loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[JValue::Object(&class_name)],
+        )
+        .and_then(|v| v.l())
+        .map_err(|e| e.to_string())?;
+
+    let helper_class = JClass::from(loaded_cls_obj);
+    f(&mut env, &local_context, &helper_class)
+}
+
+pub fn is_android_autofill_enabled() -> bool {
+    with_settings_helper(|env, ctx, cls| {
+        env.call_static_method(
+            cls,
+            "isAutofillServiceEnabled",
+            "(Landroid/content/Context;)Z",
+            &[JValue::Object(ctx)],
+        )
+        .and_then(|v| v.z())
+        .map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+pub fn open_android_autofill_settings() -> Result<bool, String> {
+    with_settings_helper(|env, ctx, cls| {
+        env.call_static_method(
+            cls,
+            "openAutofillSettings",
+            "(Landroid/content/Context;)Z",
+            &[JValue::Object(ctx)],
+        )
+        .and_then(|v| v.z())
+        .map_err(|e| e.to_string())
+    })
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_minkwungne_passvisor_AutofillNativeBridge_getBiometricSlotInfo<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    j_db_path: JString<'local>,
+) -> jstring {
+    let Some(db_path) = opt_jstring(&mut env, j_db_path) else {
+        return new_zeroized_jstring(
+            &mut env,
+            Zeroizing::new(r#"{"ok":false,"code":"ERROR"}"#.to_string()),
+        );
+    };
+
+    let json = match get_android_biometric_slot_info(&db_path) {
+        Ok(Some((key_alias, wrapped))) => {
+            let payload = SlotInfoJson {
+                ok: true,
+                key_alias: Some(key_alias),
+                wrapped_key_hex: Some(to_hex(&wrapped)),
+                code: None,
+            };
+            Zeroizing::new(serde_json::to_string(&payload).unwrap_or_default())
+        }
+        Ok(None) => Zeroizing::new(r#"{"ok":false,"code":"NO_SLOT"}"#.to_string()),
+        Err(AutofillError::VaultUninitialized) => {
+            Zeroizing::new(r#"{"ok":false,"code":"UNINITIALIZED"}"#.to_string())
+        }
+        Err(_) => Zeroizing::new(r#"{"ok":false,"code":"ERROR"}"#.to_string()),
+    };
+
+    new_zeroized_jstring(&mut env, json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_minkwungne_passvisor_AutofillNativeBridge_isVaultInitialized<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    j_db_path: JString<'local>,
+) -> jboolean {
+    let Some(db_path) = opt_jstring(&mut env, j_db_path) else {
+        return 0;
+    };
+    let Ok(conn) = rusqlite::Connection::open(&db_path) else {
+        return 0;
+    };
+    match crate::db::is_vault_initialized(&conn) {
+        Ok(true) => 1,
+        _ => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_minkwungne_passvisor_AutofillNativeBridge_queryMatchesWithRawKey<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    j_db_path: JString<'local>,
+    j_master_key: JByteArray<'local>,
+    j_web_domain: JString<'local>,
+    j_web_scheme: JString<'local>,
+    j_package_name: JString<'local>,
+    j_manual_query: JString<'local>,
+) -> jstring {
+    let Some(db_path) = opt_jstring(&mut env, j_db_path) else {
+        return new_zeroized_jstring(
+            &mut env,
+            Zeroizing::new(r#"{"ok":false,"code":"ERROR","message":"Invalid database path"}"#.to_string()),
+        );
+    };
+
+    let raw_bytes = match env.convert_byte_array(&j_master_key) {
+        Ok(b) => Zeroizing::new(b),
+        Err(e) => {
+            return new_zeroized_jstring(
+                &mut env,
+                map_error_response(AutofillError::Database(e.to_string())),
+            );
+        }
+    };
+    // Immediately overwrite Java-side byte[] buffer with zeros
+    if !raw_bytes.is_empty() {
+        let zeros = vec![0i8; raw_bytes.len()];
+        let _ = env.set_byte_array_region(&j_master_key, 0, &zeros);
+    }
+
+    if raw_bytes.len() != 32 {
+        return new_zeroized_jstring(&mut env, map_error_response(AutofillError::InvalidKey));
+    }
+
+    let mut key = Zeroizing::new([0u8; 32]);
+    key.copy_from_slice(&raw_bytes);
+
+    let web_domain = opt_jstring(&mut env, j_web_domain);
+    let web_scheme = opt_jstring(&mut env, j_web_scheme);
+    let package_name = opt_jstring(&mut env, j_package_name);
+    let manual_query = opt_jstring(&mut env, j_manual_query);
+
+    let json = match query_autofill_with_raw_key(
+        &db_path,
+        &key,
+        web_domain.as_deref(),
+        web_scheme.as_deref(),
+        package_name.as_deref(),
+        manual_query.as_deref(),
+    ) {
+        Ok(items) => {
+            let resp = AutofillQueryResponse {
+                ok: true,
+                items: Some(items),
+                code: None,
+                message: None,
+            };
+            Zeroizing::new(serde_json::to_string(&resp).unwrap_or_default())
+        }
+        Err(e) => map_error_response(e),
+    };
+
+    new_zeroized_jstring(&mut env, json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_minkwungne_passvisor_AutofillNativeBridge_queryMatchesWithPassword<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    j_db_path: JString<'local>,
+    j_password: JString<'local>,
+    j_web_domain: JString<'local>,
+    j_web_scheme: JString<'local>,
+    j_package_name: JString<'local>,
+    j_manual_query: JString<'local>,
+) -> jstring {
+    let Some(db_path) = opt_jstring(&mut env, j_db_path) else {
+        return new_zeroized_jstring(
+            &mut env,
+            Zeroizing::new(r#"{"ok":false,"code":"ERROR","message":"Invalid database path"}"#.to_string()),
+        );
+    };
+    let Some(password_raw) = opt_jstring(&mut env, j_password) else {
+        return new_zeroized_jstring(&mut env, map_error_response(AutofillError::InvalidPassword));
+    };
+    let password = Zeroizing::new(password_raw);
+
+    let web_domain = opt_jstring(&mut env, j_web_domain);
+    let web_scheme = opt_jstring(&mut env, j_web_scheme);
+    let package_name = opt_jstring(&mut env, j_package_name);
+    let manual_query = opt_jstring(&mut env, j_manual_query);
+
+    let json = match query_autofill_with_password(
+        &db_path,
+        password,
+        web_domain.as_deref(),
+        web_scheme.as_deref(),
+        package_name.as_deref(),
+        manual_query.as_deref(),
+    ) {
+        Ok(items) => {
+            let resp = AutofillQueryResponse {
+                ok: true,
+                items: Some(items),
+                code: None,
+                message: None,
+            };
+            Zeroizing::new(serde_json::to_string(&resp).unwrap_or_default())
+        }
+        Err(e) => map_error_response(e),
+    };
+
+    new_zeroized_jstring(&mut env, json)
+}

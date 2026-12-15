@@ -21,6 +21,7 @@ describe("validateCategoryName", () => {
     expect(validateCategoryName("SQL%Wildcard")).toMatchObject({ ok: false, errorKey: "cat.errCharset" });
     expect(validateCategoryName("Login")).toMatchObject({ ok: false, errorKey: "cat.errReserved" });
     expect(validateCategoryName("all")).toMatchObject({ ok: false, errorKey: "cat.errReserved" });
+    expect(validateCategoryName("Trash")).toMatchObject({ ok: false, errorKey: "cat.errReserved" });
   });
 
   it("detects case-insensitive duplicates including Vietnamese accents", () => {

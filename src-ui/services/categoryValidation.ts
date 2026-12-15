@@ -7,7 +7,7 @@
 import type { TranslationKey } from "../i18n";
 
 export const MAX_CATEGORY_NAME_LEN = 32;
-export const RESERVED_CATEGORIES = ["all", "favorites", "login", "card", "note", "totp"] as const;
+export const RESERVED_CATEGORIES = ["all", "favorites", "login", "card", "note", "totp", "trash"] as const;
 
 export type CategoryValidationResult =
   | { ok: true; name: string; normalized: string }

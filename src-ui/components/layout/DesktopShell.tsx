@@ -14,6 +14,7 @@ import { EntryList } from "../dashboard/EntryList";
 import { EntryDetail } from "../dashboard/EntryDetail";
 import { SettingsView } from "../dashboard/SettingsView";
 import { AuthenticatorView } from "../dashboard/AuthenticatorView";
+import { SecurityAuditView } from "../dashboard/SecurityAuditView";
 import { EntryFormModal } from "../dashboard/EntryFormModal";
 
 export interface DesktopShellProps {
@@ -28,6 +29,9 @@ export interface DesktopShellProps {
   isAuthenticatorOpen: boolean;
   onOpenAuthenticator: () => void;
   onCloseAuthenticator: () => void;
+  isSecurityAuditOpen: boolean;
+  onOpenSecurityAudit: () => void;
+  onCloseSecurityAudit: () => void;
   isSettingsOpen: boolean;
   onOpenSettings: () => void;
   onCloseSettings: () => void;
@@ -64,6 +68,12 @@ export interface DesktopShellProps {
   onPromoteTotpToCard: (entry: VaultEntry) => void;
   onNotify: (message: string, type?: "info" | "error") => void;
   onVaultChanged: () => Promise<void> | void;
+  isTrashView: boolean;
+  isSelectedEntryTrashed: boolean;
+  selectedTrashedDeletedAt: number | null;
+  onRestoreEntry: (id: string) => void;
+  onPurgeEntry: (id: string) => void;
+  onEmptyTrash: () => void;
   sharedOverlays: React.ReactNode;
 }
 
@@ -79,6 +89,9 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   isAuthenticatorOpen,
   onOpenAuthenticator,
   onCloseAuthenticator,
+  isSecurityAuditOpen,
+  onOpenSecurityAudit,
+  onCloseSecurityAudit,
   isSettingsOpen,
   onOpenSettings,
   onCloseSettings,
@@ -115,6 +128,12 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   onPromoteTotpToCard,
   onNotify,
   onVaultChanged,
+  isTrashView,
+  isSelectedEntryTrashed,
+  selectedTrashedDeletedAt,
+  onRestoreEntry,
+  onPurgeEntry,
+  onEmptyTrash,
   sharedOverlays,
 }) => {
   const {
@@ -144,9 +163,11 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           onDeleteCategory={onDeleteCategory}
           onOpenGenerator={onOpenGenerator}
           onOpenAuthenticator={onOpenAuthenticator}
+          onOpenSecurityAudit={onOpenSecurityAudit}
           onOpenSettings={onOpenSettings}
           onLock={onLock}
           isAuthenticatorActive={isAuthenticatorOpen}
+          isSecurityAuditActive={isSecurityAuditOpen}
           isSettingsActive={isSettingsOpen}
           counts={counts}
         />
@@ -171,6 +192,8 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           onAddNew={onAddNew}
           isLoading={isListLoading}
           searchInputRef={searchInputRef}
+          isTrashMode={isTrashView}
+          onEmptyTrash={onEmptyTrash}
         />
 
         <div
@@ -198,6 +221,12 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             onNotify={onNotify}
             onClose={onCloseAuthenticator}
           />
+        ) : isSecurityAuditOpen ? (
+          <SecurityAuditView
+            isUnlocked={isUnlocked}
+            onOpenEntry={onOpenLinkedEntry}
+            onClose={onCloseSecurityAudit}
+          />
         ) : isSettingsOpen ? (
           <SettingsView
             theme={theme}
@@ -205,6 +234,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             onClose={onCloseSettings}
             onNotify={onNotify}
             onVaultChanged={onVaultChanged}
+            onOpenSecurityAudit={onOpenSecurityAudit}
           />
         ) : (
           <EntryDetail
@@ -217,6 +247,10 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             copiedFieldId={copiedFieldId}
             onAddNew={onAddNew}
             onOpenGenerator={onOpenGenerator}
+            isTrashed={isSelectedEntryTrashed}
+            deletedAt={selectedTrashedDeletedAt}
+            onRestore={onRestoreEntry}
+            onPurge={onPurgeEntry}
           />
         )}
 

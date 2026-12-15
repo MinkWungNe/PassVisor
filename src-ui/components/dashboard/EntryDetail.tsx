@@ -26,6 +26,11 @@ import {
   User,
   Hash,
   Lock,
+  RotateCcw,
+  History,
+  ChevronDown,
+  AlertTriangle,
+  Smartphone,
 } from "lucide-react";
 import { VaultEntry, CustomField } from "../../types";
 import { EntryDetailSkeleton } from "../common/Skeleton";
@@ -48,6 +53,17 @@ export interface EntryDetailProps {
   onAddNew?: () => void;
   onOpenGenerator?: () => void;
   isMobile?: boolean;
+  isTrashed?: boolean;
+  deletedAt?: number | null;
+  onRestore?: (id: string) => void;
+  onPurge?: (id: string) => void;
+}
+
+function computeTrashDaysLeft(deletedAt?: number | null): number {
+  if (!deletedAt) return 30;
+  const expiresAt = deletedAt + 30 * 86400;
+  const nowSec = Math.floor(Date.now() / 1000);
+  return Math.max(1, Math.ceil((expiresAt - nowSec) / 86400));
 }
 
 export function parseSafeHttpUrl(rawUrl: string): string | null {
@@ -97,9 +113,15 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
   onAddNew,
   onOpenGenerator,
   isMobile = false,
+  isTrashed = false,
+  deletedAt = null,
+  onRestore,
+  onPurge,
 }) => {
   const { t } = useI18n();
   const [revealedFields, setRevealedFields] = useState<Record<string, boolean>>({});
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [revealedHistory, setRevealedHistory] = useState<Record<number, boolean>>({});
   const copiedNotes = copiedFieldId === "entry_notes";
   const {
     scrollRef,
@@ -115,6 +137,8 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
 
   useEffect(() => {
     setRevealedFields({});
+    setIsHistoryOpen(false);
+    setRevealedHistory({});
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
     }
@@ -122,6 +146,17 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
 
   const toggleReveal = (fieldId: string) => {
     setRevealedFields((prev) => ({ ...prev, [fieldId]: !prev[fieldId] }));
+  };
+
+  const toggleHistoryOpen = () => {
+    setIsHistoryOpen((prev) => {
+      if (prev) setRevealedHistory({});
+      return !prev;
+    });
+  };
+
+  const toggleRevealHistory = (idx: number) => {
+    setRevealedHistory((prev) => ({ ...prev, [idx]: !prev[idx] }));
   };
 
   const handleOpenExternalUrl = async (safeUrl: string) => {
@@ -256,42 +291,77 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
 
           {/* Action Toolbar */}
           <div className="flex items-center gap-2 sm:gap-1.5 select-none shrink-0 w-full sm:w-auto">
-            <Tooltip content={entry.is_favorite ? t("detail.removeFav") : t("detail.addFav")} placement="top">
-              <button
-                type="button"
-                onClick={() => onToggleFavorite(entry.id)}
-                aria-label={entry.is_favorite ? t("detail.removeFav") : t("detail.addFav")}
-                className="p-2.5 sm:p-2 shrink-0 rounded-xl border border-zinc-200/70 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 shadow-2xs hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-              >
-                <Star
-                  size={16}
-                  className={
-                    entry.is_favorite
-                      ? "text-amber-500 dark:text-amber-400 fill-current"
-                      : ""
-                  }
-                />
-              </button>
-            </Tooltip>
-            <button
-              type="button"
-              onClick={() => onEdit(entry)}
-              className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-50 dark:hover:bg-zinc-800 shadow-2xs transition-all cursor-pointer active:scale-[0.98]"
-            >
-              <Edit3 size={13} className="text-zinc-500 dark:text-zinc-400" />
-              <span>{t("detail.edit")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onDelete(entry.id)}
-              className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-semibold border border-transparent bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-all cursor-pointer active:scale-[0.98]"
-            >
-              <Trash2 size={13} />
-              <span>{t("detail.delete")}</span>
-            </button>
+            {isTrashed ? (
+              <>
+                {onRestore && (
+                  <button
+                    type="button"
+                    onClick={() => onRestore(entry.id)}
+                    className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-semibold border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 shadow-2xs transition-all cursor-pointer active:scale-[0.98]"
+                  >
+                    <RotateCcw size={13} />
+                    <span>{t("trash.restore")}</span>
+                  </button>
+                )}
+                {onPurge && (
+                  <button
+                    type="button"
+                    onClick={() => onPurge(entry.id)}
+                    className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-semibold border border-transparent bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-all cursor-pointer active:scale-[0.98]"
+                  >
+                    <Trash2 size={13} />
+                    <span>{t("trash.deleteForever")}</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <Tooltip content={entry.is_favorite ? t("detail.removeFav") : t("detail.addFav")} placement="top">
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavorite(entry.id)}
+                    aria-label={entry.is_favorite ? t("detail.removeFav") : t("detail.addFav")}
+                    className="p-2.5 sm:p-2 shrink-0 rounded-xl border border-zinc-200/70 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 shadow-2xs hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                  >
+                    <Star
+                      size={16}
+                      className={
+                        entry.is_favorite
+                          ? "text-amber-500 dark:text-amber-400 fill-current"
+                          : ""
+                      }
+                    />
+                  </button>
+                </Tooltip>
+                <button
+                  type="button"
+                  onClick={() => onEdit(entry)}
+                  className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-50 dark:hover:bg-zinc-800 shadow-2xs transition-all cursor-pointer active:scale-[0.98]"
+                >
+                  <Edit3 size={13} className="text-zinc-500 dark:text-zinc-400" />
+                  <span>{t("detail.edit")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDelete(entry.id)}
+                  className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-semibold border border-transparent bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-all cursor-pointer active:scale-[0.98]"
+                >
+                  <Trash2 size={13} />
+                  <span>{t("detail.delete")}</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
+
+      {/* Trashed Entry Banner */}
+      {isTrashed && (
+        <div className="mx-4 sm:mx-6 mt-4 px-3.5 py-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 flex items-center gap-2.5 text-xs">
+          <AlertTriangle size={15} className="shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>{t("trash.banner", { days: computeTrashDaysLeft(deletedAt) })}</span>
+        </div>
+      )}
 
       {/* 2. Unified Seamless Field List Container */}
       <div className="p-4 sm:p-6 flex flex-col gap-4 max-w-4xl">
@@ -467,7 +537,134 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
           </div>
         )}
 
-        {/* 4. Entry Metadata Footer */}
+        {/* 3b. Linked Android Applications */}
+        {(entry.android_packages?.length ?? 0) > 0 && (
+          <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800/90 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] flex flex-col gap-2.5">
+            <div className="flex items-center gap-2 text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
+              <Smartphone size={12} />
+              <span>{t("detail.androidAppsHeading")}</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {entry.android_packages!.map((pkg) => {
+                const pkgFieldId = `android_pkg_${pkg}`;
+                const isCopied = copiedFieldId === pkgFieldId;
+                return (
+                  <button
+                    key={pkg}
+                    type="button"
+                    onClick={() => onCopy(pkg, pkgFieldId, false)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-mono border transition-colors cursor-pointer ${
+                      isCopied
+                        ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
+                        : "bg-zinc-50 dark:bg-zinc-950/80 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:border-zinc-400 dark:hover:border-zinc-600"
+                    }`}
+                  >
+                    <span>{pkg}</span>
+                    {isCopied ? <Check size={11} /> : <Copy size={11} className="opacity-60" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* 4. Collapsible Password History */}
+        {(entry.password_history?.length ?? 0) > 0 && (
+          <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800/90 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] overflow-hidden">
+            <button
+              type="button"
+              onClick={toggleHistoryOpen}
+              aria-expanded={isHistoryOpen}
+              className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 uppercase tracking-wider">
+                <History size={13} className="text-zinc-400 dark:text-zinc-500" />
+                <span>{t("detail.passwordHistory", { count: entry.password_history!.length })}</span>
+              </div>
+              <ChevronDown
+                size={15}
+                className={`text-zinc-400 dark:text-zinc-500 transition-transform duration-150 ${
+                  isHistoryOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+
+            {isHistoryOpen && (
+              <div className="px-4 pb-4 pt-1 flex flex-col gap-2 border-t border-zinc-200/60 dark:border-zinc-800/60">
+                {entry.password_history!.map((item, idx) => {
+                  const historyFieldId = `history_${idx}`;
+                  const isItemRevealed = Boolean(revealedHistory[idx]);
+                  const isItemCopied = copiedFieldId === historyFieldId;
+                  return (
+                    <div
+                      key={`${item.field_label}-${item.changed_at}-${idx}`}
+                      className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/80 border border-zinc-200/70 dark:border-zinc-800/70 flex flex-col gap-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-col min-w-0">
+                          <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 truncate">
+                            {item.field_label}
+                          </span>
+                          <span className="text-[10px] text-zinc-400 dark:text-zinc-500 tabular-nums">
+                            {t("detail.changedAt", { date: formatDate(item.changed_at) })}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <Tooltip
+                            content={isItemRevealed ? t("detail.conceal") : t("detail.reveal")}
+                            placement="top"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => toggleRevealHistory(idx)}
+                              aria-label={`${isItemRevealed ? t("detail.conceal") : t("detail.reveal")} ${item.field_label} #${idx + 1}`}
+                              className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                            >
+                              {isItemRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                            </button>
+                          </Tooltip>
+                          <button
+                            type="button"
+                            onClick={() => onCopy(item.value, historyFieldId, true)}
+                            aria-label={`${t("detail.copy")} ${item.field_label} #${idx + 1}`}
+                            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer ${
+                              isItemCopied
+                                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
+                                : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white"
+                            }`}
+                          >
+                            {isItemCopied ? (
+                              <>
+                                <Check size={11} className="text-emerald-600 dark:text-emerald-400" />
+                                <span>{t("detail.copied")}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={11} />
+                                <span>{t("detail.copy")}</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="font-mono text-xs text-zinc-900 dark:text-zinc-100 break-all select-text">
+                        {isItemRevealed ? (
+                          <span>{item.value}</span>
+                        ) : (
+                          <span className="tracking-widest text-zinc-400 dark:text-zinc-500 font-sans">
+                            ••••••••••••
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 5. Entry Metadata Footer */}
         <div className="pt-2 pb-6 px-1 flex items-center justify-end text-[10px] text-zinc-400 dark:text-zinc-500 select-none border-t border-zinc-200/60 dark:border-zinc-800/60 tabular-nums font-mono">
           <span>{t("detail.createdAt", { date: formatDate(entry.created_at) })}</span>
         </div>

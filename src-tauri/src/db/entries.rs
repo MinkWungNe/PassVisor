@@ -12,15 +12,45 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::crypto::{cipher, totp};
-use crate::models::{CustomField, FieldType, VaultEntry, VaultEntryHeader, VaultItemPayload};
+use crate::models::{
+    CustomField, FieldType, PasswordHistoryItem, VaultEntry, VaultEntryHeader, VaultItemPayload,
+    PAYLOAD_VERSION_V1,
+};
 use super::backup::generate_uuid_v4;
 use super::error::DbError;
+use super::settings::get_or_create_local_device_id;
+
+pub const MAX_PASSWORD_HISTORY_ITEMS: usize = 10;
+pub const TRASH_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
 
 // Internal borrowed payload structure to serialize dynamic fields without heap cloning.
 #[derive(Serialize)]
 struct VaultItemPayloadRef<'a> {
+    payload_version: u32,
     fields: &'a [CustomField],
     notes: Option<&'a str>,
+    password_history: &'a [PasswordHistoryItem],
+    password_updated_at: Option<i64>,
+    android_packages: &'a [String],
+}
+
+fn has_non_empty_concealed(fields: &[CustomField]) -> bool {
+    fields
+        .iter()
+        .any(|f| f.field_type == FieldType::Concealed && !f.value.is_empty())
+}
+
+fn sanitize_android_packages(packages: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut normalized = Vec::new();
+    for raw in packages {
+        if let Some(pkg) = crate::autofill::normalize_android_package(raw) {
+            if seen.insert(pkg.clone()) {
+                normalized.push(pkg);
+            }
+        }
+    }
+    normalized
 }
 
 /// Encrypts and persists a new dynamic vault item into SQLite database.
@@ -29,18 +59,41 @@ pub fn create_entry(
     master_key: &[u8; 32],
     entry: &VaultEntry,
 ) -> Result<(), DbError> {
+    let initial_pwd_ts = entry.password_updated_at.or_else(|| {
+        if has_non_empty_concealed(&entry.fields) {
+            let ts = if entry.updated_at > 0 {
+                entry.updated_at
+            } else if entry.created_at > 0 {
+                entry.created_at
+            } else {
+                current_unix_timestamp()
+            };
+            Some(ts)
+        } else {
+            None
+        }
+    });
+    let normalized_packages = sanitize_android_packages(&entry.android_packages);
     let payload = VaultItemPayloadRef {
+        payload_version: PAYLOAD_VERSION_V1,
         fields: &entry.fields,
         notes: entry.notes.as_deref(),
+        password_history: &entry.password_history,
+        password_updated_at: initial_pwd_ts,
+        android_packages: &normalized_packages,
     };
 
     let json_bytes = Zeroizing::new(serde_json::to_vec(&payload)?);
     let encrypted_data = cipher::encrypt(master_key, &json_bytes)?;
 
     let is_fav_int = if entry.is_favorite { 1 } else { 0 };
+    let device_id = get_or_create_local_device_id(conn)?;
     conn.execute(
-        "INSERT INTO entries (id, title, category, is_favorite, encrypted_data, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO entries (
+             id, title, category, is_favorite, encrypted_data,
+             created_at, updated_at, deleted_at, purged_at, revision, updated_by, sync_dirty
+         )
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, 1, ?8, 1)",
         params![
             entry.id,
             entry.title,
@@ -48,14 +101,15 @@ pub fn create_entry(
             is_fav_int,
             encrypted_data,
             entry.created_at,
-            entry.updated_at
+            entry.updated_at,
+            device_id
         ],
     )?;
 
     Ok(())
 }
 
-/// Retrieves and decrypts a single vault item by its unique ID.
+/// Retrieves and decrypts a single non-purged vault item by its unique ID.
 pub fn get_entry_by_id(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -63,7 +117,7 @@ pub fn get_entry_by_id(
 ) -> Result<Option<VaultEntry>, DbError> {
     let mut stmt = conn.prepare(
         "SELECT id, title, category, is_favorite, encrypted_data, created_at, updated_at
-         FROM entries WHERE id = ?1",
+         FROM entries WHERE id = ?1 AND purged_at IS NULL",
     )?;
 
     let row_data = stmt
@@ -95,16 +149,21 @@ pub fn get_entry_by_id(
         is_favorite: is_fav == 1,
         fields: std::mem::take(&mut payload.fields),
         notes: payload.notes.take(),
+        password_history: std::mem::take(&mut payload.password_history),
+        password_updated_at: payload.password_updated_at,
+        android_packages: std::mem::take(&mut payload.android_packages),
         created_at,
         updated_at,
     }))
 }
 
-/// Retrieves lightweight summary headers for all entries without decrypting payloads.
+/// Retrieves lightweight summary headers for all active entries without decrypting payloads.
 pub fn list_entry_headers(conn: &Connection) -> Result<Vec<VaultEntryHeader>, DbError> {
     let mut stmt = conn.prepare(
         "SELECT id, title, category, is_favorite, updated_at
-         FROM entries ORDER BY is_favorite DESC, updated_at DESC",
+         FROM entries
+         WHERE deleted_at IS NULL
+         ORDER BY is_favorite DESC, updated_at DESC",
     )?;
 
     let rows = stmt.query_map([], |row| {
@@ -115,6 +174,7 @@ pub fn list_entry_headers(conn: &Connection) -> Result<Vec<VaultEntryHeader>, Db
             category: row.get(2)?,
             is_favorite: is_fav == 1,
             updated_at: row.get(4)?,
+            deleted_at: None,
         })
     })?;
 
@@ -126,30 +186,132 @@ pub fn list_entry_headers(conn: &Connection) -> Result<Vec<VaultEntryHeader>, Db
     Ok(headers)
 }
 
-/// Re-encrypts payload and updates an existing entry in the database.
+/// Re-encrypts payload and updates an existing non-purged entry in the database,
+/// automatically recording changed/removed concealed values in `password_history` (capped at 10)
+/// and updating `password_updated_at` only when a concealed password changes.
 pub fn update_entry(
     conn: &Connection,
     master_key: &[u8; 32],
     entry: &VaultEntry,
 ) -> Result<(), DbError> {
+    let existing = get_entry_by_id(conn, master_key, &entry.id)?
+        .ok_or_else(|| DbError::EntryNotFound(entry.id.clone()))?;
+
+    let change_ts = if entry.updated_at > 0 {
+        entry.updated_at
+    } else {
+        current_unix_timestamp()
+    };
+
+    let mut merged_history = if !existing.password_history.is_empty() {
+        existing.password_history.clone()
+    } else {
+        entry.password_history.clone()
+    };
+
+    let mut password_changed = false;
+    let mut matched_new_indices: HashSet<usize> = HashSet::new();
+
+    for old_f in &existing.fields {
+        if old_f.field_type != FieldType::Concealed || old_f.value.is_empty() {
+            continue;
+        }
+
+        let matched_idx = entry
+            .fields
+            .iter()
+            .position(|nf| nf.id == old_f.id && nf.field_type == FieldType::Concealed)
+            .or_else(|| {
+                entry.fields.iter().enumerate().find_map(|(idx, nf)| {
+                    if !matched_new_indices.contains(&idx)
+                        && nf.field_type == FieldType::Concealed
+                        && nf.label.eq_ignore_ascii_case(&old_f.label)
+                    {
+                        Some(idx)
+                    } else {
+                        None
+                    }
+                })
+            });
+
+        let changed = match matched_idx {
+            Some(idx) => {
+                matched_new_indices.insert(idx);
+                entry.fields[idx].value != old_f.value
+            }
+            None => true,
+        };
+
+        if changed {
+            password_changed = true;
+            let already_latest = merged_history
+                .first()
+                .map(|h| h.field_label == old_f.label && h.value == old_f.value)
+                .unwrap_or(false);
+            if !already_latest {
+                merged_history.insert(
+                    0,
+                    PasswordHistoryItem {
+                        field_label: old_f.label.clone(),
+                        value: old_f.value.clone(),
+                        changed_at: change_ts,
+                    },
+                );
+            }
+        }
+    }
+
+    // Detect brand-new non-empty concealed fields or previously empty concealed fields newly populated
+    for (idx, new_f) in entry.fields.iter().enumerate() {
+        if new_f.field_type == FieldType::Concealed && !new_f.value.is_empty() {
+            if !matched_new_indices.contains(&idx) {
+                password_changed = true;
+                break;
+            }
+            if let Some(old_f) = existing.fields.iter().find(|of| of.id == new_f.id) {
+                if old_f.value.is_empty() {
+                    password_changed = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    merged_history.truncate(MAX_PASSWORD_HISTORY_ITEMS);
+
+    let merged_password_updated_at = if password_changed {
+        Some(change_ts)
+    } else {
+        existing.password_updated_at.or(entry.password_updated_at)
+    };
+
+    let merged_android_packages = sanitize_android_packages(&entry.android_packages);
+
     let payload = VaultItemPayloadRef {
+        payload_version: PAYLOAD_VERSION_V1,
         fields: &entry.fields,
         notes: entry.notes.as_deref(),
+        password_history: &merged_history,
+        password_updated_at: merged_password_updated_at,
+        android_packages: &merged_android_packages,
     };
     let json_bytes = Zeroizing::new(serde_json::to_vec(&payload)?);
     let encrypted_data = cipher::encrypt(master_key, &json_bytes)?;
 
     let is_fav_int = if entry.is_favorite { 1 } else { 0 };
+    let device_id = get_or_create_local_device_id(conn)?;
     let rows_affected = conn.execute(
         "UPDATE entries
-         SET title = ?1, category = ?2, is_favorite = ?3, encrypted_data = ?4, updated_at = ?5
-         WHERE id = ?6",
+         SET title = ?1, category = ?2, is_favorite = ?3, encrypted_data = ?4, updated_at = ?5,
+             revision = revision + 1, updated_by = ?6, sync_dirty = 1
+         WHERE id = ?7 AND purged_at IS NULL",
         params![
             entry.title,
             entry.category,
             is_fav_int,
             encrypted_data,
             entry.updated_at,
+            device_id,
             entry.id
         ],
     )?;
@@ -161,16 +323,174 @@ pub fn update_entry(
     Ok(())
 }
 
-/// Deletes an entry from SQLite database by its ID.
-pub fn delete_entry(conn: &Connection, id: &str) -> Result<bool, DbError> {
-    let rows_affected = conn.execute("DELETE FROM entries WHERE id = ?1", params![id])?;
+/// Moves an active entry into Trash (soft-delete), preserving its encrypted payload for recovery.
+pub fn soft_delete_entry(conn: &Connection, id: &str) -> Result<bool, DbError> {
+    let now = current_unix_timestamp();
+    let device_id = get_or_create_local_device_id(conn)?;
+    let rows_affected = conn.execute(
+        "UPDATE entries
+         SET deleted_at = ?1,
+             updated_at = ?1,
+             revision = revision + 1,
+             updated_by = ?2,
+             sync_dirty = 1
+         WHERE id = ?3 AND deleted_at IS NULL AND purged_at IS NULL",
+        params![now, device_id, id],
+    )?;
     Ok(rows_affected > 0)
 }
 
-/// Toggles the favorite status of a vault entry.
+/// Lists lightweight summary headers for all recoverable entries currently in Trash.
+pub fn list_trashed_entries(conn: &Connection) -> Result<Vec<VaultEntryHeader>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, title, category, is_favorite, updated_at, deleted_at
+         FROM entries
+         WHERE deleted_at IS NOT NULL AND purged_at IS NULL
+         ORDER BY deleted_at DESC",
+    )?;
+
+    let rows = stmt.query_map([], |row| {
+        let is_fav: i64 = row.get(3)?;
+        Ok(VaultEntryHeader {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            category: row.get(2)?,
+            is_favorite: is_fav == 1,
+            updated_at: row.get(4)?,
+            deleted_at: row.get(5)?,
+        })
+    })?;
+
+    let mut headers = Vec::new();
+    for row in rows {
+        headers.push(row?);
+    }
+
+    Ok(headers)
+}
+
+/// Restores a trashed entry back to the active vault, reassigning orphaned custom categories to 'note'.
+pub fn restore_entry(conn: &Connection, id: &str) -> Result<bool, DbError> {
+    let category_opt: Option<String> = conn
+        .query_row(
+            "SELECT category FROM entries WHERE id = ?1 AND deleted_at IS NOT NULL AND purged_at IS NULL",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    let raw_category = match category_opt {
+        Some(cat) => cat,
+        None => return Ok(false),
+    };
+
+    let lower_cat = raw_category.trim().to_lowercase();
+    let is_builtin = matches!(lower_cat.as_str(), "login" | "card" | "note" | "totp");
+    let target_category = if is_builtin {
+        lower_cat
+    } else {
+        let active_custom: Option<String> = conn
+            .query_row(
+                "SELECT name FROM categories WHERE deleted_at IS NULL AND LOWER(name) = LOWER(?1)",
+                params![raw_category],
+                |row| row.get(0),
+            )
+            .optional()?;
+        active_custom.unwrap_or_else(|| "note".to_string())
+    };
+
+    let now = current_unix_timestamp();
+    let device_id = get_or_create_local_device_id(conn)?;
+    let rows_affected = conn.execute(
+        "UPDATE entries
+         SET category = ?1,
+             deleted_at = NULL,
+             updated_at = ?2,
+             revision = revision + 1,
+             updated_by = ?3,
+             sync_dirty = 1
+         WHERE id = ?4 AND deleted_at IS NOT NULL AND purged_at IS NULL",
+        params![target_category, now, device_id, id],
+    )?;
+    Ok(rows_affected > 0)
+}
+
+/// Permanently scrubs all entries currently in Trash into purged sync tombstones.
+pub fn empty_trash(conn: &Connection) -> Result<usize, DbError> {
+    let now = current_unix_timestamp();
+    let device_id = get_or_create_local_device_id(conn)?;
+    let rows_affected = conn.execute(
+        "UPDATE entries
+         SET title = '',
+             is_favorite = 0,
+             encrypted_data = X'',
+             purged_at = ?1,
+             updated_at = ?1,
+             revision = revision + 1,
+             updated_by = ?2,
+             sync_dirty = 1
+         WHERE deleted_at IS NOT NULL AND purged_at IS NULL",
+        params![now, device_id],
+    )?;
+    Ok(rows_affected)
+}
+
+/// Automatically scrubs trashed entries older than `retention_secs` into purged sync tombstones.
+pub fn auto_purge_expired_trash(conn: &Connection, retention_secs: i64) -> Result<usize, DbError> {
+    let now = current_unix_timestamp();
+    let cutoff = now.saturating_sub(retention_secs.max(0));
+    let device_id = get_or_create_local_device_id(conn)?;
+    let rows_affected = conn.execute(
+        "UPDATE entries
+         SET title = '',
+             is_favorite = 0,
+             encrypted_data = X'',
+             purged_at = ?1,
+             updated_at = ?1,
+             revision = revision + 1,
+             updated_by = ?2,
+             sync_dirty = 1
+         WHERE deleted_at IS NOT NULL AND purged_at IS NULL AND deleted_at <= ?3",
+        params![now, device_id, cutoff],
+    )?;
+    Ok(rows_affected)
+}
+
+/// Permanently scrubs an entry's title and encrypted payload while preserving a purged tombstone
+/// for future Delta + Checkpoint synchronization.
+pub fn purge_entry(conn: &Connection, id: &str) -> Result<bool, DbError> {
+    let now = current_unix_timestamp();
+    let device_id = get_or_create_local_device_id(conn)?;
+    let rows_affected = conn.execute(
+        "UPDATE entries
+         SET title = '',
+             is_favorite = 0,
+             encrypted_data = X'',
+             deleted_at = COALESCE(deleted_at, ?1),
+             purged_at = ?1,
+             updated_at = ?1,
+             revision = revision + 1,
+             updated_by = ?2,
+             sync_dirty = 1
+         WHERE id = ?3 AND purged_at IS NULL",
+        params![now, device_id, id],
+    )?;
+    Ok(rows_affected > 0)
+}
+
+/// Permanently removes/scrubs an entry by its ID (delegates to scrubbed tombstone purge).
+pub fn delete_entry(conn: &Connection, id: &str) -> Result<bool, DbError> {
+    purge_entry(conn, id)
+}
+
+/// Toggles the favorite status of an active vault entry and records sync metadata.
 pub fn toggle_favorite(conn: &Connection, id: &str) -> Result<bool, DbError> {
     let current_fav: Option<i64> = conn
-        .query_row("SELECT is_favorite FROM entries WHERE id = ?1", params![id], |row| row.get(0))
+        .query_row(
+            "SELECT is_favorite FROM entries WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |row| row.get(0),
+        )
         .optional()?;
 
     let current = match current_fav {
@@ -179,15 +499,19 @@ pub fn toggle_favorite(conn: &Connection, id: &str) -> Result<bool, DbError> {
     };
 
     let next = if current == 1 { 0 } else { 1 };
+    let now = current_unix_timestamp();
+    let device_id = get_or_create_local_device_id(conn)?;
     conn.execute(
-        "UPDATE entries SET is_favorite = ?1 WHERE id = ?2",
-        params![next, id],
+        "UPDATE entries
+         SET is_favorite = ?1, updated_at = ?2, revision = revision + 1, updated_by = ?3, sync_dirty = 1
+         WHERE id = ?4 AND deleted_at IS NULL",
+        params![next, now, device_id, id],
     )?;
 
     Ok(next == 1)
 }
 
-/// Searches lightweight entry headers by title and category without decryption.
+/// Searches active lightweight entry headers by title and category without decryption.
 pub fn search_entry_headers(
     conn: &Connection,
     query: &str,
@@ -201,7 +525,8 @@ pub fn search_entry_headers(
     let mut stmt = conn.prepare(
         "SELECT id, title, category, is_favorite, updated_at
          FROM entries
-         WHERE (?1 IS NULL OR category = ?1)
+         WHERE deleted_at IS NULL
+           AND (?1 IS NULL OR category = ?1)
            AND (?2 = '' OR title LIKE '%' || ?2 || '%' ESCAPE '\\')
          ORDER BY is_favorite DESC, updated_at DESC",
     )?;
@@ -214,6 +539,7 @@ pub fn search_entry_headers(
             category: row.get(2)?,
             is_favorite: is_fav == 1,
             updated_at: row.get(4)?,
+            deleted_at: None,
         })
     })?;
 
@@ -301,7 +627,7 @@ fn extract_account_hint(payload: &VaultItemPayload, is_standalone: bool) -> Opti
     None
 }
 
-/// Streams all encrypted entries, generates live RFC 6238 OTP codes for TOTP fields,
+/// Streams all active encrypted entries, generates live RFC 6238 OTP codes for TOTP fields,
 /// and drops decrypted seeds inside Rust without exposing secrets across IPC.
 pub fn list_totp_summaries(
     conn: &Connection,
@@ -310,6 +636,7 @@ pub fn list_totp_summaries(
     let mut stmt = conn.prepare(
         "SELECT id, title, category, is_favorite, encrypted_data
          FROM entries
+         WHERE deleted_at IS NULL
          ORDER BY is_favorite DESC, title COLLATE NOCASE ASC, updated_at DESC",
     )?;
 
@@ -379,8 +706,8 @@ pub fn list_totp_summaries(
     Ok(summaries)
 }
 
-/// Atomically moves TOTP field(s) from a standalone `category = "totp"` record into
-/// an existing vault card and deletes the standalone record inside one SQLite transaction.
+/// Atomically moves TOTP field(s) from an active standalone `category = "totp"` record into
+/// an active existing vault card and purges the standalone record into a scrubbed tombstone.
 pub fn link_totp_to_entry(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -395,12 +722,34 @@ pub fn link_totp_to_entry(
 
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
 
+    let standalone_active: Option<Option<i64>> = tx
+        .query_row(
+            "SELECT deleted_at FROM entries WHERE id = ?1 AND purged_at IS NULL",
+            params![standalone_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if !matches!(standalone_active, Some(None)) {
+        return Err(DbError::EntryNotFound(standalone_id.to_string()));
+    }
+
     let standalone = get_entry_by_id(&tx, master_key, standalone_id)?
         .ok_or_else(|| DbError::EntryNotFound(standalone_id.to_string()))?;
     if !standalone.category.eq_ignore_ascii_case("totp") {
         return Err(DbError::InvalidOperation(
             "Source entry is not a standalone TOTP item.".to_string(),
         ));
+    }
+
+    let target_active: Option<Option<i64>> = tx
+        .query_row(
+            "SELECT deleted_at FROM entries WHERE id = ?1 AND purged_at IS NULL",
+            params![target_entry_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if !matches!(target_active, Some(None)) {
+        return Err(DbError::EntryNotFound(target_entry_id.to_string()));
     }
 
     let mut target = get_entry_by_id(&tx, master_key, target_entry_id)?
@@ -436,13 +785,13 @@ pub fn link_totp_to_entry(
     target.updated_at = current_unix_timestamp();
 
     update_entry(&tx, master_key, &target)?;
-    delete_entry(&tx, standalone_id)?;
+    purge_entry(&tx, standalone_id)?;
     tx.commit()?;
 
     Ok(())
 }
 
-/// Searches entry headers across titles, notes, and non-concealed fields one row at a time.
+/// Searches active entry headers across titles, notes, and non-concealed fields one row at a time.
 /// Short-circuits decryption when filtered out by category or already matched by title, and
 /// zeroizes each decrypted payload immediately at the end of its loop iteration.
 pub fn search_entry_headers_deep(
@@ -460,6 +809,7 @@ pub fn search_entry_headers_deep(
     let mut stmt = conn.prepare(
         "SELECT id, title, category, is_favorite, encrypted_data, updated_at
          FROM entries
+         WHERE deleted_at IS NULL
          ORDER BY is_favorite DESC, updated_at DESC",
     )?;
 
@@ -490,6 +840,7 @@ pub fn search_entry_headers_deep(
             category: entry_category,
             is_favorite: is_fav == 1,
             updated_at,
+            deleted_at: None,
         };
 
         if header.title.to_lowercase().contains(&query_lower) {

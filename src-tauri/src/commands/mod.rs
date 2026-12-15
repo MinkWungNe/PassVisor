@@ -4,29 +4,49 @@
 //              management, lifecycle commands, and automated integration tests.
 // ============================================================================
 
+pub mod autofill;
 pub mod backup;
+pub mod biometric;
 pub mod categories;
 pub mod entries;
 pub mod error;
+pub mod health;
 pub mod state;
 pub mod totp;
 pub mod vault;
 
+pub use autofill::{
+    exec_get_android_autofill_status, exec_open_android_autofill_settings,
+    get_android_autofill_status, open_android_autofill_settings, AndroidAutofillStatus,
+};
 pub use backup::{
     exec_export_vault_backup_bytes, exec_import_third_party_bytes, exec_import_vault_backup_bytes,
     exec_preview_third_party_bytes, exec_preview_vault_backup_bytes, export_vault_backup,
     import_third_party, import_vault_backup, preview_third_party_import, preview_vault_backup,
+};
+pub use biometric::{
+    disable_biometric_unlock, enable_biometric_unlock,
+    exec_disable_biometric_unlock_with_backend, exec_enable_biometric_unlock_with_backend,
+    exec_get_biometric_status_with_backend, exec_unlock_vault_with_biometric_with_backend,
+    get_biometric_status, unlock_vault_with_biometric, BiometricStatus,
 };
 pub use categories::{
     create_category, delete_category, exec_create_category, exec_delete_category,
     exec_list_categories, list_categories,
 };
 pub use entries::{
-    create_entry, delete_entry, exec_create_entry, exec_delete_entry, exec_get_entry,
-    exec_list_entry_headers, exec_search_entry_headers, exec_toggle_favorite, exec_update_entry,
-    get_entry, list_entry_headers, search_entry_headers, toggle_favorite, update_entry,
+    create_entry, delete_entry, empty_trash, exec_create_entry, exec_delete_entry,
+    exec_empty_trash, exec_get_entry, exec_list_entry_headers, exec_list_trashed_entries,
+    exec_purge_entry, exec_restore_entry, exec_search_entry_headers, exec_soft_delete_entry,
+    exec_toggle_favorite, exec_update_entry, get_entry, list_entry_headers, list_trashed_entries,
+    purge_entry, restore_entry, search_entry_headers, soft_delete_entry, toggle_favorite,
+    update_entry,
 };
 pub use error::CommandError;
+pub use health::{
+    analyze_vault_health, check_vault_breaches, exec_analyze_vault_health,
+    exec_check_vault_breaches,
+};
 pub use state::{AppState, KdfFlightGuard, VaultSession, DEFAULT_AUTO_LOCK_TIMEOUT_SECS};
 pub use totp::{
     exec_generate_totp_code, exec_link_totp_to_entry, exec_list_totp_codes, exec_parse_totp_uri,
@@ -140,6 +160,9 @@ mod tests {
                     value: "user@proton.me".to_string(),
                 }],
                 notes: Some("Encrypted notes".to_string()),
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
                 created_at: 1000,
                 updated_at: 1000,
             };
@@ -232,6 +255,9 @@ mod tests {
                 is_favorite: false,
                 fields: vec![],
                 notes: None,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
                 created_at: 1000,
                 updated_at: 1000,
             };
@@ -371,6 +397,9 @@ mod tests {
                     },
                 ],
                 notes: Some("Staging cluster access".to_string()),
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
                 created_at: 1000,
                 updated_at: 1000,
             };
@@ -425,6 +454,9 @@ mod tests {
                     value: "live_sk_rotate_me".to_string(),
                 }],
                 notes: None,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
                 created_at: 1000,
                 updated_at: 1000,
             };
@@ -529,6 +561,9 @@ mod tests {
                         value: "CrossVaultSecret#9".to_string(),
                     }],
                     notes: Some("Primary cluster".to_string()),
+                    password_history: Vec::new(),
+                    password_updated_at: None,
+                    android_packages: Vec::new(),
                     created_at: 1000,
                     updated_at: 1500,
                 },
@@ -574,7 +609,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(restored.fields[0].value, "CrossVaultSecret#9");
-            assert_eq!(restored.category, "cloud infra");
+            assert_eq!(restored.category, "Cloud Infra");
 
             // Also test third-party Chrome CSV import command flow
             let csv_text = Zeroizing::new(
@@ -663,6 +698,9 @@ mod tests {
                         value: "JBSWY3DPEHPK3PXP".to_string(),
                     }],
                     notes: None,
+                    password_history: Vec::new(),
+                    password_updated_at: None,
+                    android_packages: Vec::new(),
                     created_at: 1000,
                     updated_at: 1000,
                 },
@@ -684,6 +722,9 @@ mod tests {
                         value: "admin@cloud.io".to_string(),
                     }],
                     notes: None,
+                    password_history: Vec::new(),
+                    password_updated_at: None,
+                    android_packages: Vec::new(),
                     created_at: 1000,
                     updated_at: 1000,
                 },
@@ -704,6 +745,411 @@ mod tests {
             assert_eq!(after[0].entry_id, "hub-card");
             assert!(!after[0].is_standalone);
             assert_eq!(after[0].account_hint.as_deref(), Some("admin@cloud.io"));
+        });
+    }
+
+    #[test]
+    fn test_trash_commands_session_and_auto_purge_on_unlock() {
+        tauri::async_runtime::block_on(async {
+            let state = setup_test_app_state(300);
+            exec_init_vault(&state, Zeroizing::new("TrashMaster!1".to_string()))
+                .await
+                .unwrap();
+
+            for (id, title) in [("tc-1", "Recent Item"), ("tc-2", "Expired Item")] {
+                exec_create_entry(
+                    &state,
+                    VaultEntry {
+                        id: id.to_string(),
+                        title: title.to_string(),
+                        category: "login".to_string(),
+                        is_favorite: false,
+                        fields: Vec::new(),
+                        notes: None,
+                        password_history: Vec::new(),
+                        password_updated_at: None,
+                        android_packages: Vec::new(),
+                        created_at: 1000,
+                        updated_at: 1000,
+                    },
+                )
+                .await
+                .unwrap();
+            }
+
+            assert!(exec_soft_delete_entry(&state, "tc-1".to_string()).await.unwrap());
+            assert!(exec_soft_delete_entry(&state, "tc-2".to_string()).await.unwrap());
+            assert_eq!(exec_list_entry_headers(&state).await.unwrap().len(), 0);
+            assert_eq!(exec_list_trashed_entries(&state).await.unwrap().len(), 2);
+
+            // Backdate tc-2 past 30-day retention while keeping tc-1 recent
+            {
+                let conn = state.db.lock().unwrap();
+                conn.execute("UPDATE entries SET deleted_at = 1 WHERE id = 'tc-2'", [])
+                    .unwrap();
+            }
+
+            // Locked vault blocks trash commands
+            exec_lock_vault(&state).await.unwrap();
+            assert!(matches!(
+                exec_list_trashed_entries(&state).await,
+                Err(CommandError::VaultLocked)
+            ));
+            assert!(matches!(
+                exec_restore_entry(&state, "tc-1".to_string()).await,
+                Err(CommandError::VaultLocked)
+            ));
+
+            // Unlock triggers automatic purge of expired trash (>30 days)
+            exec_unlock_vault(&state, Zeroizing::new("TrashMaster!1".to_string()))
+                .await
+                .unwrap();
+
+            let remaining_trash = exec_list_trashed_entries(&state).await.unwrap();
+            assert_eq!(remaining_trash.len(), 1);
+            assert_eq!(remaining_trash[0].id, "tc-1");
+
+            // Restore tc-1 and purge another item cleanly
+            assert!(exec_restore_entry(&state, "tc-1".to_string()).await.unwrap());
+            assert_eq!(exec_list_entry_headers(&state).await.unwrap().len(), 1);
+            assert!(exec_soft_delete_entry(&state, "tc-1".to_string()).await.unwrap());
+            assert!(exec_purge_entry(&state, "tc-1".to_string()).await.unwrap());
+            assert_eq!(exec_empty_trash(&state).await.unwrap(), 0);
+        });
+    }
+
+    #[test]
+    fn test_health_commands_require_unlocked_session_and_return_report() {
+        tauri::async_runtime::block_on(async {
+            let state = setup_test_app_state(300);
+            exec_init_vault(&state, Zeroizing::new("HealthMaster!1".to_string()))
+                .await
+                .unwrap();
+
+            exec_create_entry(
+                &state,
+                VaultEntry {
+                    id: "hc-1".to_string(),
+                    title: "Weak Login".to_string(),
+                    category: "login".to_string(),
+                    is_favorite: false,
+                    fields: vec![CustomField {
+                        id: "pw".to_string(),
+                        label: "Password".to_string(),
+                        field_type: FieldType::Concealed,
+                        value: "weak1".to_string(),
+                    }],
+                    notes: None,
+                    password_history: Vec::new(),
+                    password_updated_at: None,
+                    android_packages: Vec::new(),
+                    created_at: 1000,
+                    updated_at: 1000,
+                },
+            )
+            .await
+            .unwrap();
+
+            let report = exec_analyze_vault_health(&state).await.unwrap();
+            assert_eq!(report.weak.len(), 1);
+            assert_eq!(report.missing_2fa.len(), 1);
+
+            exec_lock_vault(&state).await.unwrap();
+            assert!(matches!(
+                exec_analyze_vault_health(&state).await,
+                Err(CommandError::VaultLocked)
+            ));
+            assert!(matches!(
+                exec_check_vault_breaches(&state).await,
+                Err(CommandError::VaultLocked)
+            ));
+        });
+    }
+
+    struct MockBiometricBackend {
+        available: bool,
+        behavior: std::sync::Mutex<MockBioBehavior>,
+    }
+
+    #[derive(Clone, Copy)]
+    enum MockBioBehavior {
+        Success,
+        Cancel,
+        Invalidate,
+    }
+
+    impl MockBiometricBackend {
+        fn new(available: bool) -> Self {
+            Self {
+                available,
+                behavior: std::sync::Mutex::new(MockBioBehavior::Success),
+            }
+        }
+
+        fn set_behavior(&self, behavior: MockBioBehavior) {
+            *self.behavior.lock().unwrap() = behavior;
+        }
+    }
+
+    impl crate::biometric::BiometricBackend for MockBiometricBackend {
+        fn platform_id(&self) -> &'static str {
+            "windows"
+        }
+
+        fn slot_type(&self) -> &'static str {
+            "windows_hello"
+        }
+
+        fn check_availability(&self) -> crate::biometric::BiometricAvailability {
+            crate::biometric::BiometricAvailability {
+                available: self.available,
+                reason: if self.available {
+                    None
+                } else {
+                    Some("not_configured".to_string())
+                },
+            }
+        }
+
+        fn wrap_master_key(
+            &self,
+            _ctx: &crate::biometric::BiometricContext,
+            master_key: &[u8; 32],
+        ) -> Result<crate::biometric::WrappedKeyOutput, crate::biometric::BiometricError> {
+            match *self.behavior.lock().unwrap() {
+                MockBioBehavior::Success => Ok(crate::biometric::WrappedKeyOutput {
+                    wrapped_key: master_key.iter().map(|b| b ^ 0xA5).collect(),
+                    metadata: r#"{"provider":"mock"}"#.to_string(),
+                }),
+                MockBioBehavior::Cancel => Err(crate::biometric::BiometricError::Cancelled),
+                MockBioBehavior::Invalidate => {
+                    Err(crate::biometric::BiometricError::KeyInvalidated(
+                        "mock invalidated".to_string(),
+                    ))
+                }
+            }
+        }
+
+        fn unwrap_master_key(
+            &self,
+            _ctx: &crate::biometric::BiometricContext,
+            wrapped_key: &[u8],
+            _metadata: &str,
+        ) -> Result<Zeroizing<[u8; 32]>, crate::biometric::BiometricError> {
+            match *self.behavior.lock().unwrap() {
+                MockBioBehavior::Success => {
+                    let mut out = Zeroizing::new([0u8; 32]);
+                    for (dst, src) in out.iter_mut().zip(wrapped_key.iter()) {
+                        *dst = src ^ 0xA5;
+                    }
+                    Ok(out)
+                }
+                MockBioBehavior::Cancel => Err(crate::biometric::BiometricError::Cancelled),
+                MockBioBehavior::Invalidate => {
+                    Err(crate::biometric::BiometricError::KeyInvalidated(
+                        "enrollment changed".to_string(),
+                    ))
+                }
+            }
+        }
+
+        fn delete_os_key(
+            &self,
+            _ctx: &crate::biometric::BiometricContext,
+            _metadata: &str,
+        ) -> Result<(), crate::biometric::BiometricError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn test_biometric_full_lifecycle_enable_lock_unlock_rotate_disable() {
+        tauri::async_runtime::block_on(async {
+            let state = setup_test_app_state(300);
+            let backend = std::sync::Arc::new(MockBiometricBackend::new(true));
+
+            exec_init_vault(&state, Zeroizing::new("BioMaster!123".to_string()))
+                .await
+                .unwrap();
+
+            // Initially available, not yet enabled
+            let status = exec_get_biometric_status_with_backend(&state, backend.as_ref())
+                .await
+                .unwrap();
+            assert!(status.available);
+            assert!(!status.enabled);
+            assert!(!status.blocked_by_portable);
+
+            // Enable biometric unlock
+            let enabled = exec_enable_biometric_unlock_with_backend(
+                &state,
+                backend.clone(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(enabled.enabled);
+
+            // Lock vault -> biometric status remains queryable while locked
+            exec_lock_vault(&state).await.unwrap();
+            let locked_status = exec_get_biometric_status_with_backend(&state, backend.as_ref())
+                .await
+                .unwrap();
+            assert!(locked_status.enabled);
+
+            // Unlock using biometric backend
+            exec_unlock_vault_with_biometric_with_backend(
+                &state,
+                backend.clone(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(exec_get_vault_status(&state).await.unwrap().is_unlocked);
+
+            // Change master password automatically invalidates biometric key_slot
+            exec_change_master_password(
+                &state,
+                Zeroizing::new("BioMaster!123".to_string()),
+                Zeroizing::new("BioMaster!456".to_string()),
+            )
+            .await
+            .unwrap();
+            let after_rotate = exec_get_biometric_status_with_backend(&state, backend.as_ref())
+                .await
+                .unwrap();
+            assert!(!after_rotate.enabled);
+
+            // Re-enable then manually disable
+            exec_enable_biometric_unlock_with_backend(
+                &state,
+                backend.clone(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            let disabled = exec_disable_biometric_unlock_with_backend(&state, backend.as_ref())
+                .await
+                .unwrap();
+            assert!(!disabled.enabled);
+        });
+    }
+
+    #[test]
+    fn test_biometric_blocked_in_portable_mode() {
+        tauri::async_runtime::block_on(async {
+            let conn = Connection::open_in_memory().unwrap();
+            init_schema(&conn).unwrap();
+            let state = AppState::with_timeout_and_mode(
+                conn,
+                300,
+                crate::storage::StorageMode::Portable,
+            );
+            let backend = std::sync::Arc::new(MockBiometricBackend::new(true));
+
+            exec_init_vault(&state, Zeroizing::new("PortableMaster!1".to_string()))
+                .await
+                .unwrap();
+
+            let status = exec_get_biometric_status_with_backend(&state, backend.as_ref())
+                .await
+                .unwrap();
+            assert!(!status.available);
+            assert!(!status.enabled);
+            assert!(status.blocked_by_portable);
+            assert_eq!(status.reason.as_deref(), Some("portable_mode"));
+
+            let enable_err = exec_enable_biometric_unlock_with_backend(
+                &state,
+                backend.clone(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .await;
+            assert!(matches!(enable_err, Err(CommandError::BiometricUnavailable(_))));
+
+            let unlock_err = exec_unlock_vault_with_biometric_with_backend(
+                &state,
+                backend,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await;
+            assert!(matches!(unlock_err, Err(CommandError::BiometricUnavailable(_))));
+        });
+    }
+
+    #[test]
+    fn test_biometric_cancel_preserves_slot_while_invalidation_clears_slot() {
+        tauri::async_runtime::block_on(async {
+            let state = setup_test_app_state(300);
+            let backend = std::sync::Arc::new(MockBiometricBackend::new(true));
+
+            exec_init_vault(&state, Zeroizing::new("BioCancel!123".to_string()))
+                .await
+                .unwrap();
+            exec_enable_biometric_unlock_with_backend(
+                &state,
+                backend.clone(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            exec_lock_vault(&state).await.unwrap();
+
+            // User cancel does NOT delete key_slot
+            backend.set_behavior(MockBioBehavior::Cancel);
+            let cancel_err = exec_unlock_vault_with_biometric_with_backend(
+                &state,
+                backend.clone(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .await;
+            assert!(matches!(cancel_err, Err(CommandError::BiometricCancelled)));
+            assert!(
+                exec_get_biometric_status_with_backend(&state, backend.as_ref())
+                    .await
+                    .unwrap()
+                    .enabled
+            );
+
+            // Key invalidation (e.g. enrollment changed) clears key_slot cleanly
+            backend.set_behavior(MockBioBehavior::Invalidate);
+            let inv_err = exec_unlock_vault_with_biometric_with_backend(
+                &state,
+                backend.clone(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .await;
+            assert!(matches!(inv_err, Err(CommandError::BiometricInvalidated(_))));
+            assert!(
+                !exec_get_biometric_status_with_backend(&state, backend.as_ref())
+                    .await
+                    .unwrap()
+                    .enabled
+            );
         });
     }
 }

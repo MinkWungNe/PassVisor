@@ -11,7 +11,7 @@ use crate::models::CustomCategory;
 use super::error::DbError;
 
 pub const MAX_CATEGORY_NAME_LEN: usize = 32;
-const RESERVED_CATEGORIES: &[&str] = &["all", "favorites", "login", "card", "note", "totp"];
+const RESERVED_CATEGORIES: &[&str] = &["all", "favorites", "login", "card", "note", "totp", "trash"];
 
 fn current_unix_timestamp() -> i64 {
     SystemTime::now()
@@ -63,16 +63,20 @@ pub fn validate_category_name(raw: &str) -> Result<(String, String), DbError> {
     Ok((clean, normalized))
 }
 
-/// Lists all user-defined categories ordered alphabetically.
+/// Lists all active user-defined categories ordered alphabetically.
 pub fn list_categories(conn: &Connection) -> Result<Vec<CustomCategory>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, created_at FROM categories ORDER BY name COLLATE NOCASE ASC",
+        "SELECT id, name, created_at, updated_at
+         FROM categories
+         WHERE deleted_at IS NULL
+         ORDER BY name COLLATE NOCASE ASC",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok(CustomCategory {
             id: row.get(0)?,
             name: row.get(1)?,
             created_at: row.get(2)?,
+            updated_at: row.get(3)?,
         })
     })?;
 
@@ -83,34 +87,45 @@ pub fn list_categories(conn: &Connection) -> Result<Vec<CustomCategory>, DbError
     Ok(categories)
 }
 
-/// Validates, deduplicates (case-insensitive), and inserts a custom category.
+/// Validates, deduplicates (Unicode case-insensitive among active categories), and inserts a custom category.
 pub fn create_category(conn: &Connection, raw_name: &str) -> Result<CustomCategory, DbError> {
-    let (name, id) = validate_category_name(raw_name)?;
+    let (name, normalized) = validate_category_name(raw_name)?;
 
-    let exists: Option<String> = conn
-        .query_row("SELECT name FROM categories WHERE id = ?1", params![id], |row| row.get(0))
-        .optional()?;
-    if exists.is_some() {
-        return Err(DbError::CategoryAlreadyExists(name));
+    {
+        let mut stmt = conn.prepare("SELECT name FROM categories WHERE deleted_at IS NULL")?;
+        let existing_names = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        for existing in existing_names {
+            if existing?.to_lowercase() == normalized {
+                return Err(DbError::CategoryAlreadyExists(name));
+            }
+        }
     }
 
+    let id = super::backup::generate_uuid_v4();
     let now = current_unix_timestamp();
+    let device_id = super::settings::get_or_create_local_device_id(conn)?;
     conn.execute(
-        "INSERT INTO categories (id, name, created_at) VALUES (?1, ?2, ?3)",
-        params![id, name, now],
+        "INSERT INTO categories (id, name, created_at, updated_at, deleted_at, revision, updated_by, sync_dirty)
+         VALUES (?1, ?2, ?3, ?3, NULL, 1, ?4, 1)",
+        params![id, name, now, device_id],
     )?;
 
     Ok(CustomCategory {
         id,
         name,
         created_at: now,
+        updated_at: now,
     })
 }
 
-/// Deletes a custom category and reassigns its entries to 'note' atomically.
+/// Soft-deletes a custom category (creating a sync tombstone) and reassigns active entries to 'note' atomically.
 pub fn delete_category(conn: &Connection, id: &str) -> Result<bool, DbError> {
     let name_opt: Option<String> = conn
-        .query_row("SELECT name FROM categories WHERE id = ?1", params![id], |row| row.get(0))
+        .query_row(
+            "SELECT name FROM categories WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |row| row.get(0),
+        )
         .optional()?;
 
     let cat_name = match name_opt {
@@ -118,12 +133,21 @@ pub fn delete_category(conn: &Connection, id: &str) -> Result<bool, DbError> {
         None => return Ok(false),
     };
 
+    let now = current_unix_timestamp();
+    let device_id = super::settings::get_or_create_local_device_id(conn)?;
     let tx = conn.unchecked_transaction()?;
     tx.execute(
-        "UPDATE entries SET category = 'note' WHERE category = ?1",
-        params![cat_name],
+        "UPDATE entries
+         SET category = 'note', updated_at = ?1, revision = revision + 1, updated_by = ?2, sync_dirty = 1
+         WHERE deleted_at IS NULL AND LOWER(category) = LOWER(?3)",
+        params![now, device_id, cat_name],
     )?;
-    tx.execute("DELETE FROM categories WHERE id = ?1", params![id])?;
+    tx.execute(
+        "UPDATE categories
+         SET deleted_at = ?1, updated_at = ?1, revision = revision + 1, updated_by = ?2, sync_dirty = 1
+         WHERE id = ?3 AND deleted_at IS NULL",
+        params![now, device_id, id],
+    )?;
     tx.commit()?;
 
     Ok(true)

@@ -15,6 +15,8 @@ import { useI18n } from "../../i18n";
 import { usePointerSortable } from "../../hooks/usePointerSortable";
 import { QrScannerModal } from "./QrScannerModal";
 
+const ANDROID_PACKAGE_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
+
 export const MAX_FIELDS_PER_ENTRY = 30;
 
 export interface EntryFormProps {
@@ -45,6 +47,9 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   const [category, setCategory] = useState<string>("login");
   const [fields, setFields] = useState<CustomField[]>([]);
   const [notes, setNotes] = useState("");
+  const [androidPackages, setAndroidPackages] = useState<string[]>([]);
+  const [newPackageInput, setNewPackageInput] = useState("");
+  const [packageError, setPackageError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const promotedAccountRef = useRef<string>("");
@@ -99,6 +104,9 @@ export const EntryForm: React.FC<EntryFormProps> = ({
       setCategory(initialEntry.category);
       setFields([...initialEntry.fields]);
       setNotes(initialEntry.notes || "");
+      setAndroidPackages(initialEntry.android_packages ?? []);
+      setNewPackageInput("");
+      setPackageError(null);
       const acc = initialEntry.fields.find((f) => f.field_type === "text")?.value ?? "";
       promotedAccountRef.current = isPromotingFromTotp ? acc : "";
     } else {
@@ -106,6 +114,9 @@ export const EntryForm: React.FC<EntryFormProps> = ({
       setCategory("login");
       setFields(getTemplateFields("login"));
       setNotes("");
+      setAndroidPackages([]);
+      setNewPackageInput("");
+      setPackageError(null);
       promotedAccountRef.current = "";
     }
     setError(null);
@@ -170,6 +181,26 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     setFields((prev) => prev.filter((f) => f.id !== id));
   };
 
+  const handleAddAndroidPackage = () => {
+    const normalized = newPackageInput.trim().toLowerCase();
+    if (!normalized) return;
+    if (!ANDROID_PACKAGE_REGEX.test(normalized) || normalized.length > 255) {
+      setPackageError(t("form.androidAppsInvalid"));
+      return;
+    }
+    if (androidPackages.includes(normalized)) {
+      setPackageError(t("form.androidAppsDuplicate"));
+      return;
+    }
+    setAndroidPackages((prev) => [...prev, normalized]);
+    setNewPackageInput("");
+    setPackageError(null);
+  };
+
+  const handleRemoveAndroidPackage = (pkg: string) => {
+    setAndroidPackages((prev) => prev.filter((p) => p !== pkg));
+  };
+
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (!title.trim()) {
@@ -188,6 +219,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
       is_favorite: initialEntry ? initialEntry.is_favorite : false,
       fields,
       notes: notes.trim() || undefined,
+      android_packages: androidPackages,
       created_at: initialEntry ? initialEntry.created_at : now,
       updated_at: now,
     };
@@ -426,6 +458,72 @@ export const EntryForm: React.FC<EntryFormProps> = ({
           ))}
         </div>
       </div>
+
+      {/* Linked Android Apps (for Android AutofillService) */}
+      {(category === "login" || androidPackages.length > 0) && (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-0.5">
+            <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+              {t("form.androidAppsLabel")}
+            </label>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              {t("form.androidAppsHint")}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={newPackageInput}
+              onChange={(e) => {
+                setNewPackageInput(e.target.value);
+                if (packageError) setPackageError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleAddAndroidPackage();
+                }
+              }}
+              placeholder={t("form.androidAppsPlaceholder")}
+              className="flex-1 min-w-0 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:border-zinc-800 dark:focus:border-zinc-400"
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleAddAndroidPackage}
+            >
+              <Plus size={13} />
+              <span>{t("form.androidAppsAdd")}</span>
+            </Button>
+          </div>
+          {packageError && (
+            <p className="text-[11px] text-rose-500 dark:text-rose-400">{packageError}</p>
+          )}
+          {androidPackages.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {androidPackages.map((pkg) => (
+                <span
+                  key={pkg}
+                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-[11px] font-mono text-zinc-700 dark:text-zinc-300"
+                >
+                  <span>{pkg}</span>
+                  <Tooltip content={t("form.androidAppsRemove")} placement="top">
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveAndroidPackage(pkg)}
+                      aria-label={`${t("form.androidAppsRemove")} ${pkg}`}
+                      className="p-0.5 rounded-md text-zinc-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                    >
+                      <X size={12} />
+                    </button>
+                  </Tooltip>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Notes Textarea */}
       <div className="flex flex-col gap-1.5">

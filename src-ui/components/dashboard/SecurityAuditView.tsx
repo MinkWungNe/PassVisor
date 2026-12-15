@@ -1,0 +1,510 @@
+// ============================================================================
+// File: SecurityAuditView.tsx
+// Description: Offline Vault Health dashboard analyzing weak, reused, stale,
+//              and unprotected logins with strict opt-in HIBP k-Anonymity check.
+// ============================================================================
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowUpRight,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Lock,
+  RefreshCw,
+  Repeat,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
+import { BreachCheckReport, VaultHealthItem, VaultHealthReport } from "../../types";
+import { analyzeVaultHealth, checkVaultBreaches } from "../../services/tauriApi";
+import { useI18n } from "../../i18n";
+import { useRubberBand } from "../../hooks/useRubberBand";
+import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
+import { Tooltip } from "../common/Tooltip";
+import { Button } from "../common/Button";
+import { SpotlightBorder } from "../common/SpotlightBorder";
+import { getCategoryIcon } from "../common/categoryIcon";
+
+type IssueKind = "weak" | "reused" | "stale" | "missing_2fa" | "breached";
+type FilterTab = "all" | IssueKind;
+
+interface FlattenedIssue {
+  kind: IssueKind;
+  item: VaultHealthItem;
+}
+
+export interface SecurityAuditViewProps {
+  isUnlocked: boolean;
+  onOpenEntry: (entryId: string) => void;
+  onClose?: () => void;
+  isMobile?: boolean;
+}
+
+export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
+  isUnlocked,
+  onOpenEntry,
+  onClose,
+  isMobile = false,
+}) => {
+  const { t } = useI18n();
+  const [report, setReport] = useState<VaultHealthReport | null>(null);
+  const [breachReport, setBreachReport] = useState<BreachCheckReport | null>(null);
+  const [breachError, setBreachError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isCheckingBreaches, setIsCheckingBreaches] = useState(false);
+  const [isPrivacyNoteOpen, setIsPrivacyNoteOpen] = useState(false);
+  const [activeFilter, setActiveFilter] = useState<FilterTab>("all");
+
+  const { scrollRef, innerRef, startGlowRef, endGlowRef, handlers } = useRubberBand({
+    axis: "y",
+    enableWheel: !isMobile,
+    enableTouch: isMobile,
+  });
+
+  const runLocalAudit = useCallback(async () => {
+    if (!isUnlocked) {
+      setReport(null);
+      setBreachReport(null);
+      setBreachError(null);
+      setIsLoading(false);
+      return;
+    }
+    setIsLoading(true);
+    try {
+      const next = await analyzeVaultHealth();
+      setReport(next);
+    } catch (err) {
+      console.error("Failed to analyze vault health:", err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [isUnlocked]);
+
+  useEffect(() => {
+    void runLocalAudit();
+  }, [runLocalAudit]);
+
+  const handleCheckBreaches = async () => {
+    if (!isUnlocked || isCheckingBreaches) return;
+    setIsCheckingBreaches(true);
+    setBreachError(null);
+    try {
+      const res = await checkVaultBreaches();
+      setBreachReport(res);
+    } catch (err) {
+      console.error("Failed to check HIBP breaches:", err);
+      setBreachError(t("health.hibpOfflineError"));
+    } finally {
+      setIsCheckingBreaches(false);
+    }
+  };
+
+  const allIssues = useMemo<FlattenedIssue[]>(() => {
+    const out: FlattenedIssue[] = [];
+    if (breachReport) {
+      for (const item of breachReport.breached) {
+        out.push({ kind: "breached", item });
+      }
+    }
+    if (report) {
+      for (const item of report.weak) {
+        out.push({ kind: "weak", item });
+      }
+      for (const item of report.reused) {
+        out.push({ kind: "reused", item });
+      }
+      for (const item of report.stale) {
+        out.push({ kind: "stale", item });
+      }
+      for (const item of report.missing_2fa) {
+        out.push({ kind: "missing_2fa", item });
+      }
+    }
+    return out;
+  }, [report, breachReport]);
+
+  const filteredIssues = useMemo(() => {
+    if (activeFilter === "all") return allIssues;
+    return allIssues.filter((entry) => entry.kind === activeFilter);
+  }, [allIssues, activeFilter]);
+
+  const score = report?.score ?? 100;
+  const circumference = 2 * Math.PI * 26;
+  const strokeDashoffset = circumference * (1 - score / 100);
+  const scoreStrokeClass =
+    score >= 80
+      ? "text-emerald-500"
+      : score >= 50
+      ? "text-amber-500"
+      : "text-rose-500";
+  const statusLabel =
+    score >= 80
+      ? t("health.statusExcellent")
+      : score >= 50
+      ? t("health.statusFair")
+      : t("health.statusAtRisk");
+
+  const tabs: Array<{ id: FilterTab; label: string; count: number }> = [
+    { id: "all", label: t("health.filterAll"), count: allIssues.length },
+    { id: "weak", label: t("health.filterWeak"), count: report?.weak.length ?? 0 },
+    { id: "reused", label: t("health.filterReused"), count: report?.reused.length ?? 0 },
+    { id: "stale", label: t("health.filterStale"), count: report?.stale.length ?? 0 },
+    {
+      id: "missing_2fa",
+      label: t("health.filterMissing2fa"),
+      count: report?.missing_2fa.length ?? 0,
+    },
+    {
+      id: "breached",
+      label: t("health.filterBreached"),
+      count: breachReport?.breached.length ?? 0,
+    },
+  ];
+
+  const renderIssueBadge = (entry: FlattenedIssue) => {
+    switch (entry.kind) {
+      case "weak":
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+            <ShieldAlert size={11} />
+            {t("health.badgeWeak", { entropy: entry.item.entropy ?? 0 })}
+          </span>
+        );
+      case "reused":
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20">
+            <Repeat size={11} />
+            {t("health.badgeReused", { count: entry.item.reuse_group_size ?? 2 })}
+          </span>
+        );
+      case "stale":
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
+            <Clock size={11} />
+            {t("health.badgeStale", { days: entry.item.age_days ?? 180 })}
+          </span>
+        );
+      case "missing_2fa":
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-zinc-500/10 text-zinc-700 dark:text-zinc-300 border border-zinc-500/20">
+            <ShieldCheck size={11} />
+            {t("health.badgeMissing2fa")}
+          </span>
+        );
+      case "breached":
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-rose-600/15 text-rose-700 dark:text-rose-300 border border-rose-500/30">
+            <AlertTriangle size={11} />
+            {t("health.badgeBreached", { count: entry.item.breach_count ?? 1 })}
+          </span>
+        );
+    }
+  };
+
+  return (
+    <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-left transition-colors duration-150">
+      <RubberBandGlowBars axis="y" startRef={startGlowRef} endRef={endGlowRef} />
+
+      <div
+        ref={scrollRef}
+        {...handlers}
+        className="flex-1 overflow-y-auto overscroll-y-contain"
+      >
+        <div
+          ref={innerRef}
+          className="flex flex-col transition-transform duration-150 ease-out will-change-transform"
+        >
+          {/* Desktop Header */}
+          {!isMobile && (
+            <div className="h-[100px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                {onClose && (
+                  <Tooltip content={t("common.backToItems")} placement="right">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      aria-label={t("common.backToItems")}
+                      className="p-2 rounded-xl border border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-900 transition-all duration-150 cursor-pointer"
+                    >
+                      <ArrowLeft size={18} />
+                    </button>
+                  </Tooltip>
+                )}
+                <div className="min-w-0">
+                  <h2 className="text-xl font-bold tracking-tight text-zinc-900 dark:text-white truncate">
+                    {t("health.title")}
+                  </h2>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+                    {t("health.subtitle")}
+                  </p>
+                </div>
+              </div>
+
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => void runLocalAudit()}
+                isLoading={isLoading}
+                className="shrink-0"
+              >
+                <RefreshCw size={13} />
+                <span>{t("health.refresh")}</span>
+              </Button>
+            </div>
+          )}
+
+          <div className="p-5 sm:p-6 pb-10 flex flex-col gap-5 max-w-3xl">
+            {/* Summary Score Card */}
+            <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
+                  <svg className="w-16 h-16 -rotate-90" viewBox="0 0 64 64" aria-hidden="true">
+                    <circle
+                      cx="32"
+                      cy="32"
+                      r="26"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="5"
+                      className="text-zinc-200 dark:text-zinc-800"
+                    />
+                    <circle
+                      cx="32"
+                      cy="32"
+                      r="26"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="5"
+                      strokeLinecap="round"
+                      strokeDasharray={circumference}
+                      strokeDashoffset={strokeDashoffset}
+                      className={`${scoreStrokeClass} transition-all duration-500`}
+                    />
+                  </svg>
+                  <span className="absolute text-sm font-bold font-mono tabular-nums text-zinc-900 dark:text-white">
+                    {score}
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                    {t("health.scoreLabel")}
+                  </span>
+                  <h3 className="text-base font-bold text-zinc-950 dark:text-white">
+                    {statusLabel}
+                  </h3>
+                  <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                    <span>{t("health.statsEntries", { count: report?.total_entries ?? 0 })}</span>
+                    <span>•</span>
+                    <span>
+                      {t("health.statsPasswords", { count: report?.passwords_analyzed ?? 0 })}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {isMobile && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void runLocalAudit()}
+                  isLoading={isLoading}
+                >
+                  <RefreshCw size={13} />
+                  <span>{t("health.refresh")}</span>
+                </Button>
+              )}
+            </div>
+
+            {/* Friendly Opt-in Leaked Password Check Card */}
+            <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
+                    <ShieldCheck size={18} />
+                  </div>
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      {t("health.hibpTitle")}
+                    </span>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                      {t("health.hibpDesc")}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void handleCheckBreaches()}
+                  isLoading={isCheckingBreaches}
+                  className="shrink-0"
+                >
+                  <ShieldAlert size={13} />
+                  <span>
+                    {isCheckingBreaches ? t("health.hibpChecking") : t("health.hibpBtn")}
+                  </span>
+                </Button>
+              </div>
+
+              {/* Plain-language Privacy Reassurance Strip */}
+              <div className="rounded-xl bg-zinc-50 dark:bg-zinc-950/70 border border-zinc-200/70 dark:border-zinc-800/80 px-3 py-2 flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
+                    <Lock size={12} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span>{t("health.hibpPrivacyBadge")}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsPrivacyNoteOpen((prev) => !prev)}
+                    aria-expanded={isPrivacyNoteOpen}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer"
+                  >
+                    <span>{t("health.hibpHowItWorks")}</span>
+                    <ChevronDown
+                      size={12}
+                      className={`transition-transform duration-150 ${
+                        isPrivacyNoteOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                </div>
+                {isPrivacyNoteOpen && (
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed pt-1 border-t border-zinc-200/60 dark:border-zinc-800/60">
+                    {t("health.hibpHowItWorksBody")}
+                  </p>
+                )}
+              </div>
+
+              {breachError && (
+                <div className="px-3 py-2 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs flex items-center gap-2">
+                  <AlertTriangle size={14} className="shrink-0" />
+                  <span>{breachError}</span>
+                </div>
+              )}
+
+              {breachReport && !breachError && (
+                <div
+                  className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-2 ${
+                    breachReport.breached.length === 0
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                  }`}
+                >
+                  {breachReport.breached.length === 0 ? (
+                    <>
+                      <CheckCircle2 size={14} className="shrink-0" />
+                      <span>
+                        {t("health.hibpResultClean", {
+                          count: breachReport.checked_passwords,
+                        })}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <AlertTriangle size={14} className="shrink-0" />
+                      <span>
+                        {t("health.hibpResultFound", {
+                          found: breachReport.breached.length,
+                          count: breachReport.checked_passwords,
+                        })}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Filter Tabs */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {tabs.map((tab) => {
+                const isActive = activeFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveFilter(tab.id)}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                      isActive
+                        ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-zinc-900 dark:border-zinc-100 shadow-xs"
+                        : "bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800 hover:text-zinc-950 dark:hover:text-zinc-100"
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      className={`text-[10px] font-mono font-semibold tabular-nums ${
+                        isActive ? "opacity-80" : "text-zinc-400 dark:text-zinc-500"
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Issue List */}
+            {filteredIssues.length === 0 ? (
+              <div className="p-8 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-center flex flex-col items-center gap-2">
+                <div className="w-11 h-11 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 size={22} />
+                </div>
+                <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                  {allIssues.length === 0 ? t("health.allClearTitle") : t("health.noFilterIssues")}
+                </p>
+                {allIssues.length === 0 && (
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm">
+                    {t("health.allClearSubtitle")}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {filteredIssues.map((entry, idx) => (
+                  <div
+                    key={`${entry.kind}-${entry.item.entry_id}-${entry.item.field_label ?? "entry"}-${idx}`}
+                    className="relative group spotlight-card p-3.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <SpotlightBorder radius={16} />
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/70 dark:border-zinc-700/60 flex items-center justify-center text-zinc-600 dark:text-zinc-300 shrink-0">
+                        {getCategoryIcon(entry.item.entry_category, 16)}
+                      </div>
+                      <div className="flex flex-col min-w-0 gap-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                            {entry.item.entry_title}
+                          </span>
+                          {entry.item.field_label && (
+                            <span className="text-[11px] text-zinc-400 dark:text-zinc-500 truncate">
+                              • {entry.item.field_label}
+                            </span>
+                          )}
+                        </div>
+                        <div>{renderIssueBadge(entry)}</div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenEntry(entry.item.entry_id)}
+                      className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 transition-colors cursor-pointer shrink-0"
+                    >
+                      <span>{t("health.openCard")}</span>
+                      <ArrowUpRight size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

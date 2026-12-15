@@ -4,6 +4,8 @@
 //              initialization, managed AppState registration, and IPC handlers.
 // ============================================================================
 
+pub mod autofill;
+pub mod biometric;
 pub mod commands;
 pub mod crypto;
 pub mod db;
@@ -87,7 +89,8 @@ pub fn run() {
                 commands::DEFAULT_AUTO_LOCK_TIMEOUT_SECS,
             )
             .unwrap_or(commands::DEFAULT_AUTO_LOCK_TIMEOUT_SECS);
-            let app_state = commands::AppState::with_timeout(conn, saved_timeout);
+            let app_state =
+                commands::AppState::with_timeout_and_mode(conn, saved_timeout, location.mode);
             app.manage(app_state);
 
             // Step 5. Periodically purge expired session keys from RAM even without IPC calls
@@ -116,6 +119,11 @@ pub fn run() {
             commands::entries::delete_entry,
             commands::entries::toggle_favorite,
             commands::entries::search_entry_headers,
+            commands::entries::soft_delete_entry,
+            commands::entries::list_trashed_entries,
+            commands::entries::restore_entry,
+            commands::entries::purge_entry,
+            commands::entries::empty_trash,
             commands::categories::list_categories,
             commands::categories::create_category,
             commands::categories::delete_category,
@@ -128,6 +136,14 @@ pub fn run() {
             commands::totp::generate_totp_code,
             commands::totp::list_totp_codes,
             commands::totp::link_totp_to_entry,
+            commands::health::analyze_vault_health,
+            commands::health::check_vault_breaches,
+            commands::biometric::get_biometric_status,
+            commands::biometric::enable_biometric_unlock,
+            commands::biometric::disable_biometric_unlock,
+            commands::biometric::unlock_vault_with_biometric,
+            commands::autofill::get_android_autofill_status,
+            commands::autofill::open_android_autofill_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

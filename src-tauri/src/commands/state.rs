@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 use zeroize::Zeroizing;
 
+use crate::storage::StorageMode;
 use super::error::CommandError;
 
 /// Default auto-lock inactivity duration in seconds (5 minutes).
@@ -99,6 +100,7 @@ impl Drop for KdfFlightGuard<'_> {
 pub struct AppState {
     pub db: Arc<Mutex<Connection>>,
     pub session: RwLock<VaultSession>,
+    pub storage_mode: StorageMode,
     kdf_in_flight: AtomicBool,
 }
 
@@ -129,9 +131,30 @@ impl AppState {
     //   - Self: Initialized AppState instance.
     // ----------------------------------------------------------------------------
     pub fn with_timeout(conn: Connection, timeout_secs: u64) -> Self {
+        Self::with_timeout_and_mode(conn, timeout_secs, StorageMode::Installed)
+    }
+
+    // ----------------------------------------------------------------------------
+    // 3. with_timeout_and_mode
+    // - Creates a new AppState with custom auto-lock timeout and storage mode.
+    //
+    // Args:
+    //   - conn: An open rusqlite Connection instance.
+    //   - timeout_secs: Inactivity threshold before auto-locking in seconds.
+    //   - storage_mode: Resolved Portable vs Installed mode for hardware checks.
+    //
+    // Return:
+    //   - Self: Initialized AppState instance.
+    // ----------------------------------------------------------------------------
+    pub fn with_timeout_and_mode(
+        conn: Connection,
+        timeout_secs: u64,
+        storage_mode: StorageMode,
+    ) -> Self {
         Self {
             db: Arc::new(Mutex::new(conn)),
             session: RwLock::new(VaultSession::new(timeout_secs)),
+            storage_mode,
             kdf_in_flight: AtomicBool::new(false),
         }
     }

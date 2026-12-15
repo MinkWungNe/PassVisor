@@ -16,6 +16,7 @@ use crate::models::{CustomCategory, VaultEntry};
 use super::categories::validate_category_name;
 use super::entries::{create_entry, get_entry_by_id, list_entry_headers, update_entry};
 use super::error::DbError;
+use super::settings::get_or_create_local_device_id;
 use super::vault::{get_vault_kdf_params, get_vault_salt};
 
 pub const BACKUP_FORMAT_ID: &str = "passvisor-backup";
@@ -235,36 +236,52 @@ pub fn apply_vault_import(
 ) -> Result<ImportResult, DbError> {
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
 
-    let mut valid_categories: HashSet<String> = ["login", "card", "note", "totp"]
+    let mut valid_categories: HashMap<String, String> = ["login", "card", "note", "totp"]
         .iter()
-        .map(|s| (*s).to_string())
+        .map(|s| ((*s).to_string(), (*s).to_string()))
         .collect();
-    let mut existing_cat_ids: HashSet<String> = super::categories::list_categories(&tx)?
-        .into_iter()
-        .map(|c| c.id)
-        .collect();
-    valid_categories.extend(existing_cat_ids.iter().cloned());
+    let mut existing_cat_names: HashSet<String> = HashSet::new();
+    for cat in super::categories::list_categories(&tx)? {
+        let lower = cat.name.to_lowercase();
+        existing_cat_names.insert(lower.clone());
+        valid_categories.insert(lower, cat.name);
+    }
 
     let mut categories_added = 0usize;
     let now = current_unix_timestamp();
+    let device_id = get_or_create_local_device_id(&tx)?;
 
     for cat in categories {
-        if let Ok((clean_name, norm_id)) = validate_category_name(&cat.name) {
-            if !existing_cat_ids.contains(&norm_id) {
+        if let Ok((clean_name, norm_lower)) = validate_category_name(&cat.name) {
+            if !existing_cat_names.contains(&norm_lower) {
+                let new_cat_id = generate_uuid_v4();
                 let created_at = if cat.created_at > 0 { cat.created_at } else { now };
+                let updated_at = if cat.updated_at > 0 { cat.updated_at } else { created_at };
                 tx.execute(
-                    "INSERT INTO categories (id, name, created_at) VALUES (?1, ?2, ?3)",
-                    params![norm_id, clean_name, created_at],
+                    "INSERT INTO categories (
+                         id, name, created_at, updated_at, deleted_at, revision, updated_by, sync_dirty
+                     )
+                     VALUES (?1, ?2, ?3, ?4, NULL, 1, ?5, 1)",
+                    params![new_cat_id, clean_name, created_at, updated_at, device_id],
                 )?;
-                existing_cat_ids.insert(norm_id.clone());
+                existing_cat_names.insert(norm_lower.clone());
+                valid_categories.insert(norm_lower, clean_name);
                 categories_added += 1;
             }
-            valid_categories.insert(norm_id);
         }
     }
 
     let existing_headers = list_entry_headers(&tx)?;
-    let mut id_map: HashSet<String> = existing_headers.iter().map(|h| h.id.clone()).collect();
+    let active_ids: HashSet<String> = existing_headers.iter().map(|h| h.id.clone()).collect();
+    let mut all_id_map: HashSet<String> = {
+        let mut stmt = tx.prepare("SELECT id FROM entries")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut ids = HashSet::new();
+        for r in rows {
+            ids.insert(r?);
+        }
+        ids
+    };
     let mut key_to_id: HashMap<(String, String), String> = HashMap::new();
     for h in existing_headers {
         key_to_id
@@ -282,11 +299,10 @@ pub fn apply_vault_import(
             entry.title = "Untitled".to_string();
         }
         let normalized_cat = entry.category.trim().to_lowercase();
-        if valid_categories.contains(&normalized_cat) {
-            entry.category = normalized_cat;
-        } else {
-            entry.category = "login".to_string();
-        }
+        entry.category = valid_categories
+            .get(&normalized_cat)
+            .cloned()
+            .unwrap_or_else(|| "login".to_string());
 
         if entry.created_at <= 0 {
             entry.created_at = now;
@@ -296,7 +312,7 @@ pub fn apply_vault_import(
         }
 
         let norm_key = normalize_entry_key(&entry.title, &entry.category);
-        let matched_existing_id = if !entry.id.is_empty() && id_map.contains(&entry.id) {
+        let matched_existing_id = if !entry.id.is_empty() && active_ids.contains(&entry.id) {
             Some(entry.id.clone())
         } else {
             key_to_id.get(&norm_key).cloned()
@@ -313,20 +329,20 @@ pub fn apply_vault_import(
                     overwritten += 1;
                 }
                 ConflictMode::KeepBoth => {
-                    if entry.id.is_empty() || id_map.contains(&entry.id) {
+                    if entry.id.is_empty() || all_id_map.contains(&entry.id) {
                         entry.id = generate_uuid_v4();
                     }
                     create_entry(&tx, master_key, &entry)?;
-                    id_map.insert(entry.id.clone());
+                    all_id_map.insert(entry.id.clone());
                     imported += 1;
                 }
             },
             None => {
-                if entry.id.is_empty() || id_map.contains(&entry.id) {
+                if entry.id.is_empty() || all_id_map.contains(&entry.id) {
                     entry.id = generate_uuid_v4();
                 }
                 create_entry(&tx, master_key, &entry)?;
-                id_map.insert(entry.id.clone());
+                all_id_map.insert(entry.id.clone());
                 key_to_id.insert(norm_key, entry.id.clone());
                 imported += 1;
             }

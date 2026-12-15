@@ -62,10 +62,12 @@ export function App() {
 
   const {
     status,
+    biometricStatus,
     isLoading: isVaultLoading,
     error: vaultError,
     initialize,
     unlock,
+    unlockWithBiometric,
     lock,
     refreshStatus,
   } = useVault();
@@ -94,6 +96,9 @@ export function App() {
     selectedEntry,
     selectedId,
     selectedCategory,
+    isTrashView,
+    isSelectedEntryTrashed,
+    selectedTrashedDeletedAt,
     searchQuery,
     isLoading: isListLoading,
     isDetailLoading,
@@ -104,6 +109,9 @@ export function App() {
     reloadHeaders,
     saveEntry,
     removeEntry,
+    restoreTrashedEntry,
+    purgeTrashedEntry,
+    emptyAllTrash,
     toggleEntryFavorite,
     addCategory,
     removeCategory,
@@ -111,6 +119,7 @@ export function App() {
 
   // View & Modal Dialog States
   const [isAuthenticatorOpen, setIsAuthenticatorOpen] = useState(false);
+  const [isSecurityAuditOpen, setIsSecurityAuditOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<VaultEntry | null>(null);
@@ -128,6 +137,8 @@ export function App() {
     hasTotp: boolean;
     standaloneTitle?: string;
   } | null>(null);
+  const [purgeCandidateId, setPurgeCandidateId] = useState<string | null>(null);
+  const [isEmptyTrashConfirmOpen, setIsEmptyTrashConfirmOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [deleteCategoryCandidate, setDeleteCategoryCandidate] =
     useState<CustomCategory | null>(null);
@@ -191,6 +202,7 @@ export function App() {
   useEffect(() => {
     if (!isUnlocked) {
       setIsAuthenticatorOpen(false);
+      setIsSecurityAuditOpen(false);
       setIsSettingsOpen(false);
       setIsFormOpen(false);
       setEditingEntry(null);
@@ -199,6 +211,8 @@ export function App() {
       setTargetFieldForGen(null);
       setGeneratedPasswordPayload(null);
       setDeleteCandidate(null);
+      setPurgeCandidateId(null);
+      setIsEmptyTrashConfirmOpen(false);
       setIsCategoryModalOpen(false);
       setDeleteCategoryCandidate(null);
       setAppNotice(null);
@@ -208,18 +222,21 @@ export function App() {
 
   const handleSelectCategory = (cat: string) => {
     setIsAuthenticatorOpen(false);
+    setIsSecurityAuditOpen(false);
     setIsSettingsOpen(false);
     setSelectedCategory(cat);
   };
 
   const handleSelectEntry = (id: string) => {
     setIsAuthenticatorOpen(false);
+    setIsSecurityAuditOpen(false);
     setIsSettingsOpen(false);
     void selectEntryById(id);
   };
 
   const handleOpenLinkedEntry = (entryId: string) => {
     setIsAuthenticatorOpen(false);
+    setIsSecurityAuditOpen(false);
     setIsSettingsOpen(false);
     setSelectedCategory("all");
     setSearchQuery("");
@@ -256,6 +273,7 @@ export function App() {
       ],
     };
     setIsAuthenticatorOpen(false);
+    setIsSecurityAuditOpen(false);
     setIsSettingsOpen(false);
     setSelectedCategory("all");
     setSearchQuery("");
@@ -315,12 +333,36 @@ export function App() {
 
   const confirmDelete = async () => {
     if (deleteCandidate) {
-      const wasStandalone = Boolean(deleteCandidate.standaloneTitle);
       const deleted = await removeEntry(deleteCandidate.id);
       setDeleteCandidate(null);
-      if (deleted && wasStandalone) {
-        notify(t("auth2fa.deletedToast"), "info");
+      if (deleted) {
+        notify(t("trash.movedToast"), "info");
       }
+    }
+  };
+
+  const handleRestoreEntry = async (id: string) => {
+    const restored = await restoreTrashedEntry(id);
+    if (restored) {
+      notify(t("trash.restoredToast"), "info");
+    }
+  };
+
+  const confirmPurgeEntry = async () => {
+    if (purgeCandidateId) {
+      const purged = await purgeTrashedEntry(purgeCandidateId);
+      setPurgeCandidateId(null);
+      if (purged) {
+        notify(t("trash.purgedToast"), "info");
+      }
+    }
+  };
+
+  const confirmEmptyTrash = async () => {
+    const purgedCount = await emptyAllTrash();
+    setIsEmptyTrashConfirmOpen(false);
+    if (purgedCount > 0) {
+      notify(t("trash.emptiedToast"), "info");
     }
   };
 
@@ -401,6 +443,14 @@ export function App() {
   }, []);
 
   useMobileShellEffects(isMobile, () => {
+    if (isEmptyTrashConfirmOpen) {
+      setIsEmptyTrashConfirmOpen(false);
+      return true;
+    }
+    if (purgeCandidateId) {
+      setPurgeCandidateId(null);
+      return true;
+    }
     if (deleteCategoryCandidate) {
       setDeleteCategoryCandidate(null);
       return true;
@@ -426,6 +476,10 @@ export function App() {
       void selectEntryById(null);
       return true;
     }
+    if (isMobile && isSecurityAuditOpen) {
+      setIsSecurityAuditOpen(false);
+      return true;
+    }
     if (isMobile && mobileTab !== "vault") {
       setMobileTab("vault");
       return true;
@@ -447,6 +501,16 @@ export function App() {
       applyDevScreen(null);
     }
     return ok;
+  };
+
+  const handleLockBiometricUnlock = async (
+    prompts?: Parameters<typeof unlockWithBiometric>[0]
+  ) => {
+    const res = await unlockWithBiometric(prompts);
+    if (res.ok && import.meta.env.DEV && devScreen !== null) {
+      applyDevScreen(null);
+    }
+    return res;
   };
 
   const devSwitcher = import.meta.env.DEV ? (
@@ -504,7 +568,13 @@ export function App() {
       <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobile ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
         {!isMobile && <TitleBar />}
         <div className="flex-1 overflow-auto">
-          <LockScreen onUnlock={handleLockUnlock} isLoading={isVaultLoading} />
+          <LockScreen
+            onUnlock={handleLockUnlock}
+            isLoading={isVaultLoading}
+            onBiometricUnlock={handleLockBiometricUnlock}
+            biometricAvailable={Boolean(biometricStatus?.available && biometricStatus?.enabled)}
+            biometricPlatform={biometricStatus?.platform ?? "unsupported"}
+          />
         </div>
         {devSwitcher}
       </div>
@@ -555,6 +625,52 @@ export function App() {
             </Button>
             <Button variant="danger" size="sm" onClick={confirmDelete}>
               {t("delete.submit")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(purgeCandidateId)}
+        onClose={() => setPurgeCandidateId(null)}
+        title={t("trash.purgeTitle")}
+        maxWidth="sm"
+      >
+        <div className="flex flex-col gap-4 text-left">
+          <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+            {t("trash.purgeConfirm")}
+          </p>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" size="sm" onClick={() => setPurgeCandidateId(null)}>
+              {t("common.cancel")}
+            </Button>
+            <Button variant="danger" size="sm" onClick={confirmPurgeEntry}>
+              {t("trash.deleteForever")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        isOpen={isEmptyTrashConfirmOpen}
+        onClose={() => setIsEmptyTrashConfirmOpen(false)}
+        title={t("trash.emptyConfirmTitle")}
+        maxWidth="sm"
+      >
+        <div className="flex flex-col gap-4 text-left">
+          <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+            {t("trash.emptyConfirmBody")}
+          </p>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setIsEmptyTrashConfirmOpen(false)}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button variant="danger" size="sm" onClick={confirmEmptyTrash}>
+              {t("trash.emptyConfirmBtn")}
             </Button>
           </div>
         </div>
@@ -647,6 +763,15 @@ export function App() {
           onPromoteTotpToCard={handlePromoteTotpToCard}
           onNotify={notify}
           onVaultChanged={reloadHeaders}
+          isTrashView={isTrashView}
+          isSelectedEntryTrashed={isSelectedEntryTrashed}
+          selectedTrashedDeletedAt={selectedTrashedDeletedAt}
+          onRestoreEntry={(id) => void handleRestoreEntry(id)}
+          onPurgeEntry={(id) => setPurgeCandidateId(id)}
+          onEmptyTrash={() => setIsEmptyTrashConfirmOpen(true)}
+          isSecurityAuditOpen={isSecurityAuditOpen}
+          onOpenSecurityAudit={() => setIsSecurityAuditOpen(true)}
+          onCloseSecurityAudit={() => setIsSecurityAuditOpen(false)}
           sharedOverlays={sharedOverlays}
         />
       ) : (
@@ -661,13 +786,22 @@ export function App() {
           onOpenGenerator={handleOpenStandaloneGenerator}
           isAuthenticatorOpen={isAuthenticatorOpen}
           onOpenAuthenticator={() => {
+            setIsSecurityAuditOpen(false);
             setIsSettingsOpen(false);
             setIsAuthenticatorOpen(true);
           }}
           onCloseAuthenticator={() => setIsAuthenticatorOpen(false)}
+          isSecurityAuditOpen={isSecurityAuditOpen}
+          onOpenSecurityAudit={() => {
+            setIsAuthenticatorOpen(false);
+            setIsSettingsOpen(false);
+            setIsSecurityAuditOpen(true);
+          }}
+          onCloseSecurityAudit={() => setIsSecurityAuditOpen(false)}
           isSettingsOpen={isSettingsOpen}
           onOpenSettings={() => {
             setIsAuthenticatorOpen(false);
+            setIsSecurityAuditOpen(false);
             setIsSettingsOpen(true);
           }}
           onCloseSettings={() => setIsSettingsOpen(false)}
@@ -716,6 +850,12 @@ export function App() {
           onPromoteTotpToCard={handlePromoteTotpToCard}
           onNotify={notify}
           onVaultChanged={reloadHeaders}
+          isTrashView={isTrashView}
+          isSelectedEntryTrashed={isSelectedEntryTrashed}
+          selectedTrashedDeletedAt={selectedTrashedDeletedAt}
+          onRestoreEntry={(id) => void handleRestoreEntry(id)}
+          onPurgeEntry={(id) => setPurgeCandidateId(id)}
+          onEmptyTrash={() => setIsEmptyTrashConfirmOpen(true)}
           sharedOverlays={sharedOverlays}
         />
       )}

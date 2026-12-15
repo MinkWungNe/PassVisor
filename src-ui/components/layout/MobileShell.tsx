@@ -6,6 +6,7 @@
 // ============================================================================
 
 import React from "react";
+import { Trash2 } from "lucide-react";
 import { CustomCategory, VaultEntry, VaultEntryHeader } from "../../types";
 import { ThemeMode } from "../../hooks/useTheme";
 import { useI18n } from "../../i18n";
@@ -19,6 +20,7 @@ import { EntryDetail } from "../dashboard/EntryDetail";
 import { EntryList } from "../dashboard/EntryList";
 import { SettingsView } from "../dashboard/SettingsView";
 import { AuthenticatorView } from "../dashboard/AuthenticatorView";
+import { SecurityAuditView } from "../dashboard/SecurityAuditView";
 
 export interface MobileShellProps {
   theme: ThemeMode;
@@ -65,6 +67,15 @@ export interface MobileShellProps {
   onPromoteTotpToCard: (entry: VaultEntry) => void;
   onNotify: (message: string, type?: "info" | "error") => void;
   onVaultChanged: () => Promise<void> | void;
+  isTrashView: boolean;
+  isSelectedEntryTrashed: boolean;
+  selectedTrashedDeletedAt: number | null;
+  onRestoreEntry: (id: string) => void;
+  onPurgeEntry: (id: string) => void;
+  onEmptyTrash: () => void;
+  isSecurityAuditOpen: boolean;
+  onOpenSecurityAudit: () => void;
+  onCloseSecurityAudit: () => void;
   sharedOverlays: React.ReactNode;
 }
 
@@ -113,6 +124,15 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   onPromoteTotpToCard,
   onNotify,
   onVaultChanged,
+  isTrashView,
+  isSelectedEntryTrashed,
+  selectedTrashedDeletedAt,
+  onRestoreEntry,
+  onPurgeEntry,
+  onEmptyTrash,
+  isSecurityAuditOpen,
+  onOpenSecurityAudit,
+  onCloseSecurityAudit,
   sharedOverlays,
 }) => {
   const { t } = useI18n();
@@ -123,6 +143,8 @@ export const MobileShell: React.FC<MobileShellProps> = ({
       : t("mobile.addCard")
     : selectedEntry
     ? t("mobile.cardDetail")
+    : isSecurityAuditOpen
+    ? t("health.title")
     : mobileTab === "authenticator"
     ? t("auth2fa.title")
     : mobileTab === "generator"
@@ -135,12 +157,14 @@ export const MobileShell: React.FC<MobileShellProps> = ({
     <>
       <MobileAppBar
         title={mobileTitle}
-        showBack={Boolean(isFormOpen || selectedEntry)}
+        showBack={Boolean(isFormOpen || selectedEntry || isSecurityAuditOpen)}
         onBack={() => {
           if (isFormOpen) {
             onCloseForm();
           } else if (selectedEntry) {
             onClearSelectedEntry();
+          } else if (isSecurityAuditOpen) {
+            onCloseSecurityAudit();
           }
         }}
         onLock={onLock}
@@ -174,6 +198,19 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               onAddNew={onAddNew}
               onOpenGenerator={onOpenGenerator}
               isMobile={true}
+              isTrashed={isSelectedEntryTrashed}
+              deletedAt={selectedTrashedDeletedAt}
+              onRestore={onRestoreEntry}
+              onPurge={onPurgeEntry}
+            />
+          </div>
+        ) : isSecurityAuditOpen ? (
+          <div className="flex-1 flex flex-col overflow-hidden animate-view-fade">
+            <SecurityAuditView
+              isUnlocked={isUnlocked}
+              onOpenEntry={onOpenLinkedEntry}
+              onClose={onCloseSecurityAudit}
+              isMobile={true}
             />
           </div>
         ) : mobileTab === "vault" ? (
@@ -190,20 +227,39 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                 isLoading={isListLoading}
                 searchInputRef={searchInputRef}
                 isMobile={true}
+                isTrashMode={isTrashView}
+                onEmptyTrash={onEmptyTrash}
                 afterSearch={
-                  <CategoryFilterChips
-                    selectedCategory={selectedCategory}
-                    onSelectCategory={onSelectCategory}
-                    customCategories={customCategories}
-                    onOpenCreateCategory={onOpenCreateCategory}
-                    onDeleteCategory={onDeleteCategory}
-                    counts={counts}
-                  />
+                  <>
+                    <CategoryFilterChips
+                      selectedCategory={selectedCategory}
+                      onSelectCategory={onSelectCategory}
+                      customCategories={customCategories}
+                      onOpenCreateCategory={onOpenCreateCategory}
+                      onDeleteCategory={onDeleteCategory}
+                      counts={counts}
+                    />
+                    {isTrashView && headers.length > 0 && (
+                      <div className="px-3 py-2 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                          {t("trash.itemsCount", { count: headers.length })}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={onEmptyTrash}
+                          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 active:bg-rose-500/20 cursor-pointer"
+                        >
+                          <Trash2 size={12} />
+                          <span>{t("trash.emptyBtn")}</span>
+                        </button>
+                      </div>
+                    )}
+                  </>
                 }
               />
             </div>
 
-            <MobileFloatingActionButton onClick={onAddNew} />
+            {!isTrashView && <MobileFloatingActionButton onClick={onAddNew} />}
           </div>
         ) : mobileTab === "authenticator" ? (
           <div className="flex-1 flex flex-col overflow-hidden animate-view-fade">
@@ -234,6 +290,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               onClose={() => onMobileTabChange("vault")}
               onNotify={onNotify}
               onVaultChanged={onVaultChanged}
+              onOpenSecurityAudit={onOpenSecurityAudit}
               isMobile={true}
             />
           </div>
@@ -242,7 +299,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
         {sharedOverlays}
       </main>
 
-      {!selectedEntry && !isFormOpen && (
+      {!selectedEntry && !isFormOpen && !isSecurityAuditOpen && (
         <BottomNav currentTab={mobileTab} onTabChange={onMobileTabChange} />
       )}
     </>

@@ -5,7 +5,10 @@
 // ============================================================================
 
 import {
+  AndroidAutofillStatus,
   BackupPreview,
+  BiometricStatus,
+  BreachCheckReport,
   ConflictMode,
   CustomCategory,
   ImportResult,
@@ -17,14 +20,22 @@ import {
   TotpItemSummary,
   VaultEntry,
   VaultEntryHeader,
+  VaultHealthItem,
+  VaultHealthReport,
   VaultStatus,
 } from "../types";
 import { validateCategoryName } from "./categoryValidation";
+import { calculatePasswordStrength } from "./passwordGen";
 
 const STORAGE_KEY = "passvisor_web_mock_entries_v1";
 const CATEGORIES_STORAGE_KEY = "passvisor_web_mock_categories_v1";
 const AUTOLOCK_STORAGE_KEY = "passvisor_web_mock_autolock_v1";
 const LOCK_STATE_KEY = "passvisor_web_mock_locked_v1";
+const BIOMETRIC_STORAGE_KEY = "passvisor_web_mock_biometric_v1";
+const TRASH_RETENTION_SECS = 30 * 24 * 60 * 60;
+const MAX_PASSWORD_HISTORY_ITEMS = 10;
+
+type MockEntryRecord = VaultEntry & { deleted_at?: number | null };
 
 const INITIAL_DEMO_ENTRIES: VaultEntry[] = [
   {
@@ -59,6 +70,14 @@ const INITIAL_DEMO_ENTRIES: VaultEntry[] = [
       },
     ],
     notes: "Production organization access with Ed25519 signing key.",
+    password_history: [
+      {
+        field_label: "Account Password",
+        value: "gh-legacy-token#2024",
+        changed_at: 1715000000,
+      },
+    ],
+    password_updated_at: 1718150000,
     created_at: 1718100000,
     updated_at: 1718150000,
   },
@@ -126,7 +145,7 @@ const INITIAL_DEMO_ENTRIES: VaultEntry[] = [
 ];
 
 class MockVaultService {
-  private entries: VaultEntry[] = [];
+  private entries: MockEntryRecord[] = [];
   private categories: CustomCategory[] = [];
   private isUnlocked: boolean = true;
   private isInitialized: boolean = true;
@@ -214,6 +233,18 @@ class MockVaultService {
     }
     this.isUnlocked = true;
     sessionStorage.removeItem(LOCK_STATE_KEY);
+    this.autoPurgeExpiredTrash();
+  }
+
+  private autoPurgeExpiredTrash() {
+    const cutoff = Math.floor(Date.now() / 1000) - TRASH_RETENTION_SECS;
+    const before = this.entries.length;
+    this.entries = this.entries.filter(
+      (e) => e.deleted_at == null || e.deleted_at > cutoff
+    );
+    if (this.entries.length !== before) {
+      this.persist();
+    }
   }
 
   async changeMasterPassword(currentPassword: string, newPassword: string): Promise<void> {
@@ -227,6 +258,7 @@ class MockVaultService {
       throw { code: "INVALID_INPUT", message: "New master password must be different from current password" };
     }
     this.masterPassword = newPassword;
+    localStorage.removeItem(BIOMETRIC_STORAGE_KEY);
   }
 
   async lockVault(): Promise<void> {
@@ -239,7 +271,8 @@ class MockVaultService {
   }
 
   async listEntryHeaders(): Promise<VaultEntryHeader[]> {
-    return [...this.entries]
+    return this.entries
+      .filter((e) => e.deleted_at == null)
       .sort((a, b) => {
         if (a.is_favorite !== b.is_favorite) {
           return a.is_favorite ? -1 : 1;
@@ -257,15 +290,26 @@ class MockVaultService {
 
   async getEntry(id: string): Promise<VaultEntry | null> {
     const entry = this.entries.find((e) => e.id === id);
-    return entry ? JSON.parse(JSON.stringify(entry)) : null;
+    if (!entry) return null;
+    const copy: MockEntryRecord = JSON.parse(JSON.stringify(entry));
+    delete copy.deleted_at;
+    return copy;
   }
 
   async createEntry(entry: VaultEntry): Promise<void> {
-    const newEntry = {
+    const now = Math.floor(Date.now() / 1000);
+    const hasConcealed = entry.fields.some(
+      (f) => f.field_type === "concealed" && f.value.length > 0
+    );
+    const newEntry: MockEntryRecord = {
       ...entry,
       id: entry.id || `demo-${Date.now()}`,
-      created_at: entry.created_at || Math.floor(Date.now() / 1000),
-      updated_at: Math.floor(Date.now() / 1000),
+      password_history: entry.password_history ?? [],
+      password_updated_at:
+        entry.password_updated_at ?? (hasConcealed ? entry.updated_at || now : null),
+      created_at: entry.created_at || now,
+      updated_at: now,
+      deleted_at: null,
     };
     this.entries.unshift(newEntry);
     this.persist();
@@ -273,16 +317,116 @@ class MockVaultService {
 
   async updateEntry(entry: VaultEntry): Promise<void> {
     const idx = this.entries.findIndex((e) => e.id === entry.id);
-    if (idx !== -1) {
-      this.entries[idx] = {
-        ...entry,
-        updated_at: Math.floor(Date.now() / 1000),
-      };
-      this.persist();
+    if (idx === -1) return;
+    const existing = this.entries[idx];
+    const now = entry.updated_at || Math.floor(Date.now() / 1000);
+    const history = [...(existing.password_history ?? [])];
+    let passwordChanged = false;
+    const matchedIdx = new Set<number>();
+
+    for (const oldF of existing.fields) {
+      if (oldF.field_type !== "concealed" || !oldF.value) continue;
+      let newIdx = entry.fields.findIndex(
+        (nf) => nf.id === oldF.id && nf.field_type === "concealed"
+      );
+      if (newIdx === -1) {
+        newIdx = entry.fields.findIndex(
+          (nf, i) =>
+            !matchedIdx.has(i) &&
+            nf.field_type === "concealed" &&
+            nf.label.toLowerCase() === oldF.label.toLowerCase()
+        );
+      }
+      const changed =
+        newIdx === -1 ? true : entry.fields[newIdx].value !== oldF.value;
+      if (newIdx !== -1) matchedIdx.add(newIdx);
+      if (changed) {
+        passwordChanged = true;
+        const latest = history[0];
+        if (!latest || latest.field_label !== oldF.label || latest.value !== oldF.value) {
+          history.unshift({
+            field_label: oldF.label,
+            value: oldF.value,
+            changed_at: now,
+          });
+        }
+      }
     }
+
+    if (!passwordChanged) {
+      for (let i = 0; i < entry.fields.length; i += 1) {
+        const nf = entry.fields[i];
+        if (nf.field_type === "concealed" && nf.value) {
+          const oldF = existing.fields.find((of) => of.id === nf.id);
+          if (!matchedIdx.has(i) || (oldF && !oldF.value)) {
+            passwordChanged = true;
+            break;
+          }
+        }
+      }
+    }
+
+    this.entries[idx] = {
+      ...entry,
+      password_history: history.slice(0, MAX_PASSWORD_HISTORY_ITEMS),
+      password_updated_at: passwordChanged
+        ? now
+        : existing.password_updated_at ?? entry.password_updated_at ?? null,
+      android_packages: entry.android_packages ?? existing.android_packages ?? [],
+      updated_at: now,
+      deleted_at: existing.deleted_at ?? null,
+    };
+    this.persist();
   }
 
   async deleteEntry(id: string): Promise<boolean> {
+    return this.purgeEntry(id);
+  }
+
+  async softDeleteEntry(id: string): Promise<boolean> {
+    const entry = this.entries.find((e) => e.id === id && e.deleted_at == null);
+    if (!entry) return false;
+    const now = Math.floor(Date.now() / 1000);
+    entry.deleted_at = now;
+    entry.updated_at = now;
+    this.persist();
+    return true;
+  }
+
+  async listTrashedEntries(): Promise<VaultEntryHeader[]> {
+    return this.entries
+      .filter((e) => e.deleted_at != null)
+      .sort((a, b) => (b.deleted_at ?? 0) - (a.deleted_at ?? 0))
+      .map((e) => ({
+        id: e.id,
+        title: e.title,
+        category: e.category,
+        is_favorite: e.is_favorite,
+        updated_at: e.updated_at,
+        deleted_at: e.deleted_at ?? null,
+      }));
+  }
+
+  async restoreEntry(id: string): Promise<boolean> {
+    const entry = this.entries.find((e) => e.id === id && e.deleted_at != null);
+    if (!entry) return false;
+    const lower = entry.category.trim().toLowerCase();
+    const isBuiltIn = ["login", "card", "note", "totp"].includes(lower);
+    if (isBuiltIn) {
+      entry.category = lower;
+    } else {
+      const activeCustom = this.categories.find(
+        (c) => c.name.toLowerCase() === lower
+      );
+      entry.category = activeCustom ? activeCustom.name : "note";
+    }
+    entry.deleted_at = null;
+    entry.updated_at = Math.floor(Date.now() / 1000);
+    this.persist();
+    return true;
+  }
+
+  async purgeEntry(id: string): Promise<boolean> {
     const initialLen = this.entries.length;
     this.entries = this.entries.filter((e) => e.id !== id);
     const deleted = this.entries.length < initialLen;
@@ -290,10 +434,19 @@ class MockVaultService {
     return deleted;
   }
 
+  async emptyTrash(): Promise<number> {
+    const before = this.entries.length;
+    this.entries = this.entries.filter((e) => e.deleted_at == null);
+    const removed = before - this.entries.length;
+    if (removed > 0) this.persist();
+    return removed;
+  }
+
   async toggleFavorite(id: string): Promise<boolean> {
-    const entry = this.entries.find((e) => e.id === id);
+    const entry = this.entries.find((e) => e.id === id && e.deleted_at == null);
     if (entry) {
       entry.is_favorite = !entry.is_favorite;
+      entry.updated_at = Math.floor(Date.now() / 1000);
       this.persist();
       return entry.is_favorite;
     }
@@ -303,6 +456,7 @@ class MockVaultService {
   async searchEntryHeaders(query: string, category?: string): Promise<VaultEntryHeader[]> {
     const q = query.toLowerCase().trim();
     const results = this.entries.filter((e) => {
+      if (e.deleted_at != null) return false;
       const matchCategory = !category || category === "all" || e.category === category;
       if (!matchCategory) return false;
       if (!q) return true;
@@ -339,10 +493,12 @@ class MockVaultService {
       throw new Error(check.errorKey);
     }
 
+    const now = Math.floor(Date.now() / 1000);
     const cat: CustomCategory = {
-      id: check.normalized,
+      id: crypto.randomUUID(),
       name: check.name,
-      created_at: Math.floor(Date.now() / 1000),
+      created_at: now,
+      updated_at: now,
     };
     this.categories.push(cat);
     this.persist();
@@ -566,10 +722,12 @@ class MockVaultService {
   }
 
   async listTotpCodes(): Promise<TotpItemSummary[]> {
-    const ordered = [...this.entries].sort((a, b) => {
-      if (a.is_favorite !== b.is_favorite) return a.is_favorite ? -1 : 1;
-      return a.title.localeCompare(b.title);
-    });
+    const ordered = this.entries
+      .filter((e) => e.deleted_at == null)
+      .sort((a, b) => {
+        if (a.is_favorite !== b.is_favorite) return a.is_favorite ? -1 : 1;
+        return a.title.localeCompare(b.title);
+      });
 
     const summaries: TotpItemSummary[] = [];
     for (const entry of ordered) {
@@ -649,6 +807,214 @@ class MockVaultService {
     target.updated_at = Math.floor(Date.now() / 1000);
     this.entries = this.entries.filter((e) => e.id !== standaloneId);
     this.persist();
+  }
+
+  async analyzeVaultHealth(): Promise<VaultHealthReport> {
+    const now = Math.floor(Date.now() / 1000);
+    const staleThreshold = 180 * 24 * 60 * 60;
+    let totalEntries = 0;
+    let loginEntries = 0;
+    let passwordsAnalyzed = 0;
+    const weak: VaultHealthItem[] = [];
+    const stale: VaultHealthItem[] = [];
+    const missing_2fa: VaultHealthItem[] = [];
+    const reuseMap = new Map<string, Array<{ entry: MockEntryRecord; fieldLabel: string }>>();
+
+    for (const entry of this.entries) {
+      if (entry.deleted_at != null) continue;
+      const cat = entry.category.toLowerCase();
+      if (cat === "totp") continue;
+      totalEntries += 1;
+      const isLogin = cat === "login";
+      const isCard = cat === "card";
+      let hasConcealed = false;
+      let hasTotp = false;
+
+      for (const f of entry.fields) {
+        if (f.field_type === "totp" && f.value.trim()) {
+          hasTotp = true;
+        }
+        if (!isCard && f.field_type === "concealed" && f.value) {
+          hasConcealed = true;
+          passwordsAnalyzed += 1;
+          const strength = calculatePasswordStrength(f.value);
+          if (strength.entropy < 50) {
+            weak.push({
+              entry_id: entry.id,
+              entry_title: entry.title,
+              entry_category: entry.category,
+              field_label: f.label,
+              entropy: strength.entropy,
+              reuse_group_size: null,
+              age_days: null,
+              breach_count: null,
+            });
+          }
+          const bucket = reuseMap.get(f.value) ?? [];
+          bucket.push({ entry, fieldLabel: f.label });
+          reuseMap.set(f.value, bucket);
+        }
+      }
+
+      if (isLogin) {
+        loginEntries += 1;
+        if (!hasTotp) {
+          missing_2fa.push({
+            entry_id: entry.id,
+            entry_title: entry.title,
+            entry_category: entry.category,
+            field_label: null,
+            entropy: null,
+            reuse_group_size: null,
+            age_days: null,
+            breach_count: null,
+          });
+        }
+        if (hasConcealed) {
+          const pwdTs = entry.password_updated_at ?? entry.updated_at;
+          const ageSecs = Math.max(0, now - pwdTs);
+          if (ageSecs >= staleThreshold) {
+            stale.push({
+              entry_id: entry.id,
+              entry_title: entry.title,
+              entry_category: entry.category,
+              field_label: null,
+              entropy: null,
+              reuse_group_size: null,
+              age_days: Math.floor(ageSecs / 86400),
+              breach_count: null,
+            });
+          }
+        }
+      }
+    }
+
+    const reused: VaultHealthItem[] = [];
+    for (const group of reuseMap.values()) {
+      if (group.length < 2) continue;
+      for (const item of group) {
+        reused.push({
+          entry_id: item.entry.id,
+          entry_title: item.entry.title,
+          entry_category: item.entry.category,
+          field_label: item.fieldLabel,
+          entropy: null,
+          reuse_group_size: group.length,
+          age_days: null,
+          breach_count: null,
+        });
+      }
+    }
+
+    const score =
+      passwordsAnalyzed === 0 && loginEntries === 0
+        ? 100
+        : Math.max(
+            0,
+            100 -
+              Math.min(40, weak.length * 12) -
+              Math.min(35, reused.length * 10) -
+              Math.min(15, stale.length * 4) -
+              Math.min(10, missing_2fa.length * 3)
+          );
+
+    return {
+      score,
+      total_entries: totalEntries,
+      login_entries: loginEntries,
+      passwords_analyzed: passwordsAnalyzed,
+      weak,
+      reused,
+      stale,
+      missing_2fa,
+      analyzed_at: now,
+    };
+  }
+
+  async checkVaultBreaches(): Promise<BreachCheckReport> {
+    let checkedPasswords = 0;
+    const breached: VaultHealthItem[] = [];
+    const prefixes = new Set<string>();
+
+    for (const entry of this.entries) {
+      if (entry.deleted_at != null) continue;
+      const cat = entry.category.toLowerCase();
+      if (cat === "totp" || cat === "card") continue;
+      for (const f of entry.fields) {
+        if (f.field_type === "concealed" && f.value) {
+          checkedPasswords += 1;
+          prefixes.add(f.id);
+          const lower = f.value.toLowerCase();
+          const strength = calculatePasswordStrength(f.value);
+          if (lower.includes("password") || lower === "123456" || strength.entropy < 36) {
+            breached.push({
+              entry_id: entry.id,
+              entry_title: entry.title,
+              entry_category: entry.category,
+              field_label: f.label,
+              entropy: null,
+              reuse_group_size: null,
+              age_days: null,
+              breach_count: 1420,
+            });
+          }
+        }
+      }
+    }
+
+    return {
+      checked_passwords: checkedPasswords,
+      unique_prefixes_queried: prefixes.size,
+      breached,
+      checked_at: Math.floor(Date.now() / 1000),
+    };
+  }
+
+  async getBiometricStatus(): Promise<BiometricStatus> {
+    const enabled = localStorage.getItem(BIOMETRIC_STORAGE_KEY) === "true";
+    return {
+      available: true,
+      enabled,
+      blocked_by_portable: false,
+      platform: "windows",
+      reason: null,
+    };
+  }
+
+  async enableBiometricUnlock(): Promise<BiometricStatus> {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    localStorage.setItem(BIOMETRIC_STORAGE_KEY, "true");
+    return await this.getBiometricStatus();
+  }
+
+  async disableBiometricUnlock(): Promise<BiometricStatus> {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    localStorage.removeItem(BIOMETRIC_STORAGE_KEY);
+    return await this.getBiometricStatus();
+  }
+
+  async unlockVaultWithBiometric(): Promise<void> {
+    const status = await this.getBiometricStatus();
+    if (!status.enabled) {
+      throw {
+        code: "BIOMETRIC_INVALIDATED",
+        message: "Biometric unlock is not enabled",
+      };
+    }
+    this.isUnlocked = true;
+    sessionStorage.setItem(LOCK_STATE_KEY, "false");
+  }
+
+  async getAndroidAutofillStatus(): Promise<AndroidAutofillStatus> {
+    return { supported: false, enabled: false };
+  }
+
+  async openAndroidAutofillSettings(): Promise<boolean> {
+    return false;
   }
 }
 

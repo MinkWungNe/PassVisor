@@ -5,18 +5,33 @@
 // ============================================================================
 
 import { useCallback, useEffect, useState } from "react";
-import { getVaultStatus, initVault, lockVault, unlockVault } from "../services/tauriApi";
-import { VaultStatus } from "../types";
-import { getErrorMessage } from "../utils/error";
+import {
+  getBiometricStatus,
+  getVaultStatus,
+  initVault,
+  lockVault,
+  unlockVault,
+  unlockVaultWithBiometric,
+} from "../services/tauriApi";
+import {
+  BiometricPromptOptions,
+  BiometricStatus,
+  BiometricUnlockResult,
+  VaultStatus,
+} from "../types";
+import { getErrorCode, getErrorMessage } from "../utils/error";
 
 export interface VaultHookState {
   status: VaultStatus | null;
+  biometricStatus: BiometricStatus | null;
   isLoading: boolean;
   error: string | null;
   initialize: (masterPassword: string) => Promise<boolean>;
   unlock: (masterPassword: string) => Promise<boolean>;
+  unlockWithBiometric: (prompts?: BiometricPromptOptions) => Promise<BiometricUnlockResult>;
   lock: () => Promise<void>;
   refreshStatus: () => Promise<void>;
+  refreshBiometricStatus: () => Promise<void>;
 }
 
 // ----------------------------------------------------------------------------
@@ -31,8 +46,18 @@ export interface VaultHookState {
 // ----------------------------------------------------------------------------
 export function useVault(): VaultHookState {
   const [status, setStatus] = useState<VaultStatus | null>(null);
+  const [biometricStatus, setBiometricStatus] = useState<BiometricStatus | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+
+  const refreshBiometricStatus = useCallback(async () => {
+    try {
+      const bio = await getBiometricStatus();
+      setBiometricStatus(bio);
+    } catch {
+      setBiometricStatus(null);
+    }
+  }, []);
 
   // --------------------------------------------------------------------------
   // Handler: refreshStatus
@@ -43,13 +68,18 @@ export function useVault(): VaultHookState {
       const s = await getVaultStatus();
       setStatus(s);
       setError(null);
+      if (s.is_initialized) {
+        void refreshBiometricStatus();
+      } else {
+        setBiometricStatus(null);
+      }
     } catch (err: unknown) {
       console.error("Failed to query vault status:", err);
       setError(getErrorMessage(err));
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [refreshBiometricStatus]);
 
   useEffect(() => {
     refreshStatus();
@@ -64,13 +94,14 @@ export function useVault(): VaultHookState {
         .then((s) => {
           if (!s.is_unlocked) {
             setStatus((prev) => (prev ? { ...prev, is_unlocked: false } : s));
+            void refreshBiometricStatus();
           }
         })
         .catch(() => {});
     }, 10000);
 
     return () => clearInterval(interval);
-  }, [status?.is_unlocked]);
+  }, [status?.is_unlocked, refreshBiometricStatus]);
 
   // --------------------------------------------------------------------------
   // Handler: initialize
@@ -119,6 +150,32 @@ export function useVault(): VaultHookState {
   );
 
   // --------------------------------------------------------------------------
+  // Handler: unlockWithBiometric
+  // - Prompts OS biometrics / Windows Hello to unwrap stored master key.
+  // --------------------------------------------------------------------------
+  const unlockWithBiometric = useCallback(
+    async (prompts?: BiometricPromptOptions): Promise<BiometricUnlockResult> => {
+      setIsLoading(true);
+      setError(null);
+      try {
+        await unlockVaultWithBiometric(prompts);
+        await refreshStatus();
+        return { ok: true };
+      } catch (err: unknown) {
+        const code = getErrorCode(err);
+        const message = getErrorMessage(err, "Biometric verification failed");
+        if (code === "BIOMETRIC_INVALIDATED") {
+          void refreshBiometricStatus();
+        }
+        return { ok: false, code, message };
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [refreshStatus, refreshBiometricStatus]
+  );
+
+  // --------------------------------------------------------------------------
   // Handler: lock
   // - Flushes active session and reverts UI to lock screen.
   // --------------------------------------------------------------------------
@@ -130,17 +187,21 @@ export function useVault(): VaultHookState {
       console.warn("Vault lock IPC error:", err);
     } finally {
       setStatus((prev) => (prev ? { ...prev, is_unlocked: false } : null));
+      void refreshBiometricStatus();
       setIsLoading(false);
     }
-  }, []);
+  }, [refreshBiometricStatus]);
 
   return {
     status,
+    biometricStatus,
     isLoading,
     error,
     initialize,
     unlock,
+    unlockWithBiometric,
     lock,
     refreshStatus,
+    refreshBiometricStatus,
   };
 }

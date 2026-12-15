@@ -26,7 +26,7 @@ pub fn is_vault_initialized(conn: &Connection) -> Result<bool, DbError> {
     Ok(count > 0)
 }
 
-/// Stores initial vault metadata (salt, verifier token, KDF params, schema).
+/// Stores initial vault metadata (vault_id, salt, verifier token, KDF params, schema).
 pub fn initialize_vault(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -37,12 +37,17 @@ pub fn initialize_vault(
         return Err(DbError::VaultAlreadyInitialized);
     }
 
+    let vault_id = super::backup::generate_uuid_v4();
     let verifier = cipher::encrypt(master_key, VERIFIER_TOKEN_V1)?;
     let now = current_unix_timestamp();
     conn.execute(
-        "INSERT INTO vault_meta (id, salt, verifier, kdf_memory, kdf_iterations, kdf_parallelism, schema_version, created_at)
-         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO vault_meta (
+             id, vault_id, salt, verifier, kdf_memory, kdf_iterations,
+             kdf_parallelism, key_version, schema_version, created_at, updated_at
+         )
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?8)",
         params![
+            vault_id,
             salt.as_slice(),
             verifier,
             params.memory_kib,
@@ -54,6 +59,24 @@ pub fn initialize_vault(
     )?;
 
     Ok(())
+}
+
+/// Retrieves the persistent UUID v4 identifier for this vault.
+pub fn get_vault_id(conn: &Connection) -> Result<String, DbError> {
+    conn.query_row("SELECT vault_id FROM vault_meta WHERE id = 1", [], |row| row.get(0))
+        .optional()?
+        .ok_or(DbError::VaultUninitialized)
+}
+
+/// Retrieves the monotonic master key version stored in vault metadata.
+pub fn get_vault_key_version(conn: &Connection) -> Result<i64, DbError> {
+    conn.query_row(
+        "SELECT key_version FROM vault_meta WHERE id = 1",
+        [],
+        |row| row.get(0),
+    )
+    .optional()?
+    .ok_or(DbError::VaultUninitialized)
 }
 
 /// Retrieves the 16-byte KDF salt from vault metadata.
@@ -110,7 +133,8 @@ pub fn verify_master_key(conn: &Connection, candidate_key: &[u8; 32]) -> Result<
     }
 }
 
-/// Atomically re-encrypts vault_meta verifier and every encrypted entry under a new key.
+/// Atomically re-encrypts vault_meta verifier and every non-purged entry under a new key,
+/// bumps vault key_version, and revokes any outdated key_slots within the same transaction.
 /// Rolls back automatically if any entry fails decryption, encryption, or update.
 pub fn rotate_master_key(
     conn: &Connection,
@@ -126,7 +150,7 @@ pub fn rotate_master_key(
     }
 
     let encrypted_rows: Vec<(String, Vec<u8>)> = {
-        let mut stmt = tx.prepare("SELECT id, encrypted_data FROM entries")?;
+        let mut stmt = tx.prepare("SELECT id, encrypted_data FROM entries WHERE purged_at IS NULL")?;
         let rows = stmt.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
         })?;
@@ -141,23 +165,36 @@ pub fn rotate_master_key(
         let plaintext: Zeroizing<Vec<u8>> = cipher::decrypt(old_key, &encrypted_data)?;
         let reencrypted = cipher::encrypt(new_key, &plaintext)?;
         tx.execute(
-            "UPDATE entries SET encrypted_data = ?1 WHERE id = ?2",
+            "UPDATE entries SET encrypted_data = ?1, sync_dirty = 1 WHERE id = ?2",
             params![reencrypted, id],
         )?;
     }
 
+    let now = current_unix_timestamp();
     let new_verifier = cipher::encrypt(new_key, VERIFIER_TOKEN_V1)?;
     tx.execute(
         "UPDATE vault_meta
-         SET salt = ?1, verifier = ?2, kdf_memory = ?3, kdf_iterations = ?4, kdf_parallelism = ?5
+         SET salt = ?1, verifier = ?2, kdf_memory = ?3, kdf_iterations = ?4, kdf_parallelism = ?5,
+             key_version = key_version + 1, updated_at = ?6
          WHERE id = 1",
         params![
             new_salt.as_slice(),
             new_verifier,
             new_params.memory_kib,
             new_params.iterations,
-            new_params.parallelism
+            new_params.parallelism,
+            now
         ],
+    )?;
+
+    let new_key_version: i64 = tx.query_row(
+        "SELECT key_version FROM vault_meta WHERE id = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    tx.execute(
+        "DELETE FROM key_slots WHERE key_version < ?1",
+        params![new_key_version],
     )?;
 
     tx.commit()?;

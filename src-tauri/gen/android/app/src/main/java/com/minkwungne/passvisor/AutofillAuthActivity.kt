@@ -1,0 +1,426 @@
+package com.minkwungne.passvisor
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.PersistableBundle
+import android.service.autofill.Dataset
+import android.view.View
+import android.view.WindowManager
+import android.view.autofill.AutofillId
+import android.view.autofill.AutofillManager
+import android.view.autofill.AutofillValue
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.RemoteViews
+import android.widget.TextView
+import android.widget.Toast
+import androidx.annotation.RequiresApi
+import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.Executors
+
+@RequiresApi(Build.VERSION_CODES.O)
+class AutofillAuthActivity : AppCompatActivity() {
+  companion object {
+    const val EXTRA_USERNAME_ID = "com.minkwungne.passvisor.EXTRA_USERNAME_ID"
+    const val EXTRA_PASSWORD_ID = "com.minkwungne.passvisor.EXTRA_PASSWORD_ID"
+    const val EXTRA_WEB_DOMAIN = "com.minkwungne.passvisor.EXTRA_WEB_DOMAIN"
+    const val EXTRA_WEB_SCHEME = "com.minkwungne.passvisor.EXTRA_WEB_SCHEME"
+    const val EXTRA_PACKAGE_NAME = "com.minkwungne.passvisor.EXTRA_PACKAGE_NAME"
+  }
+
+  private data class CredentialCandidate(
+    val title: String,
+    val username: String,
+    val password: String,
+    val totpCode: String?,
+    val matchReason: String
+  )
+
+  private val worker = Executors.newSingleThreadExecutor()
+  private var usernameId: AutofillId? = null
+  private var passwordId: AutofillId? = null
+  private var webDomain: String? = null
+  private var webScheme: String? = null
+  private var packageNameTarget: String? = null
+  private lateinit var dbPath: String
+
+  private var unlockedRawKey: ByteArray? = null
+  private var biometricPromptTriggered = false
+
+  private lateinit var targetSubtitleView: TextView
+  private lateinit var errorView: TextView
+  private lateinit var loadingBar: ProgressBar
+  private lateinit var authContainer: LinearLayout
+  private lateinit var passwordInput: EditText
+  private lateinit var unlockPasswordBtn: Button
+  private lateinit var biometricBtn: Button
+  private lateinit var resultsContainer: LinearLayout
+  private lateinit var searchInput: EditText
+  private lateinit var searchBtn: Button
+  private lateinit var emptyResultsView: TextView
+  private lateinit var candidatesList: LinearLayout
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    setContentView(R.layout.activity_autofill_auth)
+
+    usernameId = readAutofillIdExtra(EXTRA_USERNAME_ID)
+    passwordId = readAutofillIdExtra(EXTRA_PASSWORD_ID)
+    webDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN)
+    webScheme = intent.getStringExtra(EXTRA_WEB_SCHEME)
+    packageNameTarget = intent.getStringExtra(EXTRA_PACKAGE_NAME)
+    dbPath = AutofillNativeBridge.resolveVaultDbPath(applicationContext)
+
+    targetSubtitleView = findViewById(R.id.autofill_target_subtitle)
+    errorView = findViewById(R.id.autofill_error_text)
+    loadingBar = findViewById(R.id.autofill_loading)
+    authContainer = findViewById(R.id.autofill_auth_container)
+    passwordInput = findViewById(R.id.autofill_master_password)
+    unlockPasswordBtn = findViewById(R.id.autofill_unlock_password_btn)
+    biometricBtn = findViewById(R.id.autofill_biometric_btn)
+    resultsContainer = findViewById(R.id.autofill_results_container)
+    searchInput = findViewById(R.id.autofill_search_input)
+    searchBtn = findViewById(R.id.autofill_search_btn)
+    emptyResultsView = findViewById(R.id.autofill_empty_results)
+    candidatesList = findViewById(R.id.autofill_candidates_list)
+
+    targetSubtitleView.text = webDomain ?: packageNameTarget ?: getString(R.string.app_name)
+
+    findViewById<Button>(R.id.autofill_cancel_btn).setOnClickListener {
+      setResult(Activity.RESULT_CANCELED)
+      finish()
+    }
+
+    unlockPasswordBtn.setOnClickListener { submitMasterPassword() }
+    biometricBtn.setOnClickListener { tryBiometricUnlock() }
+    searchBtn.setOnClickListener { runManualSearch() }
+
+    checkBiometricAvailabilityAndPrompt()
+  }
+
+  override fun onDestroy() {
+    wipeKeyMemory()
+    worker.shutdownNow()
+    super.onDestroy()
+  }
+
+  private fun wipeKeyMemory() {
+    unlockedRawKey?.fill(0)
+    unlockedRawKey = null
+  }
+
+  @Suppress("DEPRECATION")
+  private fun readAutofillIdExtra(key: String): AutofillId? {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      intent.getParcelableExtra(key, AutofillId::class.java)
+    } else {
+      intent.getParcelableExtra(key)
+    }
+  }
+
+  private fun checkBiometricAvailabilityAndPrompt() {
+    val bioAvailable =
+      BiometricVaultManager.checkAvailability(applicationContext) == BiometricManager.BIOMETRIC_SUCCESS
+    if (!bioAvailable) {
+      biometricBtn.visibility = View.GONE
+      return
+    }
+
+    worker.execute {
+      val slotJson = AutofillNativeBridge.getBiometricSlotInfo(dbPath)
+      val slotObj = try {
+        JSONObject(slotJson)
+      } catch (_: Throwable) {
+        null
+      }
+      val hasSlot = slotObj?.optBoolean("ok", false) == true
+      runOnUiThread {
+        biometricBtn.visibility = if (hasSlot) View.VISIBLE else View.GONE
+        if (hasSlot && !biometricPromptTriggered) {
+          biometricPromptTriggered = true
+          tryBiometricUnlock()
+        }
+      }
+    }
+  }
+
+  private fun tryBiometricUnlock() {
+    setBusy(true)
+    showError(null)
+    worker.execute {
+      try {
+        val slotJson = AutofillNativeBridge.getBiometricSlotInfo(dbPath)
+        val slotObj = JSONObject(slotJson)
+        if (!slotObj.optBoolean("ok", false)) {
+          runOnUiThread {
+            setBusy(false)
+            biometricBtn.visibility = View.GONE
+          }
+          return@execute
+        }
+
+        val keyAlias = slotObj.getString("key_alias")
+        val wrappedHex = slotObj.getString("wrapped_key_hex")
+        val wrappedBytes = decodeHex(wrappedHex)
+
+        val res = BiometricVaultManager.unwrapMasterKeyForActivity(
+          this,
+          keyAlias,
+          wrappedBytes,
+          getString(R.string.autofill_bio_title),
+          webDomain ?: packageNameTarget ?: getString(R.string.autofill_bio_subtitle),
+          getString(R.string.autofill_use_password)
+        )
+
+        if (res.status != "OK" || res.data == null) {
+          runOnUiThread {
+            setBusy(false)
+            if (res.status == "INVALIDATED") {
+              biometricBtn.visibility = View.GONE
+              showError(getString(R.string.autofill_err_bio_invalidated))
+            }
+          }
+          return@execute
+        }
+
+        val rawKey = res.data.copyOf()
+        res.data.fill(0)
+
+        val queryJson = AutofillNativeBridge.queryMatchesWithRawKey(
+          dbPath,
+          rawKey.copyOf(),
+          webDomain,
+          webScheme,
+          packageNameTarget,
+          null
+        )
+
+        runOnUiThread {
+          setBusy(false)
+          unlockedRawKey = rawKey
+          handleQueryResponse(queryJson)
+        }
+      } catch (_: Throwable) {
+        runOnUiThread {
+          setBusy(false)
+          showError(getString(R.string.autofill_err_generic))
+        }
+      }
+    }
+  }
+
+  private fun submitMasterPassword() {
+    val pwd = passwordInput.text?.toString() ?: ""
+    passwordInput.text?.clear()
+    if (pwd.isEmpty()) {
+      showError(getString(R.string.autofill_err_empty_pwd))
+      return
+    }
+
+    setBusy(true)
+    showError(null)
+    worker.execute {
+      val queryJson = AutofillNativeBridge.queryMatchesWithPassword(
+        dbPath,
+        pwd,
+        webDomain,
+        webScheme,
+        packageNameTarget,
+        null
+      )
+      runOnUiThread {
+        setBusy(false)
+        handleQueryResponse(queryJson)
+      }
+    }
+  }
+
+  private fun runManualSearch() {
+    val key = unlockedRawKey
+    val query = searchInput.text?.toString()?.trim() ?: ""
+    if (key == null) {
+      return
+    }
+    setBusy(true)
+    worker.execute {
+      val queryJson = AutofillNativeBridge.queryMatchesWithRawKey(
+        dbPath,
+        key.copyOf(),
+        webDomain,
+        webScheme,
+        packageNameTarget,
+        query
+      )
+      runOnUiThread {
+        setBusy(false)
+        handleQueryResponse(queryJson)
+      }
+    }
+  }
+
+  private fun handleQueryResponse(rawJson: String) {
+    val obj = try {
+      JSONObject(rawJson)
+    } catch (_: Throwable) {
+      showError(getString(R.string.autofill_err_generic))
+      return
+    }
+
+    if (!obj.optBoolean("ok", false)) {
+      val code = obj.optString("code", "ERROR")
+      when (code) {
+        "INVALID_PASSWORD" -> showError(getString(R.string.autofill_err_wrong_pwd))
+        "INVALID_KEY" -> {
+          wipeKeyMemory()
+          biometricBtn.visibility = View.GONE
+          showError(getString(R.string.autofill_err_bio_invalidated))
+        }
+        else -> showError(getString(R.string.autofill_err_generic))
+      }
+      return
+    }
+
+    authContainer.visibility = View.GONE
+    resultsContainer.visibility = View.VISIBLE
+    if (unlockedRawKey != null) {
+      searchInput.visibility = View.VISIBLE
+      searchBtn.visibility = View.VISIBLE
+    } else {
+      searchInput.visibility = View.GONE
+      searchBtn.visibility = View.GONE
+    }
+
+    val arr = obj.optJSONArray("items") ?: JSONArray()
+    val items = ArrayList<CredentialCandidate>(arr.length())
+    for (i in 0 until arr.length()) {
+      val item = arr.getJSONObject(i)
+      items.add(
+        CredentialCandidate(
+          title = item.optString("title", ""),
+          username = item.optString("username", ""),
+          password = item.optString("password", ""),
+          totpCode = if (item.isNull("totp_code")) null else item.optString("totp_code"),
+          matchReason = item.optString("match_reason", "domain")
+        )
+      )
+    }
+    renderCandidates(items)
+  }
+
+  private fun renderCandidates(items: List<CredentialCandidate>) {
+    candidatesList.removeAllViews()
+    if (items.isEmpty()) {
+      emptyResultsView.visibility = View.VISIBLE
+      return
+    }
+    emptyResultsView.visibility = View.GONE
+
+    for (item in items) {
+      val rowView = layoutInflater.inflate(R.layout.autofill_item, candidatesList, false)
+      rowView.findViewById<TextView>(R.id.autofill_item_title).text = item.title
+      val subtitle = if (!item.totpCode.isNullOrEmpty()) {
+        "${item.username} • 2FA"
+      } else {
+        item.username.ifBlank { getString(R.string.app_name) }
+      }
+      rowView.findViewById<TextView>(R.id.autofill_item_subtitle).text = subtitle
+      rowView.setOnClickListener { returnSelectedDataset(item) }
+      candidatesList.addView(rowView)
+    }
+  }
+
+  private fun returnSelectedDataset(item: CredentialCandidate) {
+    val presentation = RemoteViews(packageName, R.layout.autofill_item).apply {
+      setTextViewText(R.id.autofill_item_title, item.title)
+      setTextViewText(R.id.autofill_item_subtitle, item.username)
+    }
+
+    val builder = Dataset.Builder()
+    var hasField = false
+    usernameId?.let { id ->
+      if (item.username.isNotEmpty()) {
+        builder.setValue(id, AutofillValue.forText(item.username), presentation)
+        hasField = true
+      }
+    }
+    passwordId?.let { id ->
+      if (item.password.isNotEmpty()) {
+        builder.setValue(id, AutofillValue.forText(item.password), presentation)
+        hasField = true
+      }
+    }
+
+    if (!hasField) {
+      setResult(Activity.RESULT_CANCELED)
+      finish()
+      return
+    }
+
+    if (!item.totpCode.isNullOrEmpty()) {
+      copyTotpToClipboard(item.totpCode)
+    }
+
+    wipeKeyMemory()
+    val reply = Intent().apply {
+      putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, builder.build())
+    }
+    setResult(Activity.RESULT_OK, reply)
+    finish()
+  }
+
+  private fun copyTotpToClipboard(code: String) {
+    try {
+      val clipboard = getSystemService(ClipboardManager::class.java) ?: return
+      val clip = ClipData.newPlainText("PassVisor 2FA", code).apply {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+          description.extras = PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+          }
+        }
+      }
+      clipboard.setPrimaryClip(clip)
+      Toast.makeText(this, getString(R.string.autofill_totp_copied), Toast.LENGTH_SHORT).show()
+    } catch (_: Throwable) {
+      // Clipboard access is best-effort during Autofill return
+    }
+  }
+
+  private fun setBusy(busy: Boolean) {
+    loadingBar.visibility = if (busy) View.VISIBLE else View.GONE
+    unlockPasswordBtn.isEnabled = !busy
+    biometricBtn.isEnabled = !busy
+    searchBtn.isEnabled = !busy
+  }
+
+  private fun showError(msg: String?) {
+    if (msg.isNullOrBlank()) {
+      errorView.visibility = View.GONE
+      errorView.text = ""
+    } else {
+      errorView.visibility = View.VISIBLE
+      errorView.text = msg
+    }
+  }
+
+  private fun decodeHex(hex: String): ByteArray {
+    val clean = hex.trim()
+    val out = ByteArray(clean.length / 2)
+    var i = 0
+    while (i < out.size) {
+      val idx = i * 2
+      out[i] = clean.substring(idx, idx + 2).toInt(16).toByte()
+      i++
+    }
+    return out
+  }
+}

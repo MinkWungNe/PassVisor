@@ -6,12 +6,17 @@ import { VaultEntry, VaultEntryHeader } from "../types";
 
 vi.mock("../services/tauriApi", () => ({
   listEntryHeaders: vi.fn(),
+  listTrashedEntries: vi.fn(),
   listCategories: vi.fn(),
   searchEntryHeaders: vi.fn(),
   getEntry: vi.fn(),
   createEntry: vi.fn(),
   updateEntry: vi.fn(),
   deleteEntry: vi.fn(),
+  softDeleteEntry: vi.fn(),
+  restoreEntry: vi.fn(),
+  purgeEntry: vi.fn(),
+  emptyTrash: vi.fn(),
   toggleFavorite: vi.fn(),
   createCategory: vi.fn(),
   deleteCategory: vi.fn(),
@@ -26,10 +31,15 @@ describe("useEntries", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.mocked(tauriApi.listEntryHeaders).mockResolvedValue(sampleHeaders);
+    vi.mocked(tauriApi.listTrashedEntries).mockResolvedValue([]);
     vi.mocked(tauriApi.listCategories).mockResolvedValue([
       { id: "bank", name: "Bank", created_at: 1000 },
     ]);
     vi.mocked(tauriApi.searchEntryHeaders).mockResolvedValue([sampleHeaders[0]]);
+    vi.mocked(tauriApi.softDeleteEntry).mockResolvedValue(true);
+    vi.mocked(tauriApi.restoreEntry).mockResolvedValue(true);
+    vi.mocked(tauriApi.purgeEntry).mockResolvedValue(true);
+    vi.mocked(tauriApi.emptyTrash).mockResolvedValue(1);
     vi.mocked(tauriApi.toggleFavorite).mockResolvedValue(true);
     vi.mocked(tauriApi.deleteCategory).mockResolvedValue(true);
   });
@@ -185,5 +195,50 @@ describe("useEntries", () => {
 
     expect(result.current.selectedCategory).toBe("all");
     expect(result.current.selectedEntry?.category).toBe("note");
+  });
+
+  it("supports Trash view filtering, soft delete, restore, purge, and emptyTrash", async () => {
+    const trashedHeader: VaultEntryHeader = {
+      id: "t-1",
+      title: "Old Dropbox",
+      category: "login",
+      is_favorite: false,
+      updated_at: 300,
+      deleted_at: 1700000000,
+    };
+    vi.mocked(tauriApi.listTrashedEntries).mockResolvedValue([trashedHeader]);
+
+    const { result } = renderHook(() => useEntries(true));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(result.current.counts.trash).toBe(1);
+    expect(result.current.isTrashView).toBe(false);
+
+    act(() => {
+      result.current.setSelectedCategory("trash");
+    });
+    expect(result.current.isTrashView).toBe(true);
+    expect(result.current.headers).toEqual([trashedHeader]);
+
+    act(() => {
+      result.current.setSearchQuery("dropbox");
+    });
+    expect(result.current.headers).toHaveLength(1);
+
+    await act(async () => {
+      await result.current.removeEntry("e1");
+    });
+    expect(tauriApi.softDeleteEntry).toHaveBeenCalledWith("e1");
+
+    await act(async () => {
+      await result.current.restoreTrashedEntry("t-1");
+      await result.current.purgeTrashedEntry("t-1");
+      await result.current.emptyAllTrash();
+    });
+    expect(tauriApi.restoreEntry).toHaveBeenCalledWith("t-1");
+    expect(tauriApi.purgeEntry).toHaveBeenCalledWith("t-1");
+    expect(tauriApi.emptyTrash).toHaveBeenCalledTimes(1);
   });
 });

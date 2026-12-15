@@ -5,6 +5,7 @@
 // ============================================================================
 
 pub mod cipher;
+pub mod health;
 pub mod kdf;
 pub mod totp;
 
@@ -32,6 +33,10 @@ pub enum CryptoError {
 }
 
 pub use cipher::{decrypt, encrypt, CIPHER_VERSION_V1, MIN_PAYLOAD_LENGTH, NONCE_LENGTH};
+pub use health::{
+    calculate_password_entropy, parse_hibp_range_count, sha1_hex_split, EphemeralReuseHasher,
+    WEAK_PASSWORD_ENTROPY_THRESHOLD,
+};
 pub use kdf::{
     derive_key, derive_key_with_params, generate_salt, KdfParams, 
     ARGON2_ITERATIONS, ARGON2_MEMORY_KIB, ARGON2_PARALLELISM, KEY_LENGTH,
@@ -239,5 +244,44 @@ mod tests {
             parse_totp_input("INVALID!189"),
             Err(CryptoError::InvalidTotpInput(_))
         ));
+    }
+
+    #[test]
+    fn test_password_entropy_ephemeral_hasher_and_hibp_helpers() {
+        assert_eq!(calculate_password_entropy(""), 0);
+        assert!(calculate_password_entropy("abc") < WEAK_PASSWORD_ENTROPY_THRESHOLD);
+        assert!(calculate_password_entropy("V3ry$tr0ngP@ssword!2026") >= 80);
+
+        let hasher_a = EphemeralReuseHasher::new();
+        let hasher_b = EphemeralReuseHasher::new();
+        assert_eq!(
+            hasher_a.fingerprint("SamePassword!1"),
+            hasher_a.fingerprint("SamePassword!1")
+        );
+        assert_ne!(
+            hasher_a.fingerprint("SamePassword!1"),
+            hasher_a.fingerprint("OtherPassword!2")
+        );
+        // Ephemeral CSPRNG key differs per audit run
+        assert_ne!(
+            hasher_a.fingerprint("SamePassword!1"),
+            hasher_b.fingerprint("SamePassword!1")
+        );
+
+        // Known SHA-1 vector for "password" -> 5BAA61E4C9B93F3F0682250B6CF8331B7EE68FD8
+        let (prefix, suffix) = sha1_hex_split("password");
+        assert_eq!(prefix, "5BAA6");
+        assert_eq!(&*suffix, "1E4C9B93F3F0682250B6CF8331B7EE68FD8");
+
+        let sample_hibp = "00000000000000000000000000000000000:0\r\n1E4C9B93F3F0682250B6CF8331B7EE68FD8:3861493\r\n";
+        assert_eq!(parse_hibp_range_count(sample_hibp, &suffix), 3_861_493);
+        assert_eq!(
+            parse_hibp_range_count(sample_hibp, "00000000000000000000000000000000000"),
+            0
+        );
+        assert_eq!(
+            parse_hibp_range_count(sample_hibp, "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"),
+            0
+        );
     }
 }

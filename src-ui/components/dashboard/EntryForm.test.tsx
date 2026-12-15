@@ -279,4 +279,49 @@ describe("EntryForm", () => {
     expect((screen.getByDisplayValue("alex@corp.io") as HTMLInputElement).value).toBe("alex@corp.io");
     expect((screen.getByDisplayValue("JBSWY3DPEHPK3PXP") as HTMLInputElement).value).toBe("JBSWY3DPEHPK3PXP");
   });
+
+  it("validates, adds, removes, and saves linked android_packages for logins", async () => {
+    const onSave = vi.fn(async () => true);
+    render(
+      <EntryForm
+        initialEntry={null}
+        onSave={onSave}
+        onCancel={vi.fn()}
+        onOpenGeneratorForField={vi.fn()}
+      />
+    );
+
+    const titleInput = screen.getByPlaceholderText(/Google Account/i);
+    fireEvent.change(titleInput, { target: { value: "GitHub App" } });
+
+    const pkgInput = screen.getByPlaceholderText("e.g. com.github.android") as HTMLInputElement;
+    const addBtn = screen.getByRole("button", { name: "Add App" });
+
+    // Rejects invalid package ID
+    fireEvent.change(pkgInput, { target: { value: "invalidpkg" } });
+    fireEvent.click(addBtn);
+    expect(screen.getByText(/Enter a valid Android package ID/i)).toBeTruthy();
+
+    // Adds valid normalized package ID
+    fireEvent.change(pkgInput, { target: { value: "  Com.GitHub.Android  " } });
+    fireEvent.click(addBtn);
+    expect(screen.getByText("com.github.android")).toBeTruthy();
+    expect(pkgInput.value).toBe("");
+
+    // Rejects duplicate
+    fireEvent.change(pkgInput, { target: { value: "com.github.android" } });
+    fireEvent.click(addBtn);
+    expect(screen.getByText(/already linked/i)).toBeTruthy();
+
+    // Add second package then remove the first
+    fireEvent.change(pkgInput, { target: { value: "com.github.enterprise" } });
+    fireEvent.click(addBtn);
+    fireEvent.click(screen.getByRole("button", { name: "Remove linked app com.github.android" }));
+    expect(screen.queryByText("com.github.android")).toBeNull();
+
+    fireEvent.submit(titleInput.closest("form")!);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const saved = (onSave.mock.calls[0] as unknown[])[0] as VaultEntry;
+    expect(saved.android_packages).toEqual(["com.github.enterprise"]);
+  });
 });

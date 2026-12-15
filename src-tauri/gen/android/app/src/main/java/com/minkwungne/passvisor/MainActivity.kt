@@ -56,6 +56,7 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    BiometricVaultManager.attachActivity(this)
     if (resources.configuration.smallestScreenWidthDp < 600) {
       requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     }
@@ -115,5 +116,15 @@ class MainActivity : TauriActivity() {
         }
       }
     })
+  }
+
+  override fun onResume() {
+    super.onResume()
+    BiometricVaultManager.attachActivity(this)
+  }
+
+  override fun onDestroy() {
+    BiometricVaultManager.detachActivity(this)
+    super.onDestroy()
   }
 }

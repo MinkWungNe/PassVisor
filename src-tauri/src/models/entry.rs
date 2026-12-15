@@ -7,6 +7,12 @@
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
+pub const PAYLOAD_VERSION_V1: u32 = 1;
+
+fn default_payload_version() -> u32 {
+    PAYLOAD_VERSION_V1
+}
+
 /// Supported field types for customizable vault cards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Zeroize)]
 #[serde(rename_all = "lowercase")]
@@ -50,15 +56,65 @@ impl std::fmt::Debug for CustomField {
     }
 }
 
+/// Historical password snapshot stored inside the encrypted vault payload.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct PasswordHistoryItem {
+    #[zeroize(skip)]
+    pub field_label: String,
+
+    pub value: String,
+
+    #[zeroize(skip)]
+    pub changed_at: i64,
+}
+
+impl std::fmt::Debug for PasswordHistoryItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordHistoryItem")
+            .field("field_label", &self.field_label)
+            .field("value", &"[REDACTED]")
+            .field("changed_at", &self.changed_at)
+            .finish()
+    }
+}
+
 /// Encrypted payload containing all dynamic fields and notes of a card.
-#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop, Default)]
+#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct VaultItemPayload {
+    #[zeroize(skip)]
+    #[serde(default = "default_payload_version")]
+    pub payload_version: u32,
+
     pub fields: Vec<CustomField>,
     pub notes: Option<String>,
+
+    #[serde(default)]
+    pub password_history: Vec<PasswordHistoryItem>,
+
+    #[zeroize(skip)]
+    #[serde(default)]
+    pub password_updated_at: Option<i64>,
+
+    #[zeroize(skip)]
+    #[serde(default)]
+    pub android_packages: Vec<String>,
+}
+
+impl Default for VaultItemPayload {
+    fn default() -> Self {
+        Self {
+            payload_version: PAYLOAD_VERSION_V1,
+            fields: Vec::new(),
+            notes: None,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
+        }
+    }
 }
 
 /// In-memory representation of a decrypted vault entry.
-#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct VaultEntry {
     #[zeroize(skip)]
     pub id: String,
@@ -66,7 +122,7 @@ pub struct VaultEntry {
     pub title: String,
 
     #[zeroize(skip)]
-    pub category: String, // "login", "card", "note", "custom"
+    pub category: String, // "login", "card", "note", "totp", or custom category display name
 
     #[zeroize(skip)]
     pub is_favorite: bool,
@@ -76,6 +132,17 @@ pub struct VaultEntry {
 
     // Optional overall notes for the card
     pub notes: Option<String>,
+
+    #[serde(default)]
+    pub password_history: Vec<PasswordHistoryItem>,
+
+    #[zeroize(skip)]
+    #[serde(default)]
+    pub password_updated_at: Option<i64>,
+
+    #[zeroize(skip)]
+    #[serde(default)]
+    pub android_packages: Vec<String>,
 
     #[zeroize(skip)]
     pub created_at: i64, // UTC Unix timestamp in seconds
@@ -93,6 +160,9 @@ impl std::fmt::Debug for VaultEntry {
             .field("is_favorite", &self.is_favorite)
             .field("fields_count", &self.fields.len())
             .field("has_notes", &self.notes.is_some())
+            .field("password_history_count", &self.password_history.len())
+            .field("password_updated_at", &self.password_updated_at)
+            .field("android_packages_count", &self.android_packages.len())
             .field("created_at", &self.created_at)
             .field("updated_at", &self.updated_at)
             .finish()
@@ -107,6 +177,8 @@ pub struct VaultEntryHeader {
     pub category: String,
     pub is_favorite: bool,
     pub updated_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<i64>,
 }
 
 /// Application vault lifecycle and unlock state.
@@ -122,4 +194,6 @@ pub struct CustomCategory {
     pub id: String,
     pub name: String,
     pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
 }

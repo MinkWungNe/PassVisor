@@ -1,0 +1,50 @@
+// ============================================================================
+// File: health.rs
+// Description: Tauri IPC handlers for offline Vault Health audit and strict
+//              opt-in HaveIBeenPwned k-Anonymity breach checking.
+// ============================================================================
+
+use std::sync::Arc;
+use tauri::State;
+
+use crate::db::{self, BreachCheckReport, VaultHealthReport};
+use super::error::CommandError;
+use super::state::AppState;
+
+/// Offloads offline streaming Vault Health audit onto a blocking worker thread.
+pub async fn exec_analyze_vault_health(state: &AppState) -> Result<VaultHealthReport, CommandError> {
+    let key = state.get_active_session_key()?;
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        Ok::<_, CommandError>(db::analyze_vault_health(&conn, &key)?)
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn analyze_vault_health(state: State<'_, AppState>) -> Result<VaultHealthReport, CommandError> {
+    exec_analyze_vault_health(&state).await
+}
+
+/// Offloads strict opt-in HaveIBeenPwned k-Anonymity check onto a blocking worker thread.
+pub async fn exec_check_vault_breaches(state: &AppState) -> Result<BreachCheckReport, CommandError> {
+    let key = state.get_active_session_key()?;
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        Ok::<_, CommandError>(db::check_vault_breaches(&conn, &key)?)
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn check_vault_breaches(state: State<'_, AppState>) -> Result<BreachCheckReport, CommandError> {
+    exec_check_vault_breaches(&state).await
+}

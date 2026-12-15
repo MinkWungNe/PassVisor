@@ -5,16 +5,20 @@
 // ============================================================================
 
 import React, { useState } from "react";
-import { Unlock } from "lucide-react";
+import { Fingerprint, Unlock } from "lucide-react";
 import { Button } from "../common/Button";
 import { Input } from "../common/Input";
 import { useI18n } from "../../i18n";
+import { BiometricPlatform, BiometricPromptOptions, BiometricUnlockResult } from "../../types";
 import logoBlack from "../../../assets/brand/PassVisor_Logo-Detail-Black.svg";
 import logoWhite from "../../../assets/brand/PassVisor_Logo-Detail-White.svg";
 
 export interface LockScreenProps {
   onUnlock: (masterPassword: string) => Promise<boolean>;
   isLoading: boolean;
+  onBiometricUnlock?: (prompts?: BiometricPromptOptions) => Promise<BiometricUnlockResult>;
+  biometricAvailable?: boolean;
+  biometricPlatform?: BiometricPlatform;
 }
 
 // ----------------------------------------------------------------------------
@@ -28,12 +32,26 @@ export interface LockScreenProps {
 // Return:
 //   - JSX.Element: Rendered unlock view.
 // ----------------------------------------------------------------------------
-export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock, isLoading }) => {
+export const LockScreen: React.FC<LockScreenProps> = ({
+  onUnlock,
+  isLoading,
+  onBiometricUnlock,
+  biometricAvailable = false,
+  biometricPlatform = "unsupported",
+}) => {
   const { t } = useI18n();
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [isBioPending, setIsBioPending] = useState(false);
 
   const [isShaking, setIsShaking] = useState(false);
+
+  const biometricButtonLabel =
+    biometricPlatform === "windows"
+      ? t("lock.biometricBtnWindows")
+      : biometricPlatform === "android"
+      ? t("lock.biometricBtnAndroid")
+      : t("lock.biometricBtnGeneric");
 
   // --------------------------------------------------------------------------
   // Handler: handleSubmit (Zero-Retention Security Enforced)
@@ -60,6 +78,36 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock, isLoading }) =
       setError(t("lock.errInvalid"));
       setIsShaking(true);
       setTimeout(() => setIsShaking(false), 500);
+    }
+  };
+
+  // --------------------------------------------------------------------------
+  // Handler: handleBiometricUnlock
+  // - Launches native OS biometric prompt and falls back gracefully on cancel
+  //   or enrollment invalidation.
+  // --------------------------------------------------------------------------
+  const handleBiometricUnlock = async () => {
+    if (!onBiometricUnlock || isBioPending || isLoading) return;
+    setError(null);
+    setIsBioPending(true);
+    try {
+      const result = await onBiometricUnlock({
+        promptTitle: t("lock.biometricPromptTitle"),
+        promptSubtitle: t("lock.biometricPromptSubtitle"),
+        promptCancel: t("lock.biometricPromptCancel"),
+      });
+      if (!result.ok) {
+        if (result.code === "BIOMETRIC_CANCELLED") {
+          return;
+        }
+        if (result.code === "BIOMETRIC_INVALIDATED") {
+          setError(t("lock.biometricInvalidated"));
+          return;
+        }
+        setError(t("lock.biometricFailed"));
+      }
+    } finally {
+      setIsBioPending(false);
     }
   };
 
@@ -103,13 +151,13 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock, isLoading }) =
             }}
             placeholder="••••••••••••"
             autoFocus
-            disabled={isLoading}
+            disabled={isLoading || isBioPending}
           />
 
-          {/* Reserved Error Slot - Keeps Height Completely Stable */}
-          <div className="h-6 flex items-center justify-center text-center my-1 select-none">
+          {/* Reserved Error Slot - Keeps Height Stable */}
+          <div className="min-h-6 flex items-center justify-center text-center my-1.5 px-1 select-none">
             {error && (
-              <span className="text-xs font-medium text-rose-600 dark:text-rose-400 animate-in fade-in duration-150">
+              <span className="text-xs font-medium text-rose-600 dark:text-rose-400 animate-in fade-in duration-150 leading-snug">
                 {error}
               </span>
             )}
@@ -119,7 +167,8 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock, isLoading }) =
             type="submit"
             variant="primary"
             size="lg"
-            isLoading={isLoading}
+            isLoading={isLoading && !isBioPending}
+            disabled={isBioPending}
             className={`w-full transition-all duration-200 ${
               isShaking
                 ? "animate-shake !bg-rose-600 !text-white !border-rose-500 shadow-rose-900/50"
@@ -129,6 +178,30 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock, isLoading }) =
             <Unlock size={16} />
             <span>{t("lock.submit")}</span>
           </Button>
+
+          {biometricAvailable && onBiometricUnlock && (
+            <div className="mt-4 flex flex-col gap-3">
+              <div className="flex items-center gap-3">
+                <div className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />
+                <span className="text-[11px] uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                  {t("lock.orDivider")}
+                </span>
+                <div className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="lg"
+                isLoading={isBioPending}
+                disabled={isLoading && !isBioPending}
+                onClick={() => void handleBiometricUnlock()}
+                className="w-full"
+              >
+                <Fingerprint size={16} />
+                <span>{biometricButtonLabel}</span>
+              </Button>
+            </div>
+          )}
         </form>
       </div>
     </div>

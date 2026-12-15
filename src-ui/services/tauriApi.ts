@@ -6,7 +6,11 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import {
+  AndroidAutofillStatus,
   BackupPreview,
+  BiometricPromptOptions,
+  BiometricStatus,
+  BreachCheckReport,
   ConflictMode,
   CustomCategory,
   ImportResult,
@@ -17,6 +21,7 @@ import {
   TotpItemSummary,
   VaultEntry,
   VaultEntryHeader,
+  VaultHealthReport,
   VaultStatus,
 } from "../types";
 
@@ -107,6 +112,41 @@ export async function deleteEntry(id: string): Promise<boolean> {
     return await (await getMockVaultService()).deleteEntry(id);
   }
   return await invoke<boolean>("delete_entry", { id });
+}
+
+export async function softDeleteEntry(id: string): Promise<boolean> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).softDeleteEntry(id);
+  }
+  return await invoke<boolean>("soft_delete_entry", { id });
+}
+
+export async function listTrashedEntries(): Promise<VaultEntryHeader[]> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).listTrashedEntries();
+  }
+  return await invoke<VaultEntryHeader[]>("list_trashed_entries");
+}
+
+export async function restoreEntry(id: string): Promise<boolean> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).restoreEntry(id);
+  }
+  return await invoke<boolean>("restore_entry", { id });
+}
+
+export async function purgeEntry(id: string): Promise<boolean> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).purgeEntry(id);
+  }
+  return await invoke<boolean>("purge_entry", { id });
+}
+
+export async function emptyTrash(): Promise<number> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).emptyTrash();
+  }
+  return await invoke<number>("empty_trash");
 }
 
 export async function toggleFavorite(id: string): Promise<boolean> {
@@ -278,4 +318,72 @@ export async function linkTotpToEntry(
     return await (await getMockVaultService()).linkTotpToEntry(standaloneId, targetEntryId);
   }
   await invoke<void>("link_totp_to_entry", { standaloneId, targetEntryId });
+}
+
+export async function analyzeVaultHealth(): Promise<VaultHealthReport> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).analyzeVaultHealth();
+  }
+  return await invoke<VaultHealthReport>("analyze_vault_health");
+}
+
+export async function checkVaultBreaches(): Promise<BreachCheckReport> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).checkVaultBreaches();
+  }
+  return await invoke<BreachCheckReport>("check_vault_breaches");
+}
+
+export async function getBiometricStatus(): Promise<BiometricStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).getBiometricStatus();
+  }
+  return await invoke<BiometricStatus>("get_biometric_status");
+}
+
+export async function enableBiometricUnlock(
+  prompts?: BiometricPromptOptions
+): Promise<BiometricStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).enableBiometricUnlock();
+  }
+  return await invoke<BiometricStatus>("enable_biometric_unlock", {
+    promptTitle: prompts?.promptTitle ?? null,
+    promptSubtitle: prompts?.promptSubtitle ?? null,
+    promptCancel: prompts?.promptCancel ?? null,
+  });
+}
+
+export async function disableBiometricUnlock(): Promise<BiometricStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).disableBiometricUnlock();
+  }
+  return await invoke<BiometricStatus>("disable_biometric_unlock");
+}
+
+export async function unlockVaultWithBiometric(
+  prompts?: BiometricPromptOptions
+): Promise<void> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).unlockVaultWithBiometric();
+  }
+  await invoke<void>("unlock_vault_with_biometric", {
+    promptTitle: prompts?.promptTitle ?? null,
+    promptSubtitle: prompts?.promptSubtitle ?? null,
+    promptCancel: prompts?.promptCancel ?? null,
+  });
+}
+
+export async function getAndroidAutofillStatus(): Promise<AndroidAutofillStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).getAndroidAutofillStatus();
+  }
+  return await invoke<AndroidAutofillStatus>("get_android_autofill_status");
+}
+
+export async function openAndroidAutofillSettings(): Promise<boolean> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).openAndroidAutofillSettings();
+  }
+  return await invoke<boolean>("open_android_autofill_settings");
 }

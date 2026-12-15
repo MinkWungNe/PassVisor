@@ -8,7 +8,9 @@ pub mod backup;
 pub mod categories;
 pub mod entries;
 pub mod error;
+pub mod health;
 pub mod importers;
+pub mod key_slots;
 pub mod schema;
 pub mod settings;
 pub mod vault;
@@ -23,22 +25,34 @@ pub use categories::{
     MAX_CATEGORY_NAME_LEN,
 };
 pub use entries::{
-    create_entry, delete_entry, get_entry_by_id, link_totp_to_entry, list_entry_headers,
-    list_totp_summaries, search_entry_headers, search_entry_headers_deep, toggle_favorite,
-    update_entry, TotpItemSummary,
+    auto_purge_expired_trash, create_entry, delete_entry, empty_trash, get_entry_by_id,
+    link_totp_to_entry, list_entry_headers, list_totp_summaries, list_trashed_entries, purge_entry,
+    restore_entry, search_entry_headers, search_entry_headers_deep, soft_delete_entry,
+    toggle_favorite, update_entry, TotpItemSummary, MAX_PASSWORD_HISTORY_ITEMS,
+    TRASH_RETENTION_SECS,
 };
 pub use error::DbError;
+pub use health::{
+    analyze_vault_health, check_vault_breaches, check_vault_breaches_with_fetcher,
+    BreachCheckReport, VaultHealthItem, VaultHealthReport, HIBP_RANGE_BASE_URL,
+    STALE_PASSWORD_THRESHOLD_SECS,
+};
 pub use importers::{
     parse_bitwarden_csv, parse_bitwarden_json, parse_chrome_csv, parse_third_party_import,
     ParsedImportBatch, ThirdPartyFormat, ThirdPartyPreview,
 };
+pub use key_slots::{
+    delete_all_key_slots, delete_key_slot_by_type, get_valid_key_slot, has_valid_key_slot,
+    upsert_key_slot, KeySlotRecord,
+};
 pub use schema::{init_schema, SCHEMA_VERSION, VERIFIER_TOKEN_V1};
 pub use settings::{
-    get_auto_lock_timeout_secs, set_auto_lock_timeout_secs, ALLOWED_AUTO_LOCK_TIMEOUTS_SECS,
+    get_auto_lock_timeout_secs, get_or_create_local_device_id, set_auto_lock_timeout_secs,
+    ALLOWED_AUTO_LOCK_TIMEOUTS_SECS,
 };
 pub use vault::{
-    get_vault_kdf_params, get_vault_salt, initialize_vault, is_vault_initialized,
-    rotate_master_key, verify_master_key,
+    get_vault_id, get_vault_kdf_params, get_vault_key_version, get_vault_salt, initialize_vault,
+    is_vault_initialized, rotate_master_key, verify_master_key,
 };
 
 #[cfg(test)]
@@ -46,7 +60,7 @@ mod tests {
     use super::*;
     use rusqlite::Connection;
     use crate::crypto::{kdf, KdfParams};
-    use crate::models::{CustomField, FieldType, VaultEntry};
+    use crate::models::{CustomField, FieldType, PasswordHistoryItem, VaultEntry, PAYLOAD_VERSION_V1};
 
     // Helper: Creates an in-memory SQLite database initialized with schema.
     fn setup_test_db() -> Connection {
@@ -168,6 +182,9 @@ mod tests {
             notes: Some("Personal developer account".to_string()),
             created_at: 1775700000,
             updated_at: 1775700000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         create_entry(&conn, &master_key, &entry).expect("Create entry failed");
@@ -234,6 +251,9 @@ mod tests {
             notes: Some("Emergency international card".to_string()),
             created_at: 1775700000,
             updated_at: 1775700000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         create_entry(&conn, &master_key, &card_entry).unwrap();
@@ -265,6 +285,9 @@ mod tests {
             notes: None,
             created_at: 1775700000,
             updated_at: 1775700000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         create_entry(&conn, &master_key, &entry).unwrap();
@@ -295,6 +318,9 @@ mod tests {
             notes: Some("Secret content".to_string()),
             created_at: 1775700000,
             updated_at: 1775700000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         create_entry(&conn, &master_key, &entry).unwrap();
@@ -319,6 +345,9 @@ mod tests {
             notes: None,
             created_at: 1775700000,
             updated_at: 1775700000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
         let newer_entry = VaultEntry {
             id: "fav-02".to_string(),
@@ -328,7 +357,10 @@ mod tests {
             fields: vec![],
             notes: None,
             created_at: 1775700999,
-            updated_at: 1775700999,
+            updated_at: 4_000_000_000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         create_entry(&conn, &master_key, &older_entry).unwrap();
@@ -345,13 +377,13 @@ mod tests {
         let headers = list_entry_headers(&conn).unwrap();
         assert_eq!(headers[0].id, "fav-01");
 
-        // Unfavoriting older_entry restores its original position below newer_entry
+        // Unfavoriting older_entry restores its position below newer_entry and bumps updated_at
         let is_fav2 = toggle_favorite(&conn, "fav-01").unwrap();
         assert!(!is_fav2);
         let headers = list_entry_headers(&conn).unwrap();
         assert_eq!(headers[0].id, "fav-02");
         assert_eq!(headers[1].id, "fav-01");
-        assert_eq!(headers[1].updated_at, 1775700000);
+        assert!(headers[1].updated_at > 1775700000);
     }
 
     #[test]
@@ -373,6 +405,9 @@ mod tests {
             notes: Some("Shopping service".to_string()),
             created_at: 1775700000,
             updated_at: 1775700000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         let item2 = VaultEntry {
@@ -389,6 +424,9 @@ mod tests {
             notes: Some("DevOps infrastructure".to_string()),
             created_at: 1775700000,
             updated_at: 1775700100,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         create_entry(&conn, &master_key, &item1).unwrap();
@@ -429,6 +467,9 @@ mod tests {
             notes: Some("Sensitive data".to_string()),
             created_at: 1775700000,
             updated_at: 1775700000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         create_entry(&conn, &master_key, &entry).unwrap();
@@ -465,6 +506,9 @@ mod tests {
             notes: Some("Notes 1".to_string()),
             created_at: 1000,
             updated_at: 1000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         let entry2 = VaultEntry {
@@ -476,6 +520,9 @@ mod tests {
             notes: None,
             created_at: 1000,
             updated_at: 2000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         create_entry(&conn, &master_key, &entry1).unwrap();
@@ -513,6 +560,9 @@ mod tests {
             notes: None,
             created_at: 1000,
             updated_at: 2000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         let entry2 = VaultEntry {
@@ -524,6 +574,9 @@ mod tests {
             notes: None,
             created_at: 1000,
             updated_at: 1500,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         let entry3 = VaultEntry {
@@ -535,6 +588,9 @@ mod tests {
             notes: None,
             created_at: 1000,
             updated_at: 1000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         create_entry(&conn, &master_key, &entry1).unwrap();
@@ -571,6 +627,9 @@ mod tests {
             notes: None,
             created_at: 1000,
             updated_at: 1000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
         let entry2 = VaultEntry {
             id: "esc-2".to_string(),
@@ -581,6 +640,9 @@ mod tests {
             notes: None,
             created_at: 1000,
             updated_at: 2000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         create_entry(&conn, &master_key, &entry1).unwrap();
@@ -603,7 +665,8 @@ mod tests {
         // Valid ASCII + Unicode Vietnamese + _, -, +
         let cat = create_category(&conn, "  Ngân   Hàng_24+7-VIP ").unwrap();
         assert_eq!(cat.name, "Ngân Hàng_24+7-VIP");
-        assert_eq!(cat.id, "ngân hàng_24+7-vip");
+        assert_eq!(cat.id.len(), 36);
+        assert_ne!(cat.id, "ngân hàng_24+7-vip");
 
         // Case-insensitive duplicate rejected (including Vietnamese)
         let dup = create_category(&conn, "ngân hàng_24+7-vip");
@@ -640,6 +703,9 @@ mod tests {
             notes: None,
             created_at: 1000,
             updated_at: 1000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
         create_entry(&conn, &master_key, &entry).unwrap();
 
@@ -649,6 +715,12 @@ mod tests {
 
         let updated = get_entry_by_id(&conn, &master_key, "cat-e1").unwrap().unwrap();
         assert_eq!(updated.category, "note");
+
+        // Soft-deleted tombstone allows recreating the exact same category name with a fresh UUID
+        let recreated = create_category(&conn, "Ngân Hàng_24+7-VIP").unwrap();
+        assert_eq!(recreated.name, "Ngân Hàng_24+7-VIP");
+        assert_ne!(recreated.id, cat.id);
+        assert_eq!(list_categories(&conn).unwrap().len(), 1);
     }
 
     #[test]
@@ -684,6 +756,9 @@ mod tests {
             notes: Some("Recovery backup token".to_string()),
             created_at: 1000,
             updated_at: 1000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
         create_entry(&conn, &master_key, &entry).unwrap();
 
@@ -708,6 +783,9 @@ mod tests {
             notes: None,
             created_at: 1000,
             updated_at: 2000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
         let entry_other_cat = VaultEntry {
             id: "skip-cat".to_string(),
@@ -718,6 +796,9 @@ mod tests {
             notes: None,
             created_at: 1000,
             updated_at: 1500,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
         let entry_body_match = VaultEntry {
             id: "decrypt-hit".to_string(),
@@ -728,6 +809,9 @@ mod tests {
             notes: Some("vault backup seed".to_string()),
             created_at: 1000,
             updated_at: 1000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
 
         create_entry(&conn, &master_key, &entry_title_match).unwrap();
@@ -794,6 +878,9 @@ mod tests {
             notes: Some("Primary mail".to_string()),
             created_at: 1000,
             updated_at: 1000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
         let entry2 = VaultEntry {
             id: "rot-2".to_string(),
@@ -804,6 +891,9 @@ mod tests {
             notes: Some("SSH key backup".to_string()),
             created_at: 1000,
             updated_at: 2000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
         create_entry(&conn, &old_key, &entry1).unwrap();
         create_entry(&conn, &old_key, &entry2).unwrap();
@@ -860,6 +950,9 @@ mod tests {
             notes: None,
             created_at: 1000,
             updated_at: 1000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
         let entry2 = VaultEntry {
             id: "rb-2".to_string(),
@@ -870,6 +963,9 @@ mod tests {
             notes: Some("Broken later".to_string()),
             created_at: 1000,
             updated_at: 2000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
         };
         create_entry(&conn, &old_key, &entry1).unwrap();
         create_entry(&conn, &old_key, &entry2).unwrap();
@@ -923,6 +1019,9 @@ mod tests {
                 notes: Some("Multi-factor enabled".to_string()),
                 created_at: 1000,
                 updated_at: 2000,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
             },
         )
         .unwrap();
@@ -1103,6 +1202,9 @@ mod tests {
                 notes: None,
                 created_at: 1000,
                 updated_at: 1000,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
             },
         )
         .unwrap();
@@ -1155,6 +1257,9 @@ mod tests {
                 notes: None,
                 created_at: 1000,
                 updated_at: 1000,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
             },
         )
         .unwrap();
@@ -1176,6 +1281,9 @@ mod tests {
                 notes: None,
                 created_at: 1000,
                 updated_at: 1000,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
             },
         )
         .unwrap();
@@ -1197,6 +1305,9 @@ mod tests {
                 notes: None,
                 created_at: 1000,
                 updated_at: 1000,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
             },
         )
         .unwrap();
@@ -1229,6 +1340,748 @@ mod tests {
         let linked_summary = after.iter().find(|s| s.entry_id == "login-1").unwrap();
         assert!(!linked_summary.is_standalone);
         assert_eq!(linked_summary.account_hint.as_deref(), Some("bob@acme.com"));
+    }
+
+    #[test]
+    fn test_schema_v2_metadata_device_id_and_key_slots_revocation_on_rotate() {
+        let conn = setup_test_db();
+        assert_eq!(SCHEMA_VERSION, 2);
+
+        let device_id_1 = get_or_create_local_device_id(&conn).unwrap();
+        let device_id_2 = get_or_create_local_device_id(&conn).unwrap();
+        assert_eq!(device_id_1.len(), 36);
+        assert_eq!(device_id_1, device_id_2);
+
+        let old_salt = kdf::generate_salt();
+        let old_key = [0x15u8; 32];
+        initialize_vault(&conn, &old_key, &old_salt, &KdfParams::default()).unwrap();
+
+        let vault_id = get_vault_id(&conn).unwrap();
+        assert_eq!(vault_id.len(), 36);
+        assert_eq!(get_vault_key_version(&conn).unwrap(), 1);
+
+        // Create one active entry and one scrubbed purged tombstone
+        create_entry(
+            &conn,
+            &old_key,
+            &VaultEntry {
+                id: "active-1".to_string(),
+                title: "Active Entry".to_string(),
+                category: "login".to_string(),
+                is_favorite: false,
+                fields: Vec::new(),
+                notes: None,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
+                created_at: 1000,
+                updated_at: 1000,
+            },
+        )
+        .unwrap();
+        create_entry(
+            &conn,
+            &old_key,
+            &VaultEntry {
+                id: "purged-1".to_string(),
+                title: "Purged Entry".to_string(),
+                category: "note".to_string(),
+                is_favorite: false,
+                fields: Vec::new(),
+                notes: None,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
+                created_at: 1000,
+                updated_at: 1000,
+            },
+        )
+        .unwrap();
+        assert!(purge_entry(&conn, "purged-1").unwrap());
+
+        // Insert a v1 hardware biometric key slot
+        conn.execute(
+            "INSERT INTO key_slots (id, slot_type, wrapped_key, metadata, key_version, created_at, updated_at)
+             VALUES ('slot-1', 'windows_hello', X'AABBCC', '{}', 1, 1000, 1000)",
+            [],
+        )
+        .unwrap();
+
+        let new_salt = kdf::generate_salt();
+        let new_key = [0x9Bu8; 32];
+        rotate_master_key(&conn, &old_key, &new_key, &new_salt, &KdfParams::default()).unwrap();
+
+        assert_eq!(get_vault_key_version(&conn).unwrap(), 2);
+        let slot_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM key_slots", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(slot_count, 0, "Stale key_slots must be revoked atomically on key rotation");
+        assert!(get_entry_by_id(&conn, &new_key, "active-1").unwrap().is_some());
+        assert!(get_entry_by_id(&conn, &new_key, "purged-1").unwrap().is_none());
+    }
+
+    #[test]
+    fn test_purge_entry_scrubs_secrets_and_hides_tombstone_from_queries() {
+        let conn = setup_test_db();
+        let key = [0x34u8; 32];
+        initialize_vault(&conn, &key, &[0x11u8; 16], &KdfParams::default()).unwrap();
+
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "purge-target".to_string(),
+                title: "Secret Bank".to_string(),
+                category: "totp".to_string(),
+                is_favorite: true,
+                fields: vec![CustomField {
+                    id: "f-t".to_string(),
+                    label: "2FA".to_string(),
+                    field_type: FieldType::Totp,
+                    value: "JBSWY3DPEHPK3PXP".to_string(),
+                }],
+                notes: Some("Sensitive bank note".to_string()),
+                created_at: 1000,
+                updated_at: 1000,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
+            },
+        )
+        .unwrap();
+
+        assert!(purge_entry(&conn, "purge-target").unwrap());
+        assert!(!purge_entry(&conn, "purge-target").unwrap());
+
+        let (title, is_fav, blob, deleted_at, purged_at, revision, sync_dirty): (
+            String,
+            i64,
+            Vec<u8>,
+            Option<i64>,
+            Option<i64>,
+            i64,
+            i64,
+        ) = conn
+            .query_row(
+                "SELECT title, is_favorite, encrypted_data, deleted_at, purged_at, revision, sync_dirty
+                 FROM entries WHERE id = 'purge-target'",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+
+        assert_eq!(title, "");
+        assert_eq!(is_fav, 0);
+        assert!(blob.is_empty());
+        assert!(deleted_at.is_some());
+        assert!(purged_at.is_some());
+        assert_eq!(revision, 2);
+        assert_eq!(sync_dirty, 1);
+
+        assert!(get_entry_by_id(&conn, &key, "purge-target").unwrap().is_none());
+        assert!(list_entry_headers(&conn).unwrap().is_empty());
+        assert!(search_entry_headers(&conn, "", None).unwrap().is_empty());
+        assert!(search_entry_headers_deep(&conn, &key, "Bank", None).unwrap().is_empty());
+        assert!(list_totp_summaries(&conn, &key).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_toggle_favorite_and_link_totp_update_revision_and_sync_dirty() {
+        let conn = setup_test_db();
+        let key = [0x45u8; 32];
+        initialize_vault(&conn, &key, &[0x22u8; 16], &KdfParams::default()).unwrap();
+        let device_id = get_or_create_local_device_id(&conn).unwrap();
+
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "solo-sync".to_string(),
+                title: "Solo 2FA".to_string(),
+                category: "totp".to_string(),
+                is_favorite: false,
+                fields: vec![CustomField {
+                    id: "t1".to_string(),
+                    label: "2FA".to_string(),
+                    field_type: FieldType::Totp,
+                    value: "JBSWY3DPEHPK3PXP".to_string(),
+                }],
+                notes: None,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
+                created_at: 1000,
+                updated_at: 1000,
+            },
+        )
+        .unwrap();
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "card-sync".to_string(),
+                title: "Target Login".to_string(),
+                category: "login".to_string(),
+                is_favorite: false,
+                fields: Vec::new(),
+                notes: None,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
+                created_at: 1000,
+                updated_at: 1000,
+            },
+        )
+        .unwrap();
+
+        conn.execute("UPDATE entries SET sync_dirty = 0", []).unwrap();
+
+        assert!(toggle_favorite(&conn, "card-sync").unwrap());
+        let (rev_after_fav, dirty_after_fav, by_after_fav): (i64, i64, String) = conn
+            .query_row(
+                "SELECT revision, sync_dirty, updated_by FROM entries WHERE id = 'card-sync'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(rev_after_fav, 2);
+        assert_eq!(dirty_after_fav, 1);
+        assert_eq!(by_after_fav, device_id);
+
+        link_totp_to_entry(&conn, &key, "solo-sync", "card-sync").unwrap();
+
+        // Standalone TOTP row must become a scrubbed purged tombstone rather than vanishing
+        let (solo_purged, solo_blob_len, solo_rev): (Option<i64>, usize, i64) = conn
+            .query_row(
+                "SELECT purged_at, length(encrypted_data), revision FROM entries WHERE id = 'solo-sync'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert!(solo_purged.is_some());
+        assert_eq!(solo_blob_len, 0);
+        assert_eq!(solo_rev, 2);
+    }
+
+    #[test]
+    fn test_payload_v2_fields_roundtrip_redacted_and_excluded_from_deep_search() {
+        let conn = setup_test_db();
+        let key = [0x56u8; 32];
+        initialize_vault(&conn, &key, &[0x33u8; 16], &KdfParams::default()).unwrap();
+
+        let hist_item = PasswordHistoryItem {
+            field_label: "Password".to_string(),
+            value: "HistoricUltraSecret#2025".to_string(),
+            changed_at: 1700000000,
+        };
+        let debug_str = format!("{:?}", hist_item);
+        assert!(!debug_str.contains("HistoricUltraSecret#2025"));
+        assert!(debug_str.contains("[REDACTED]"));
+
+        assert_eq!(PAYLOAD_VERSION_V1, 1);
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "v2-payload".to_string(),
+                title: "GitHub Enterprise".to_string(),
+                category: "login".to_string(),
+                is_favorite: false,
+                fields: vec![CustomField {
+                    id: "u1".to_string(),
+                    label: "Username".to_string(),
+                    field_type: FieldType::Text,
+                    value: "octocat@enterprise.io".to_string(),
+                }],
+                notes: Some("Work SSO".to_string()),
+                password_history: vec![hist_item.clone()],
+                password_updated_at: Some(1775000000),
+                android_packages: vec!["com.github.android".to_string()],
+                created_at: 1000,
+                updated_at: 2000,
+            },
+        )
+        .unwrap();
+
+        let loaded = get_entry_by_id(&conn, &key, "v2-payload").unwrap().unwrap();
+        assert_eq!(loaded.password_history, vec![hist_item]);
+        assert_eq!(loaded.password_updated_at, Some(1775000000));
+        assert_eq!(loaded.android_packages, vec!["com.github.android".to_string()]);
+
+        // Deep search must never match secret values inside password_history
+        assert!(search_entry_headers_deep(&conn, &key, "HistoricUltraSecret", None)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            search_entry_headers_deep(&conn, &key, "octocat@enterprise", None)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn test_trash_lifecycle_soft_delete_restore_empty_and_auto_purge() {
+        let conn = setup_test_db();
+        let key = [0x67u8; 32];
+        initialize_vault(&conn, &key, &[0x44u8; 16], &KdfParams::default()).unwrap();
+
+        let custom_cat = create_category(&conn, "WorkCloud").unwrap();
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "tr-1".to_string(),
+                title: "Work AWS".to_string(),
+                category: custom_cat.name.clone(),
+                is_favorite: true,
+                fields: vec![CustomField {
+                    id: "t1".to_string(),
+                    label: "2FA".to_string(),
+                    field_type: FieldType::Totp,
+                    value: "JBSWY3DPEHPK3PXP".to_string(),
+                }],
+                notes: Some("Prod console".to_string()),
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
+                created_at: 1000,
+                updated_at: 1000,
+            },
+        )
+        .unwrap();
+
+        // Soft delete hides from active views & TOTP hub while keeping entry decryptable for Trash detail
+        assert!(soft_delete_entry(&conn, "tr-1").unwrap());
+        assert!(!soft_delete_entry(&conn, "tr-1").unwrap());
+        assert!(list_entry_headers(&conn).unwrap().is_empty());
+        assert!(search_entry_headers_deep(&conn, &key, "Prod console", None).unwrap().is_empty());
+        assert!(list_totp_summaries(&conn, &key).unwrap().is_empty());
+        assert!(get_entry_by_id(&conn, &key, "tr-1").unwrap().is_some());
+
+        let trashed = list_trashed_entries(&conn).unwrap();
+        assert_eq!(trashed.len(), 1);
+        assert_eq!(trashed[0].id, "tr-1");
+        assert!(trashed[0].deleted_at.is_some());
+
+        // Delete the custom category while item is in Trash -> restore must reassign category to 'note'
+        assert!(delete_category(&conn, &custom_cat.id).unwrap());
+        assert!(restore_entry(&conn, "tr-1").unwrap());
+
+        assert!(list_trashed_entries(&conn).unwrap().is_empty());
+        let restored = get_entry_by_id(&conn, &key, "tr-1").unwrap().unwrap();
+        assert_eq!(restored.category, "note");
+        assert_eq!(list_totp_summaries(&conn, &key).unwrap().len(), 1);
+
+        // Soft delete two items: one expired (>30d), one recent
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "tr-old".to_string(),
+                title: "Expired Trash".to_string(),
+                category: "note".to_string(),
+                is_favorite: false,
+                fields: Vec::new(),
+                notes: Some("Old secret".to_string()),
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
+                created_at: 1000,
+                updated_at: 1000,
+            },
+        )
+        .unwrap();
+        assert!(soft_delete_entry(&conn, "tr-1").unwrap());
+        assert!(soft_delete_entry(&conn, "tr-old").unwrap());
+
+        // Backdate tr-old beyond 30-day retention window
+        conn.execute(
+            "UPDATE entries SET deleted_at = 100 WHERE id = 'tr-old'",
+            [],
+        )
+        .unwrap();
+
+        let auto_purged = auto_purge_expired_trash(&conn, TRASH_RETENTION_SECS).unwrap();
+        assert_eq!(auto_purged, 1);
+        assert!(get_entry_by_id(&conn, &key, "tr-old").unwrap().is_none());
+        assert!(get_entry_by_id(&conn, &key, "tr-1").unwrap().is_some());
+
+        // Empty trash scrubs remaining trashed entry into purged tombstone
+        let emptied = empty_trash(&conn).unwrap();
+        assert_eq!(emptied, 1);
+        assert!(list_trashed_entries(&conn).unwrap().is_empty());
+        assert!(get_entry_by_id(&conn, &key, "tr-1").unwrap().is_none());
+    }
+
+    #[test]
+    fn test_password_history_tracks_concealed_changes_caps_at_ten_and_preserves_password_updated_at() {
+        let conn = setup_test_db();
+        let key = [0x78u8; 32];
+        initialize_vault(&conn, &key, &[0x55u8; 16], &KdfParams::default()).unwrap();
+
+        assert!(matches!(
+            validate_category_name("trash"),
+            Err(DbError::InvalidCategoryName(_))
+        ));
+
+        let mut entry = VaultEntry {
+            id: "hist-1".to_string(),
+            title: "GitHub".to_string(),
+            category: "login".to_string(),
+            is_favorite: false,
+            fields: vec![
+                CustomField {
+                    id: "u".to_string(),
+                    label: "Username".to_string(),
+                    field_type: FieldType::Text,
+                    value: "octo".to_string(),
+                },
+                CustomField {
+                    id: "p".to_string(),
+                    label: "Password".to_string(),
+                    field_type: FieldType::Concealed,
+                    value: "Secret#0".to_string(),
+                },
+            ],
+            notes: Some("Initial".to_string()),
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        create_entry(&conn, &key, &entry).unwrap();
+
+        let after_create = get_entry_by_id(&conn, &key, "hist-1").unwrap().unwrap();
+        assert_eq!(after_create.password_updated_at, Some(1000));
+        assert!(after_create.password_history.is_empty());
+
+        // Non-password update must NOT add password history or alter password_updated_at
+        entry.title = "GitHub Enterprise".to_string();
+        entry.notes = Some("Updated note only".to_string());
+        entry.updated_at = 2000;
+        update_entry(&conn, &key, &entry).unwrap();
+
+        let after_meta = get_entry_by_id(&conn, &key, "hist-1").unwrap().unwrap();
+        assert_eq!(after_meta.password_updated_at, Some(1000));
+        assert!(after_meta.password_history.is_empty());
+
+        // Rotate password 12 times -> keeps newest 10 items, updates password_updated_at
+        for idx in 1..=12 {
+            entry.fields[1].value = format!("Secret#{}", idx);
+            entry.updated_at = 2000 + idx * 100;
+            update_entry(&conn, &key, &entry).unwrap();
+        }
+
+        let after_rotations = get_entry_by_id(&conn, &key, "hist-1").unwrap().unwrap();
+        assert_eq!(after_rotations.password_updated_at, Some(3200));
+        assert_eq!(after_rotations.password_history.len(), MAX_PASSWORD_HISTORY_ITEMS);
+        assert_eq!(after_rotations.password_history[0].value, "Secret#11");
+        assert_eq!(after_rotations.password_history[9].value, "Secret#2");
+
+        // Deep search must never expose historic passwords
+        assert!(search_entry_headers_deep(&conn, &key, "Secret#11", None)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn test_analyze_vault_health_detects_weak_reused_stale_missing_2fa_and_skips_cards_and_trash() {
+        let conn = setup_test_db();
+        let key = [0x89u8; 32];
+        initialize_vault(&conn, &key, &[0x66u8; 16], &KdfParams::default()).unwrap();
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let old_ts = now - STALE_PASSWORD_THRESHOLD_SECS - 86_400;
+
+        // 1. Weak + Reused + Stale + Missing 2FA login
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "hl-1".to_string(),
+                title: "Legacy Forum".to_string(),
+                category: "login".to_string(),
+                is_favorite: false,
+                fields: vec![CustomField {
+                    id: "p1".to_string(),
+                    label: "Password".to_string(),
+                    field_type: FieldType::Concealed,
+                    value: "12345".to_string(),
+                }],
+                notes: None,
+                password_history: Vec::new(),
+                password_updated_at: Some(old_ts),
+                android_packages: Vec::new(),
+                created_at: old_ts,
+                updated_at: now, // Even though title/notes updated recently, password_updated_at is stale!
+            },
+        )
+        .unwrap();
+
+        // 2. Reused password across login with 2FA
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "hl-2".to_string(),
+                title: "Forum Mirror".to_string(),
+                category: "login".to_string(),
+                is_favorite: false,
+                fields: vec![
+                    CustomField {
+                        id: "p2".to_string(),
+                        label: "Password".to_string(),
+                        field_type: FieldType::Concealed,
+                        value: "12345".to_string(),
+                    },
+                    CustomField {
+                        id: "t2".to_string(),
+                        label: "2FA".to_string(),
+                        field_type: FieldType::Totp,
+                        value: "JBSWY3DPEHPK3PXP".to_string(),
+                    },
+                ],
+                notes: None,
+                password_history: Vec::new(),
+                password_updated_at: Some(now),
+                android_packages: Vec::new(),
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .unwrap();
+
+        // 3. Bank card with short CVV/PIN must NOT be flagged as weak password
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "hl-card".to_string(),
+                title: "Visa Card".to_string(),
+                category: "card".to_string(),
+                is_favorite: false,
+                fields: vec![CustomField {
+                    id: "cvv".to_string(),
+                    label: "CVV".to_string(),
+                    field_type: FieldType::Concealed,
+                    value: "888".to_string(),
+                }],
+                notes: None,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .unwrap();
+
+        // 4. Standalone TOTP must be excluded from total_entries & missing_2fa
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "hl-totp".to_string(),
+                title: "Standalone Auth".to_string(),
+                category: "totp".to_string(),
+                is_favorite: false,
+                fields: vec![CustomField {
+                    id: "tt".to_string(),
+                    label: "2FA".to_string(),
+                    field_type: FieldType::Totp,
+                    value: "JBSWY3DPEHPK3PXP".to_string(),
+                }],
+                notes: None,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .unwrap();
+
+        // 5. Trashed weak login must be excluded
+        create_entry(
+            &conn,
+            &key,
+            &VaultEntry {
+                id: "hl-trashed".to_string(),
+                title: "Deleted Weak".to_string(),
+                category: "login".to_string(),
+                is_favorite: false,
+                fields: vec![CustomField {
+                    id: "pt".to_string(),
+                    label: "Password".to_string(),
+                    field_type: FieldType::Concealed,
+                    value: "abc".to_string(),
+                }],
+                notes: None,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .unwrap();
+        assert!(soft_delete_entry(&conn, "hl-trashed").unwrap());
+
+        let report = analyze_vault_health(&conn, &key).unwrap();
+        assert_eq!(report.total_entries, 3); // hl-1, hl-2, hl-card
+        assert_eq!(report.login_entries, 2);
+        assert_eq!(report.passwords_analyzed, 2);
+        assert_eq!(report.weak.len(), 2);
+        assert_eq!(report.reused.len(), 2);
+        assert_eq!(report.reused[0].reuse_group_size, Some(2));
+        assert_eq!(report.stale.len(), 1);
+        assert_eq!(report.stale[0].entry_id, "hl-1");
+        assert!(report.stale[0].age_days.unwrap() >= 181);
+        assert_eq!(report.missing_2fa.len(), 1);
+        assert_eq!(report.missing_2fa[0].entry_id, "hl-1");
+        assert!(report.score < 100);
+    }
+
+    #[test]
+    fn test_check_vault_breaches_k_anonymity_prefix_only_dedup_padding_and_offline_error() {
+        let conn = setup_test_db();
+        let key = [0x90u8; 32];
+        initialize_vault(&conn, &key, &[0x77u8; 16], &KdfParams::default()).unwrap();
+
+        for (id, title, pwd) in [
+            ("br-1", "Exposed Site", "password"),
+            ("br-2", "Duplicate Exposed", "password"),
+            ("br-3", "Safe Site", "V3ry$tr0ngUn1quePass#2026!"),
+        ] {
+            create_entry(
+                &conn,
+                &key,
+                &VaultEntry {
+                    id: id.to_string(),
+                    title: title.to_string(),
+                    category: "login".to_string(),
+                    is_favorite: false,
+                    fields: vec![CustomField {
+                        id: "pw".to_string(),
+                        label: "Password".to_string(),
+                        field_type: FieldType::Concealed,
+                        value: pwd.to_string(),
+                    }],
+                    notes: None,
+                    password_history: Vec::new(),
+                    password_updated_at: None,
+                    android_packages: Vec::new(),
+                    created_at: 1000,
+                    updated_at: 1000,
+                },
+            )
+            .unwrap();
+        }
+
+        let mut queried_prefixes = Vec::new();
+        let report = check_vault_breaches_with_fetcher(&conn, &key, |prefix5| {
+            // Assert strict k-Anonymity: exactly 5 hex chars sent, never full SHA-1 or plaintext
+            assert_eq!(prefix5.len(), 5);
+            assert!(prefix5.chars().all(|c| c.is_ascii_hexdigit()));
+            assert_ne!(prefix5, "password");
+            queried_prefixes.push(prefix5.to_string());
+            if prefix5 == "5BAA6" {
+                Ok("00000000000000000000000000000000000:0\n1E4C9B93F3F0682250B6CF8331B7EE68FD8:99123\n".to_string())
+            } else {
+                Ok("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:0\n".to_string())
+            }
+        })
+        .unwrap();
+
+        assert_eq!(report.checked_passwords, 3);
+        // "password" appears twice -> deduplicated into 1 prefix query for 5BAA6 + 1 for Safe Site
+        assert_eq!(report.unique_prefixes_queried, 2);
+        assert_eq!(queried_prefixes.len(), 2);
+        assert_eq!(report.breached.len(), 2);
+        assert!(report.breached.iter().all(|b| b.breach_count == Some(99_123)));
+
+        // Offline / network failure propagates cleanly without mutating vault
+        let offline = check_vault_breaches_with_fetcher(&conn, &key, |_| {
+            Err("dns resolution failed".to_string())
+        });
+        assert!(matches!(
+            offline,
+            Err(DbError::InvalidOperation(msg)) if msg.starts_with("NETWORK_ERROR:")
+        ));
+    }
+
+    #[test]
+    fn test_key_slots_upsert_version_validation_and_delete() {
+        let conn = setup_test_db();
+        let salt = kdf::generate_salt();
+        let master_key = [0x42u8; 32];
+        let new_key = [0x99u8; 32];
+        let params = KdfParams::default();
+
+        initialize_vault(&conn, &master_key, &salt, &params).unwrap();
+        let key_ver = get_vault_key_version(&conn).unwrap();
+        assert_eq!(key_ver, 1);
+
+        // Insert and replace per slot_type
+        let first = upsert_key_slot(
+            &conn,
+            "windows_hello",
+            &[1, 2, 3, 4],
+            r#"{"provider":"windows_dpapi"}"#,
+            key_ver,
+        )
+        .unwrap();
+        assert_eq!(first.slot_type, "windows_hello");
+
+        let replaced = upsert_key_slot(
+            &conn,
+            "windows_hello",
+            &[5, 6, 7, 8],
+            r#"{"provider":"windows_tpm_cng"}"#,
+            key_ver,
+        )
+        .unwrap();
+        assert_ne!(replaced.id, first.id);
+        assert_eq!(replaced.wrapped_key, vec![5, 6, 7, 8]);
+        assert!(has_valid_key_slot(&conn, "windows_hello").unwrap());
+
+        // Add another slot type to verify targeted delete
+        upsert_key_slot(&conn, "recovery_key", &[9, 9], "{}", key_ver).unwrap();
+        assert!(delete_key_slot_by_type(&conn, "recovery_key").unwrap());
+        assert!(!has_valid_key_slot(&conn, "recovery_key").unwrap());
+        assert!(has_valid_key_slot(&conn, "windows_hello").unwrap());
+
+        // Stale key_version slot is automatically deleted on read
+        upsert_key_slot(&conn, "stale_slot", &[1, 1], "{}", key_ver - 1).unwrap();
+        assert!(get_valid_key_slot(&conn, "stale_slot").unwrap().is_none());
+        let stale_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM key_slots WHERE slot_type = 'stale_slot'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stale_count, 0);
+
+        // Rotating master key bumps key_version and revokes all earlier key_slots atomically
+        rotate_master_key(&conn, &master_key, &new_key, &salt, &params).unwrap();
+        assert_eq!(get_vault_key_version(&conn).unwrap(), 2);
+        assert!(!has_valid_key_slot(&conn, "windows_hello").unwrap());
     }
 }
 

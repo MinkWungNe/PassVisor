@@ -9,7 +9,7 @@ use rusqlite::Connection;
 use super::error::DbError;
 
 pub const VERIFIER_TOKEN_V1: &[u8] = b"PASSVISOR_VAULT_VERIFIER_TOKEN_V1";
-pub const SCHEMA_VERSION: i32 = 1;
+pub const SCHEMA_VERSION: i32 = 2;
 
 // ----------------------------------------------------------------------------
 // 1. init_schema
@@ -28,17 +28,20 @@ pub fn init_schema(conn: &Connection) -> Result<(), DbError> {
          PRAGMA journal_mode = WAL;",
     )?;
 
-    // Step 2. Create singleton vault_meta table and dynamic entries table
+    // Step 2. Create durable Schema v2 tables (vault_meta, entries, categories, app_settings, key_slots)
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS vault_meta (
             id INTEGER PRIMARY KEY CHECK (id = 1),
+            vault_id TEXT NOT NULL,
             salt BLOB NOT NULL,
             verifier BLOB NOT NULL,
             kdf_memory INTEGER NOT NULL,
             kdf_iterations INTEGER NOT NULL,
             kdf_parallelism INTEGER NOT NULL,
+            key_version INTEGER NOT NULL DEFAULT 1,
             schema_version INTEGER NOT NULL,
-            created_at INTEGER NOT NULL
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS entries (
             id TEXT PRIMARY KEY,
@@ -47,21 +50,48 @@ pub fn init_schema(conn: &Connection) -> Result<(), DbError> {
             is_favorite INTEGER NOT NULL DEFAULT 0,
             encrypted_data BLOB NOT NULL,
             created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
+            updated_at INTEGER NOT NULL,
+            deleted_at INTEGER DEFAULT NULL,
+            purged_at INTEGER DEFAULT NULL,
+            revision INTEGER NOT NULL DEFAULT 1,
+            updated_by TEXT NOT NULL DEFAULT '',
+            sync_dirty INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE IF NOT EXISTS categories (
             id TEXT PRIMARY KEY,
-            name TEXT NOT NULL UNIQUE,
-            created_at INTEGER NOT NULL
+            name TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            deleted_at INTEGER DEFAULT NULL,
+            revision INTEGER NOT NULL DEFAULT 1,
+            updated_by TEXT NOT NULL DEFAULT '',
+            sync_dirty INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE IF NOT EXISTS app_settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS key_slots (
+            id TEXT PRIMARY KEY,
+            slot_type TEXT NOT NULL,
+            wrapped_key BLOB NOT NULL,
+            metadata TEXT NOT NULL DEFAULT '{}',
+            key_version INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS idx_entries_category ON entries(category);
         CREATE INDEX IF NOT EXISTS idx_entries_updated_at ON entries(updated_at DESC);
-        CREATE INDEX IF NOT EXISTS idx_entries_is_favorite ON entries(is_favorite);",
+        CREATE INDEX IF NOT EXISTS idx_entries_is_favorite ON entries(is_favorite);
+        CREATE INDEX IF NOT EXISTS idx_entries_deleted_at ON entries(deleted_at);
+        CREATE INDEX IF NOT EXISTS idx_entries_sync_dirty ON entries(sync_dirty) WHERE sync_dirty = 1;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_name_active
+            ON categories(name COLLATE NOCASE) WHERE deleted_at IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_key_slots_type ON key_slots(slot_type);",
     )?;
+
+    // Step 3. Ensure this device has a persistent non-PII local device ID for sync tie-breaking
+    super::settings::get_or_create_local_device_id(conn)?;
 
     Ok(())
 }

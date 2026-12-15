@@ -5,11 +5,32 @@
 // ============================================================================
 
 import React, { useEffect, useState } from "react";
-import { Moon, Sun, ArrowLeft, Clock, Info, Languages, KeyRound, DatabaseBackup } from "lucide-react";
+import {
+  Moon,
+  Sun,
+  ArrowLeft,
+  Clock,
+  Info,
+  Languages,
+  KeyRound,
+  DatabaseBackup,
+  ShieldAlert,
+  Fingerprint,
+  Smartphone,
+} from "lucide-react";
 import { ThemeMode } from "../../hooks/useTheme";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { Language, TranslationKey, useI18n } from "../../i18n";
-import { getAutoLockTimeout, setAutoLockTimeout } from "../../services/tauriApi";
+import {
+  disableBiometricUnlock,
+  enableBiometricUnlock,
+  getAndroidAutofillStatus,
+  getAutoLockTimeout,
+  getBiometricStatus,
+  openAndroidAutofillSettings,
+  setAutoLockTimeout,
+} from "../../services/tauriApi";
+import { AndroidAutofillStatus, BiometricStatus } from "../../types";
 import { Tooltip } from "../common/Tooltip";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { Button } from "../common/Button";
@@ -31,6 +52,7 @@ export interface SettingsViewProps {
   onClose: () => void;
   onNotify?: (message: string, type?: "info" | "error") => void;
   onVaultChanged?: () => Promise<void> | void;
+  onOpenSecurityAudit?: () => void;
   isMobile?: boolean;
 }
 
@@ -40,10 +62,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onClose,
   onNotify,
   onVaultChanged,
+  onOpenSecurityAudit,
   isMobile = false,
 }) => {
   const { lang, setLang, t } = useI18n();
   const [timeoutSecs, setTimeoutSecs] = useState<number>(300);
+  const [biometricStatus, setBiometricStatus] = useState<BiometricStatus | null>(null);
+  const [isBioBusy, setIsBioBusy] = useState(false);
+  const [autofillStatus, setAutofillStatus] = useState<AndroidAutofillStatus | null>(null);
   const [isChangePwdOpen, setIsChangePwdOpen] = useState(false);
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
   const { scrollRef, innerRef, startGlowRef, endGlowRef, handlers } = useRubberBand({
@@ -59,10 +85,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         if (active) setTimeoutSecs(secs);
       })
       .catch(() => {});
+    getBiometricStatus()
+      .then((bio) => {
+        if (active) setBiometricStatus(bio);
+      })
+      .catch(() => {});
+
+    const refreshAutofill = () => {
+      getAndroidAutofillStatus()
+        .then((af) => {
+          if (active) setAutofillStatus(af);
+        })
+        .catch(() => {});
+    };
+    refreshAutofill();
+    window.addEventListener("focus", refreshAutofill);
     return () => {
       active = false;
+      window.removeEventListener("focus", refreshAutofill);
     };
   }, []);
+
+  const handleOpenAutofillSettings = async () => {
+    try {
+      const opened = await openAndroidAutofillSettings();
+      if (!opened) {
+        onNotify?.(t("settings.autofillOpenError"), "error");
+      }
+    } catch {
+      onNotify?.(t("settings.autofillOpenError"), "error");
+    }
+  };
+
+  const handleToggleBiometric = async () => {
+    if (!biometricStatus || !biometricStatus.available || isBioBusy) return;
+    setIsBioBusy(true);
+    try {
+      if (biometricStatus.enabled) {
+        const next = await disableBiometricUnlock();
+        setBiometricStatus(next);
+        onNotify?.(t("settings.bioDisabledToast"), "info");
+      } else {
+        const next = await enableBiometricUnlock({
+          promptTitle: t("settings.bioPromptEnableTitle"),
+          promptSubtitle: t("settings.bioPromptEnableSubtitle"),
+          promptCancel: t("common.cancel"),
+        });
+        setBiometricStatus(next);
+        onNotify?.(t("settings.bioEnabledToast"), "info");
+      }
+    } catch (err: unknown) {
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code: unknown }).code)
+          : undefined;
+      if (code === "BIOMETRIC_CANCELLED") {
+        return;
+      }
+      onNotify?.(
+        biometricStatus.enabled ? t("settings.bioDisableError") : t("settings.bioEnableError"),
+        "error"
+      );
+    } finally {
+      setIsBioBusy(false);
+    }
+  };
 
   const handleSelectTimeout = async (secs: number) => {
     setTimeoutSecs(secs);
@@ -258,12 +345,133 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span>{t("settings.changePwdBtn")}</span>
             </Button>
           </div>
+
+          <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                    {t("settings.bioTitle")}
+                  </span>
+                  {biometricStatus?.available && (
+                    <span
+                      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        biometricStatus.enabled
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                          : "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
+                      }`}
+                    >
+                      {biometricStatus.enabled
+                        ? t("settings.bioEnabledBadge")
+                        : t("settings.bioDisabledBadge")}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  {t("settings.bioDesc")}
+                </p>
+              </div>
+              {biometricStatus?.available && !biometricStatus.blocked_by_portable && (
+                <Button
+                  type="button"
+                  variant={biometricStatus.enabled ? "secondary" : "primary"}
+                  size="sm"
+                  isLoading={isBioBusy}
+                  onClick={() => void handleToggleBiometric()}
+                  className="shrink-0"
+                >
+                  <Fingerprint size={13} />
+                  <span>
+                    {biometricStatus.enabled
+                      ? t("settings.bioDisableBtn")
+                      : t("settings.bioEnableBtn")}
+                  </span>
+                </Button>
+              )}
+            </div>
+            {biometricStatus?.blocked_by_portable ? (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 leading-relaxed">
+                {t("settings.bioPortableNote")}
+              </p>
+            ) : (
+              biometricStatus &&
+              !biometricStatus.available && (
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 bg-zinc-100 dark:bg-zinc-950/70 border border-zinc-200 dark:border-zinc-800 rounded-xl px-3 py-2 leading-relaxed">
+                  {t("settings.bioUnavailableNote")}
+                </p>
+              )
+            )}
+          </div>
+
+          {autofillStatus?.supported && (
+            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 shadow-xs">
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                    {t("settings.autofillTitle")}
+                  </span>
+                  <span
+                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      autofillStatus.enabled
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        : "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
+                    }`}
+                  >
+                    {autofillStatus.enabled
+                      ? t("settings.autofillEnabledBadge")
+                      : t("settings.autofillDisabledBadge")}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  {t("settings.autofillDesc")}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant={autofillStatus.enabled ? "secondary" : "primary"}
+                size="sm"
+                onClick={() => void handleOpenAutofillSettings()}
+                className="shrink-0"
+              >
+                <Smartphone size={13} />
+                <span>{t("settings.autofillOpenBtn")}</span>
+              </Button>
+            </div>
+          )}
+
+          {onOpenSecurityAudit && (
+            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 shadow-xs">
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                  {t("settings.healthTitle")}
+                </span>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  {t("settings.healthDesc")}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={onOpenSecurityAudit}
+                className="shrink-0"
+              >
+                <ShieldAlert size={13} />
+                <span>{t("settings.healthBtn")}</span>
+              </Button>
+            </div>
+          )}
         </div>
 
         <ChangePasswordModal
           isOpen={isChangePwdOpen}
           onClose={() => setIsChangePwdOpen(false)}
-          onSuccess={() => onNotify?.(t("settings.changePwdSuccess"), "info")}
+          onSuccess={() => {
+            onNotify?.(t("settings.changePwdSuccess"), "info");
+            void getBiometricStatus()
+              .then((bio) => setBiometricStatus(bio))
+              .catch(() => {});
+          }}
         />
 
         {/* Section 4: Data & Backup */}
@@ -336,7 +544,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="divide-y divide-zinc-200/80 dark:divide-zinc-800/80 border-t border-zinc-200/80 dark:border-zinc-800/80 text-xs">
               <div className="py-2.5 flex items-center justify-between gap-4">
                 <span className="text-zinc-500 dark:text-zinc-400">{t("settings.versionLabel")}</span>
-                <span className="font-mono font-medium text-zinc-800 dark:text-zinc-200">0.2.0</span>
+                <span className="font-mono font-medium text-zinc-800 dark:text-zinc-200">{__APP_VERSION__}</span>
               </div>
               <div className="py-2.5 flex items-center justify-between gap-4">
                 <span className="text-zinc-500 dark:text-zinc-400">{t("settings.devBy")}</span>

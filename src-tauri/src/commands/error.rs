@@ -41,6 +41,15 @@ pub enum CommandError {
     #[error("Another authentication operation is already in progress")]
     OperationInProgress,
 
+    #[error("Hardware biometric unlock is unavailable: {0}")]
+    BiometricUnavailable(String),
+
+    #[error("Biometric verification was cancelled")]
+    BiometricCancelled,
+
+    #[error("Biometric credentials were invalidated: {0}")]
+    BiometricInvalidated(String),
+
     #[error("Internal runtime task failed: {0}")]
     InternalError(String),
 }
@@ -58,6 +67,9 @@ impl CommandError {
             Self::CryptoError(_) => "CRYPTO_ERROR",
             Self::InvalidInput(_) => "INVALID_INPUT",
             Self::OperationInProgress => "OPERATION_IN_PROGRESS",
+            Self::BiometricUnavailable(_) => "BIOMETRIC_UNAVAILABLE",
+            Self::BiometricCancelled => "BIOMETRIC_CANCELLED",
+            Self::BiometricInvalidated(_) => "BIOMETRIC_INVALIDATED",
             Self::InternalError(_) => "INTERNAL_ERROR",
         }
     }
