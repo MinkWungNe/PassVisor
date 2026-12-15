@@ -58,9 +58,9 @@ When modifying UI or Rust modules:
 - **Comments & Docs:** Write all code comments and docstrings in **English** so the codebase stays consistent for open-source contributors.
 - **Naming:**
   - Rust (`src-tauri/src/`): `snake_case.rs` files, `snake_case` functions/variables, `PascalCase` types, `SCREAMING_SNAKE_CASE` constants.
-  - TypeScript/React (`src/`): `PascalCase.tsx` components, `camelCase.ts` hooks/utilities, `PascalCase` interfaces/types.
+  - TypeScript/React (`src-ui/`): `PascalCase.tsx` components, `camelCase.ts` hooks/utilities, `PascalCase` interfaces/types.
 - **UI Components:**
-  - Never use native HTML `title=` attributes in `src/` — use our custom singleton `<Tooltip>` component ([Tooltip.tsx](src/components/common/Tooltip.tsx)).
+  - Never use native HTML `title=` attributes in `src-ui/` — use our custom singleton `<Tooltip>` component ([Tooltip.tsx](src-ui/components/common/Tooltip.tsx)).
   - Reuse shared hooks (`useSpotlight`, `useRubberBand`, `usePointerSortable`) and preserve Light/Dark theme + mobile safe-area parity.
 - **Cryptography & RAM Hygiene:**
   - Never log master passwords, decrypted keys, or `concealed` field values.

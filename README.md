@@ -12,7 +12,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Android](https://img.shields.io/badge/Android-API_26%2B-3DDC84?logo=android&logoColor=000)](https://developer.android.com/)
-[![Release](https://img.shields.io/badge/Release-v0.1.0-2ea44f)](https://github.com/MinkWungNe/PassVisor/releases/tag/v0.1.0)
+[![Release](https://img.shields.io/badge/Release-v0.3.0-2ea44f)](https://github.com/MinkWungNe/PassVisor/releases/tag/v0.3.0)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
 [Overview](#overview--key-features) · [Architecture](#system-architecture) · [Security](#security-architecture) · [Tech Stack](#tech-stack) · [Structure](#project-structure) · [Getting Started](#getting-started) · [Testing & Builds](#testing--production-builds) · [Contributing](#contributing--community)
@@ -26,10 +26,13 @@
 **PassVisor** is a lightweight, offline-first password manager for **Windows** and **Android 8.0+ (API 26+)**. Sensitive credential payloads never leave your device and are encrypted locally in Rust before hitting SQLite storage.
 
 - **Zero-Knowledge Cryptography:** Derives a 256-bit master key via **Argon2id (RFC 9106)** (`64 MiB`, `3` iterations, `2` lanes) and encrypts each entry payload independently with **XChaCha20-Poly1305** (`0x01` versioned envelopes + random 192-bit CSPRNG nonces).
-- **Strict Memory Hygiene:** Master keys and decrypted buffers are wrapped in `zeroize::Zeroizing` / `ZeroizeOnDrop`, backed by single-flight KDF locking (`KdfFlightGuard`), configurable auto-lock timeouts (`1 / 5 / 15 / 30 min`), a 15-second background RAM sweeper, and 30-second auto-clearing clipboard.
-- **Streaming Deep Search Without Plaintext Dumps:** Filters by category and title before decrypting, streams candidate rows one by one inside `spawn_blocking`, immediately drops/zeroizes each payload per row, and excludes `concealed` password fields from search indexing.
-- **Dynamic Cards & Custom Categories:** Built-in templates (`login`, `card`, `note`), custom user categories with character allowlist validation and atomic entry reassignment on deletion, 60fps pointer drag-and-drop field reordering, and an integrated CSPRNG password generator with entropy estimation.
-- **Cross-Platform Adaptive UX:** Desktop 3-column layout (resizable spotlight splitters, cursor border glow, custom WCAG 1.4.13 singleton tooltips) paired with an Android mobile shell (edge-to-edge `--safe-top`, portrait lock, `adjustResize` keyboard reveal, hardware Back LIFO stack, EN/VI localization, Light/Dark/System themes).
+- **Strict Memory Hygiene & Atomic Key Rotation:** Master keys and decrypted buffers are wrapped in `zeroize::Zeroizing` / `ZeroizeOnDrop`, backed by single-flight KDF locking (`KdfFlightGuard`), configurable auto-lock timeouts (`1 / 5 / 15 / 30 min`), a 15-second background RAM sweeper, 30-second auto-clearing clipboard, and atomic master password rotation (`rotate_master_key`).
+- **2FA Authenticator Hub & Adaptive QR Scanner:** Built-in **RFC 6238** TOTP generator (`SHA-1`, `SHA-256`, `SHA-512`) and `otpauth://totp/` parser with a centralized Authenticator tab, standalone or card-linked 2FA codes, live countdown rings, and adaptive QR scanning (`tauri-plugin-barcode-scanner` on Android, lazy-loaded `jsQR` webcam + CSP-safe data URL image upload on desktop).
+- **Hardware Biometric Unlock (`Windows Hello` & `Android BiometricPrompt`):** Unlocks your vault in native RAM via **Windows Hello** (TPM 2.0 CNG RSA-OAEP / DPAPI fallback) and **Android `BiometricPrompt` + `AndroidKeyStore`** (AES-256-GCM Class 3), storing only wrapped keys in SQLite `key_slots`, blocking activation in True Portable Mode, and auto-revoking slots on master password rotation or enrollment changes.
+- **Android Native `AutofillService` (API 26+):** Auto-fills credentials in Chrome and Android apps (`android_packages`) with strict **eTLD+1** anti-phishing & HTTP anti-downgrade domain matching, hardware Biometric / Master Password verification (`AutofillAuthActivity` with `FLAG_SECURE`), manual fallback search, and sensitive TOTP clipboard copy.
+- **Vault Security Health & Opt-In Leak Check:** Offline Rust streaming audit flagging weak passwords, reused passwords (via per-scan CSPRNG HMAC-SHA256), stale logins (`>= 180` days), and missing 2FA, paired with a strict user-triggered Rust `k-Anonymity` HaveIBeenPwned range check (`Add-Padding: true`) keeping the WebView CSP 100% offline.
+- **30-Day Trash, Password History & Encrypted `.pvbackup`:** Soft-delete Trash with automatic 30-day expiry purge (`auto_purge_expired_trash`), automatic 10-item password history per card, offline XChaCha20-Poly1305 `.pvbackup` export/import, and Bitwarden / Chrome / Edge importers.
+- **Streaming Deep Search & Adaptive UX:** Pre-filters by category/title before single-row decryption inside `spawn_blocking`, zeroizes each payload per iteration, excludes `concealed` and `totp` fields from deep search, and adapts across Desktop 3-pane (`True Portable` / NSIS / MSI) and Android mobile shells with EN/VI localization and Light/Dark/System themes.
 
 ---
 
@@ -47,21 +50,35 @@ flowchart TB
 
     subgraph IPC["Rust Tauri v2 IPC & Session Guard (src-tauri/src/commands/)"]
         direction LR
-        CMD_VAULT["vault.rs (init, unlock, lock, auto-lock timeout)"]
-        CMD_ENTRIES["entries.rs (CRUD, favorite, streaming spawn_blocking search)"]
+        CMD_VAULT["vault.rs (init, unlock, lock, rotate key, auto-lock)"]
+        CMD_ENTRIES["entries.rs (CRUD, trash, restore, purge, deep search)"]
         CMD_CATS["categories.rs (list, create, delete custom categories)"]
-        STATE["AppState (Arc&lt;Mutex&lt;Connection&gt;&gt; · VaultSession · KdfFlightGuard)"]
+        CMD_BACKUP["backup.rs (.pvbackup & Bitwarden/Chrome/Edge import)"]
+        CMD_TOTP["totp.rs (URI parse, RFC 6238 codes, link to entry)"]
+        CMD_HEALTH["health.rs (offline health audit & opt-in k-Anonymity check)"]
+        CMD_BIO["biometric.rs (Windows Hello & Android BiometricPrompt unlock)"]
+        CMD_AF["autofill.rs (Android AutofillService system settings)"]
+        STATE["AppState (Arc&lt;Mutex&lt;Connection&gt;&gt; · VaultSession · StorageMode · KdfFlightGuard)"]
         CMD_VAULT --> STATE
         CMD_ENTRIES --> STATE
         CMD_CATS --> STATE
+        CMD_BACKUP --> STATE
+        CMD_TOTP --> STATE
+        CMD_HEALTH --> STATE
+        CMD_BIO --> STATE
+        CMD_AF --> STATE
     end
 
     subgraph CORE["Rust Security & Persistence Core (src-tauri/src/)"]
         direction LR
-        CRYPTO["crypto/ (Argon2id KDF + XChaCha20-Poly1305 AEAD + Zeroizing)"]
-        DB["db/ (vault, entries, categories, settings, WAL schema)"]
-        SQLITE[("SQLite vault.db (Encrypted BLOB Payloads + WAL)")]
+        CRYPTO["crypto/ (Argon2id, XChaCha20-Poly1305, totp.rs, health.rs, Zeroizing)"]
+        BIO_AF["biometric/ & autofill/ (WinRT/TPM/DPAPI, JNI, eTLD+1 matching)"]
+        DB["db/ (vault, entries, categories, settings, key_slots, health, backup, schema v2)"]
+        STORAGE["storage.rs (Portable vs Installed resolver)"]
+        SQLITE[("SQLite vault.db (Encrypted BLOB Payloads + key_slots + WAL)")]
         CRYPTO --> DB --> SQLITE
+        BIO_AF --> DB
+        STORAGE --> DB
     end
 
     API -->|"Tauri invoke()"| IPC
@@ -76,9 +93,14 @@ flowchart TB
 | Layer | Mechanism | Guarantee |
 | :--- | :--- | :--- |
 | **Key Derivation** | Argon2id (`64 MiB`, `t=3`, `p=2`) + 16B CSPRNG salt | GPU/ASIC brute-force resistance + single-flight `KdfFlightGuard` prevents concurrent OOM triggers |
-| **Encryption** | XChaCha20-Poly1305 (`[0x01][24B Nonce][Ciphertext+Tag]`) | Authenticated encryption with tamper detection (`MIN_PAYLOAD_LENGTH = 41`) and versioned envelope |
-| **Memory Lifecycle** | `Zeroizing<[u8; 32]>`, `ZeroizeOnDrop`, 15s reaper thread | Automatic zero-wipe on lock, idle timeout, and after each streamed search iteration |
+| **Encryption & Backups** | XChaCha20-Poly1305 (`[0x01][24B Nonce][Ciphertext+Tag]`) | Authenticated encryption with tamper detection (`MIN_PAYLOAD_LENGTH = 41`), bounded-KDF `.pvbackup` envelopes, and atomic `rotate_master_key` re-encryption |
+| **Memory Lifecycle** | `Zeroizing<[u8; 32]>`, `ZeroizeOnDrop`, 15s reaper thread | Automatic zero-wipe on lock, idle timeout, and after each streamed search, import, or TOTP evaluation |
+| **2FA & Deep Search** | `FieldType::Totp` redacted in `Debug` & excluded from search | TOTP secrets and `concealed` fields never surface in debug logs or deep search results |
+| **Hardware Biometrics** | Windows Hello + TPM/DPAPI; Android `BiometricPrompt` + `AndroidKeyStore` | Stores only wrapped 32B keys in `key_slots`; never stores Master Password; disabled in Portable Mode; auto-revoked on key rotation |
+| **Health & Leak Audit** | Local entropy, per-scan HMAC-SHA256 reuse, Rust TLS `k-Anonymity` | Passwords never leave RAM during offline scans; optional HIBP check sends only 5 SHA-1 hex prefix chars with `Add-Padding: true` |
+| **Android Autofill** | `PassVisorAutofillService` + JNI (`eTLD+1` + `android_packages`) | Enforces anti-phishing `eTLD+1` & HTTP anti-downgrade rules, `FLAG_SECURE` prompt, and sensitive TOTP clipboard copy |
 | **WebView & Clipboard** | Strict CSP (`object-src 'none'`, `frame-ancestors 'none'`) | Safe `http`/`https` URL opening only; 30s sensitive clipboard wipe with focus-resume fallback |
+| **Storage Isolation** | `portable.flag` / `data/` desktop storage resolver | True Portable isolation (`<exe_dir>/data/vault.db` + `WEBVIEW2_USER_DATA_FOLDER`) with startup write probing |
 | **Android Hardening** | `minSdk = 26`, `allowBackup="false"`, `FLAG_SECURE` | Blocks ADB cloud/device backup and prevents OS screenshots/recents thumbnail leaks |
 | **Release Hygiene** | Dynamic dev-only `mockApi` + verified APK signing | Zero demo credentials in production `dist/` bundles (`mockApi_in_dist=0`) |
 
@@ -96,12 +118,13 @@ For vulnerability reporting instructions and release verification steps, see [SE
 
 | Layer | Technologies & Libraries | Responsibility |
 | :--- | :--- | :--- |
-| **Runtime & Shell** | Tauri v2, Native OS WebView (WebView2 / Android WebView) | Cross-platform desktop & mobile host, strict CSP, scoped capabilities |
-| **Core Backend** | Rust (2021 Edition), Tokio/Tauri async runtime | Memory-safe IPC handlers, background auto-lock sweeper, `spawn_blocking` offload |
-| **Cryptography** | `argon2` (RFC 9106), `chacha20poly1305`, `rand`, `zeroize` | Master key derivation, AEAD encryption, CSPRNG salts/nonces, RAM wiping |
-| **Local Database** | SQLite (`rusqlite` bundled, WAL mode) | Encrypted entry BLOB storage, unencrypted sorted headers, settings, categories |
-| **Frontend UI** | React 19, TypeScript 6, Tailwind CSS v4, Lucide Icons, Vite 8 | Desktop 3-pane workspace, Mobile adaptive shell, EN/VI i18n, custom tooltips & physics |
-| **Testing** | Cargo Test (`42` unit tests), Vitest + Testing Library + Happy DOM (`41` tests) | Crypto roundtrip/tamper, streaming search, KDF guard, hooks & drag-drop verification |
+| **Runtime & Shell** | Tauri v2 (`opener`, `dialog`, `fs`, `barcode-scanner`), Native OS WebView | Cross-platform desktop & mobile host, file transfer (`content://` + desktop), native barcode scan, strict CSP |
+| **Core Backend** | Rust (2021 Edition), Tokio/Tauri async runtime, `csv`, `ureq` (TLS), `windows` (`0.62`), `jni` | Memory-safe IPC, background auto-lock sweeper, `spawn_blocking` offload, Windows Hello/TPM/DPAPI, Android JNI bridge, HIBP TLS range client |
+| **Cryptography** | `argon2` (RFC 9106), `chacha20poly1305`, `hmac`, `sha1`, `sha2`, `rand`, `zeroize` | Master key derivation, AEAD encryption, RFC 6238 TOTP (`SHA-1/256/512`), ephemeral HMAC reuse hashing, CSPRNG salts/nonces, RAM wiping |
+| **Local Database** | SQLite (`rusqlite` bundled, WAL mode, Schema `v2`) | Encrypted entry BLOB storage, `key_slots`, 30-day Trash tombstones, sync metadata, categories, atomic backup & key rotation |
+| **Android Native** | Kotlin, `androidx.biometric:biometric`, `AndroidKeyStore`, `AutofillService` (API 26+) | Class 3 BiometricPrompt key wrapping, `PassVisorAutofillService`, `AutofillAuthActivity` (`FLAG_SECURE`), AssistStructure parser |
+| **Frontend UI** | React 19, TypeScript 6, Tailwind CSS v4, Lucide Icons, `jsqr`, Vite 8 | Desktop 3-pane workspace, Mobile adaptive shell, Authenticator Hub, Security Audit, Biometric & Autofill settings, EN/VI i18n, custom tooltips & SVG spotlight |
+| **Testing** | Cargo Test (`77` unit tests), Vitest + Testing Library + Happy DOM (`67` tests across `21` files) | Crypto/TOTP vectors, `.pvbackup` & importers, Trash/history, health/k-Anonymity, biometric slots, `eTLD+1`/autofill matching, hooks & UI components |
 
 ---
 
@@ -112,35 +135,41 @@ PassVisor/
 ├── .github/                         # Issue YAML forms, PR template, security advisory redirect
 ├── assets/brand/                    # 6-variant PassVisor logos (Detail + Minimal SVG/PNG)
 ├── public/                          # Web favicon
+├── scripts/
+│   ├── build.ps1                    # Automated interactive/CLI release builder (NSIS, MSI, Portable, APK)
+│   └── package-portable.ps1         # Packages clean Windows True Portable folder & optional ZIP
 ├── SECURITY.md                      # Supported versions, private disclosure policy, APK verification
 ├── CONTRIBUTING.md                  # Dev setup, coding rules, Commit Message Convention
 ├── CODE_OF_CONDUCT.md               # Contributor Covenant v2.1
 │
-├── src/                             # React 19 + TypeScript Frontend
+├── src-ui/                          # React 19 + TypeScript Frontend
 │   ├── App.tsx                      # Root lifecycle coordinator & modal state
 │   ├── App.css                      # Theme tokens, spotlight CSS, custom scrollbars
 │   ├── components/
-│   │   ├── auth/                    # SetupScreen, LockScreen
-│   │   ├── common/                  # Button, Input, Modal, Skeleton, TitleBar, Toast, Tooltip, RubberBandGlowBars
-│   │   ├── dashboard/               # Sidebar, EntryList, EntryDetail, EntryForm, CreateCategoryModal, SettingsView
+│   │   ├── auth/                    # SetupScreen, LockScreen (+ biometric quick unlock)
+│   │   ├── common/                  # Button, Input, Modal, Skeleton, SpotlightBorder, TitleBar, Toast, Tooltip, RubberBandGlowBars
+│   │   ├── dashboard/               # Sidebar, EntryList, EntryDetail, EntryForm, AuthenticatorView, SecurityAuditView, Modals, SettingsView
 │   │   ├── generator/               # PasswordGeneratorContent & Modal
 │   │   ├── layout/                  # DesktopShell, MobileShell
 │   │   └── mobile/                  # MobileAppBar, BottomNav, CategoryFilterChips, FAB, MobileGeneratorView
-│   ├── hooks/                       # useVault, useEntries, useSecureClipboard, usePointerSortable, useRubberBand, ...
+│   ├── hooks/                       # useVault, useEntries, useSecureClipboard, usePointerSortable, useRubberBand, useSpotlight, ...
 │   ├── i18n/                        # English (en.ts) & Vietnamese (vi.ts) dictionaries
-│   ├── services/                    # tauriApi.ts, mockApi.ts (dev-only), passwordGen.ts, categoryValidation.ts
+│   ├── services/                    # tauriApi.ts, fileTransfer.ts, mockApi.ts (dev-only), passwordGen.ts, categoryValidation.ts
 │   └── utils/                       # error.ts
 │
 └── src-tauri/                       # Rust Core & Native Shells
-    ├── capabilities/                # Tauri v2 window permissions
-    ├── tauri.conf.json              # App metadata, window settings & strict CSP
-    ├── gen/android/                 # Selectively tracked Android Gradle, Manifest, ProGuard & MainActivity.kt
+    ├── capabilities/                # Tauri v2 window & mobile-only permissions
+    ├── tauri.conf.json              # App metadata (reads ../package.json version), window settings & strict CSP
+    ├── gen/android/                 # Selectively tracked Android Gradle, Manifest, ProGuard, Biometric & AutofillService Kotlin/XML sources
     └── src/
-        ├── lib.rs                   # App builder, WAL SQLite setup, 15s session reaper, IPC registration
-        ├── crypto/                  # kdf.rs (Argon2id), cipher.rs (XChaCha20-Poly1305)
-        ├── db/                      # vault.rs, entries.rs, categories.rs, settings.rs, schema.rs, mod.rs tests
-        ├── commands/                # vault.rs, entries.rs, categories.rs, state.rs, error.rs, mod.rs tests
-        └── models/                  # VaultEntry, VaultEntryHeader, CustomField (ZeroizeOnDrop)
+        ├── lib.rs                   # App builder, storage init, WAL SQLite setup, 15s session reaper, IPC registration
+        ├── storage.rs               # Deterministic Desktop Portable vs Installed path & WebView2 resolver
+        ├── biometric/               # mod.rs, windows.rs (Hello/TPM/DPAPI), android.rs (JNI bridge)
+        ├── autofill/                # mod.rs (eTLD+1 & android_packages matcher), jni_bridge.rs
+        ├── crypto/                  # kdf.rs, cipher.rs, totp.rs, health.rs (entropy, ephemeral HMAC, SHA-1 range)
+        ├── db/                      # vault, entries, categories, settings, key_slots, health, backup, importers, schema (v2), mod.rs tests
+        ├── commands/                # vault, entries, categories, biometric, autofill, health, backup, totp, state, error, mod.rs tests
+        └── models/                  # VaultEntry, VaultEntryHeader, CustomField, PasswordHistoryItem (ZeroizeOnDrop)
 ```
 
 ---
@@ -181,10 +210,10 @@ Run the full verification suite before opening a PR or cutting a release:
 # 1. Type-check frontend
 npx tsc --noEmit
 
-# 2. Run Vitest frontend test suite (41 tests)
+# 2. Run Vitest frontend test suite (67 tests across 21 files)
 npm test
 
-# 3. Run Rust backend crypto, db & IPC command tests (42 tests)
+# 3. Run Rust backend crypto, db, health, biometric, autofill & IPC tests (77 tests)
 cargo test --manifest-path src-tauri/Cargo.toml
 
 # 4. Build frontend bundle and verify mockApi is excluded from dist/
@@ -193,12 +222,16 @@ npm run build
 
 ### Release Packaging
 
-```bash
-# Windows portable executable (src-tauri/target/release/passvisor.exe)
-npm run build:portable
+```powershell
+# Interactive CLI release menu (choose any combination of NSIS, MSI, Portable, APK)
+npm run build:release
 
-# Signed Android aarch64 APK (requires gitignored src-tauri/gen/android/keystore.properties)
-npx tauri android build --apk --target aarch64 --ci
+# Automated full 5-artifact build into .builds/ (NSIS .exe + MSI + Portable folder & .zip + Android APK)
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Targets all
+
+# Build specific targets only (e.g. Windows Setup + Portable, or Android APK only)
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Targets nsis,portable
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Targets apk
 ```
 
 ---
