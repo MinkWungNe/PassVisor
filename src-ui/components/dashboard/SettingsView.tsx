@@ -1,14 +1,13 @@
 // ============================================================================
 // File: SettingsView.tsx
-// Description: Full-height settings view with theme selection, display language
-//              switcher, auto-lock info, and accurate GPL-3.0 metadata.
+// Description: Adaptive Settings view with full scrollable layout on Desktop
+//              and a clean 2-level Master->Detail navigation menu on Mobile.
 // ============================================================================
 
 import React, { useEffect, useState } from "react";
 import {
   Moon,
   Sun,
-  ArrowLeft,
   Clock,
   Info,
   Languages,
@@ -17,27 +16,42 @@ import {
   ShieldAlert,
   Fingerprint,
   Smartphone,
+  Cloud,
+  RefreshCw,
+  Unplug,
+  ChevronRight,
 } from "lucide-react";
 import { ThemeMode } from "../../hooks/useTheme";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { Language, TranslationKey, useI18n } from "../../i18n";
 import {
   disableBiometricUnlock,
+  disconnectSync,
   enableBiometricUnlock,
   getAndroidAutofillStatus,
   getAutoLockTimeout,
   getBiometricStatus,
+  getSyncStatus,
   openAndroidAutofillSettings,
   setAutoLockTimeout,
 } from "../../services/tauriApi";
-import { AndroidAutofillStatus, BiometricStatus } from "../../types";
-import { Tooltip } from "../common/Tooltip";
+import { AndroidAutofillStatus, BiometricStatus, SyncStatus } from "../../types";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { Button } from "../common/Button";
+import { Modal } from "../common/Modal";
 import { ChangePasswordModal } from "./ChangePasswordModal";
 import { BackupImportModal } from "./BackupImportModal";
+import { SyncSettingsModal } from "./SyncSettingsModal";
 import logoBlack from "../../../assets/brand/PassVisor_Logo-Detail-Black.svg";
 import logoWhite from "../../../assets/brand/PassVisor_Logo-Detail-White.svg";
+
+export type MobileSettingsSection =
+  | "appearance"
+  | "security"
+  | "autofill"
+  | "sync"
+  | "data"
+  | "about";
 
 const AUTO_LOCK_PRESETS: Array<{ secs: number; labelKey: TranslationKey }> = [
   { secs: 60, labelKey: "settings.timeout1m" },
@@ -53,25 +67,53 @@ export interface SettingsViewProps {
   onNotify?: (message: string, type?: "info" | "error") => void;
   onVaultChanged?: () => Promise<void> | void;
   onOpenSecurityAudit?: () => void;
+  syncStatus?: SyncStatus | null;
+  isSyncing?: boolean;
+  onSyncNow?: () => Promise<void> | void;
+  onRefreshSyncStatus?: () => Promise<void> | void;
   isMobile?: boolean;
+  mobileSection?: MobileSettingsSection | null;
+  onMobileSectionChange?: (section: MobileSettingsSection | null) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   theme,
   onThemeChange,
-  onClose,
   onNotify,
   onVaultChanged,
   onOpenSecurityAudit,
+  syncStatus: propSyncStatus,
+  isSyncing = false,
+  onSyncNow,
+  onRefreshSyncStatus,
   isMobile = false,
+  mobileSection: controlledMobileSection,
+  onMobileSectionChange,
 }) => {
   const { lang, setLang, t } = useI18n();
   const [timeoutSecs, setTimeoutSecs] = useState<number>(300);
   const [biometricStatus, setBiometricStatus] = useState<BiometricStatus | null>(null);
   const [isBioBusy, setIsBioBusy] = useState(false);
   const [autofillStatus, setAutofillStatus] = useState<AndroidAutofillStatus | null>(null);
+  const [localSyncStatus, setLocalSyncStatus] = useState<SyncStatus | null>(null);
+  const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
+  const [isDisconnectConfirmOpen, setIsDisconnectConfirmOpen] = useState(false);
+  const [isSyncActionBusy, setIsSyncActionBusy] = useState(false);
   const [isChangePwdOpen, setIsChangePwdOpen] = useState(false);
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
+  const [internalMobileSection, setInternalMobileSection] =
+    useState<MobileSettingsSection | null>(null);
+
+  const activeMobileSection =
+    controlledMobileSection !== undefined ? controlledMobileSection : internalMobileSection;
+  const setActiveMobileSection = (sec: MobileSettingsSection | null) => {
+    if (onMobileSectionChange) {
+      onMobileSectionChange(sec);
+    } else {
+      setInternalMobileSection(sec);
+    }
+  };
+
   const { scrollRef, innerRef, startGlowRef, endGlowRef, handlers } = useRubberBand({
     axis: "y",
     enableWheel: !isMobile,
@@ -85,12 +127,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         if (active) setTimeoutSecs(secs);
       })
       .catch(() => {});
-    getBiometricStatus()
-      .then((bio) => {
-        if (active) setBiometricStatus(bio);
-      })
-      .catch(() => {});
-
+    if (!propSyncStatus) {
+      getSyncStatus?.()
+        .then((st) => {
+          if (active) setLocalSyncStatus(st);
+        })
+        .catch(() => {});
+    }
+    const refreshBiometric = () => {
+      getBiometricStatus()
+        .then((bio) => {
+          if (active) setBiometricStatus(bio);
+        })
+        .catch(() => {});
+    };
     const refreshAutofill = () => {
       getAndroidAutofillStatus()
         .then((af) => {
@@ -98,13 +148,76 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         })
         .catch(() => {});
     };
+    refreshBiometric();
     refreshAutofill();
-    window.addEventListener("focus", refreshAutofill);
+    const handleResume = () => {
+      refreshBiometric();
+      refreshAutofill();
+    };
+    window.addEventListener("focus", handleResume);
+    document.addEventListener("visibilitychange", handleResume);
     return () => {
       active = false;
-      window.removeEventListener("focus", refreshAutofill);
+      window.removeEventListener("focus", handleResume);
+      document.removeEventListener("visibilitychange", handleResume);
     };
-  }, []);
+  }, [propSyncStatus]);
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [activeMobileSection, scrollRef]);
+
+  const effectiveSyncStatus = propSyncStatus ?? localSyncStatus;
+  const effectiveSyncing = isSyncing || isSyncActionBusy || Boolean(effectiveSyncStatus?.is_syncing);
+
+  const syncProviderName = (type?: SyncStatus["provider_type"]) => {
+    if (type === "local_folder") return t("sync.providerLocal");
+    if (type === "web_dav") return t("sync.providerWebdav");
+    if (type === "g_drive") return t("sync.providerGdrive");
+    return t("sync.providerNone");
+  };
+
+  const handleRefreshSync = async () => {
+    await onRefreshSyncStatus?.();
+    if (!propSyncStatus) {
+      try {
+        const next = await getSyncStatus();
+        setLocalSyncStatus(next);
+      } catch {
+        // ignore in settings view
+      }
+    }
+  };
+
+  const handleTriggerSync = async () => {
+    if (onSyncNow) {
+      await onSyncNow();
+      return;
+    }
+    setIsSyncActionBusy(true);
+    try {
+      await handleRefreshSync();
+    } finally {
+      setIsSyncActionBusy(false);
+    }
+  };
+
+  const handleConfirmDisconnect = async () => {
+    setIsSyncActionBusy(true);
+    try {
+      const next = await disconnectSync();
+      setLocalSyncStatus(next);
+      setIsDisconnectConfirmOpen(false);
+      await onRefreshSyncStatus?.();
+      onNotify?.(t("sync.disconnectedToast"), "info");
+    } catch {
+      onNotify?.(t("sync.errGeneric"), "error");
+    } finally {
+      setIsSyncActionBusy(false);
+    }
+  };
 
   const handleOpenAutofillSettings = async () => {
     try {
@@ -160,6 +273,607 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const themeSummary =
+    theme === "system"
+      ? t("settings.themeSystem")
+      : theme === "light"
+      ? t("settings.themeLight")
+      : t("settings.themeDark");
+  const langSummary = lang === "vi" ? "Tiếng Việt" : "English";
+  const timeoutPreset = AUTO_LOCK_PRESETS.find((p) => p.secs === timeoutSecs);
+  const timeoutSummary = timeoutPreset ? t(timeoutPreset.labelKey) : `${Math.round(timeoutSecs / 60)}m`;
+
+  const renderAppearanceSection = () => (
+    <div className="flex flex-col gap-6">
+      {/* Appearance Theme */}
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          <Moon size={14} />
+          <span>{t("settings.themeHeading")}</span>
+        </div>
+
+        <div className="p-1 rounded-2xl bg-zinc-200 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 grid grid-cols-3 gap-1 relative shadow-inner">
+          <button
+            type="button"
+            onClick={() => onThemeChange("light")}
+            className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-semibold transition-colors duration-150 cursor-pointer ${
+              theme === "light"
+                ? "bg-white text-zinc-950 shadow-xs"
+                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            }`}
+          >
+            <Sun size={15} />
+            <span>{t("settings.themeLight")}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onThemeChange("dark")}
+            className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-semibold transition-colors duration-150 cursor-pointer ${
+              theme === "dark"
+                ? "bg-zinc-800 text-white shadow-xs"
+                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            }`}
+          >
+            <Moon size={15} />
+            <span>{t("settings.themeDark")}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onThemeChange("system")}
+            className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-semibold transition-colors duration-150 cursor-pointer ${
+              theme === "system"
+                ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
+                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            }`}
+          >
+            <span className="w-3.5 h-3.5 rounded-full border border-current flex items-center justify-center text-[9px] font-bold">
+              A
+            </span>
+            <span>{t("settings.themeSystem")}</span>
+          </button>
+        </div>
+        <p className="text-[11px] text-zinc-500 px-1">
+          {theme === "system"
+            ? t("settings.themeHintSystem")
+            : theme === "light"
+            ? t("settings.themeHintLight")
+            : t("settings.themeHintDark")}
+        </p>
+      </div>
+
+      {/* Display Language */}
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          <Languages size={14} />
+          <span>{t("settings.langHeading")}</span>
+        </div>
+
+        <div className="p-1 rounded-2xl bg-zinc-200 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 grid grid-cols-2 gap-1 shadow-inner">
+          {(
+            [
+              { id: "en" as Language, label: "English" },
+              { id: "vi" as Language, label: "Tiếng Việt" },
+            ]
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setLang(opt.id)}
+              className={`flex items-center justify-center py-2 px-3 rounded-xl text-xs font-semibold transition-colors duration-150 cursor-pointer ${
+                lang === opt.id
+                  ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
+                  : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <p className="text-[11px] text-zinc-500 px-1">{t("settings.langHint")}</p>
+      </div>
+    </div>
+  );
+
+  const renderSecuritySection = (includeInlineDesktopExtras: boolean) => (
+    <div className="flex flex-col gap-3">
+      {!isMobile && (
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          <Clock size={14} />
+          <span>{t("settings.securityHeading")}</span>
+        </div>
+      )}
+
+      <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs">
+        <div className="flex flex-col gap-1">
+          <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            {t("settings.timeoutTitle")}
+          </span>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            {t("settings.timeoutDesc")}
+          </p>
+        </div>
+        <div className="p-1 rounded-2xl bg-zinc-200 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 grid grid-cols-4 gap-1 shadow-inner">
+          {AUTO_LOCK_PRESETS.map((preset) => (
+            <button
+              key={preset.secs}
+              type="button"
+              onClick={() => void handleSelectTimeout(preset.secs)}
+              className={`py-2 px-2 rounded-xl text-xs font-semibold transition-colors duration-150 cursor-pointer ${
+                timeoutSecs === preset.secs
+                  ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
+                  : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900"
+              }`}
+            >
+              {t(preset.labelKey)}
+            </button>
+          ))}
+        </div>
+        <p className="text-[11px] text-zinc-500">{t("settings.timeoutNote")}</p>
+      </div>
+
+      <div
+        className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${
+          isMobile ? "flex flex-col gap-3" : "flex items-center justify-between gap-4"
+        }`}
+      >
+        <div className="flex flex-col gap-0.5 min-w-0">
+          <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            {t("settings.changePwdTitle")}
+          </span>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+            {t("settings.changePwdDesc")}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          size={isMobile ? "md" : "sm"}
+          onClick={() => setIsChangePwdOpen(true)}
+          className={isMobile ? "w-full" : "shrink-0"}
+        >
+          <KeyRound size={14} />
+          <span>{t("settings.changePwdBtn")}</span>
+        </Button>
+      </div>
+
+      <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs">
+        <div
+          className={
+            isMobile ? "flex flex-col gap-3" : "flex items-center justify-between gap-4"
+          }
+        >
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {t("settings.bioTitle")}
+              </span>
+              {biometricStatus?.available && (
+                <span
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    biometricStatus.enabled
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
+                  }`}
+                >
+                  {biometricStatus.enabled
+                    ? t("settings.bioEnabledBadge")
+                    : t("settings.bioDisabledBadge")}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              {t("settings.bioDesc")}
+            </p>
+          </div>
+          {biometricStatus?.available && !biometricStatus.blocked_by_portable && (
+            <Button
+              type="button"
+              variant={biometricStatus.enabled ? "secondary" : "primary"}
+              size={isMobile ? "md" : "sm"}
+              isLoading={isBioBusy}
+              onClick={() => void handleToggleBiometric()}
+              className={isMobile ? "w-full" : "shrink-0"}
+            >
+              <Fingerprint size={14} />
+              <span>
+                {biometricStatus.enabled
+                  ? t("settings.bioDisableBtn")
+                  : t("settings.bioEnableBtn")}
+              </span>
+            </Button>
+          )}
+        </div>
+        {biometricStatus?.blocked_by_portable ? (
+          <div className="border-t border-zinc-200/80 dark:border-zinc-800/80 pt-2.5 flex items-start gap-2 text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0 mt-1.5" />
+            <p>{t("settings.bioPortableNote")}</p>
+          </div>
+        ) : (
+          biometricStatus &&
+          !biometricStatus.available && (
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 bg-zinc-100 dark:bg-zinc-950/70 border border-zinc-200 dark:border-zinc-800 rounded-xl px-3 py-2 leading-relaxed">
+              {t("settings.bioUnavailableNote")}
+            </p>
+          )
+        )}
+      </div>
+
+      {includeInlineDesktopExtras && autofillStatus?.supported && renderAutofillCard()}
+      {includeInlineDesktopExtras && onOpenSecurityAudit && renderHealthCard()}
+    </div>
+  );
+
+  const renderAutofillCard = () => (
+    <div
+      className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${
+        isMobile ? "flex flex-col gap-3" : "flex items-center justify-between gap-4"
+      }`}
+    >
+      <div className="flex flex-col gap-1 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            {t("settings.autofillTitle")}
+          </span>
+          {autofillStatus && (
+            <span
+              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                autofillStatus.enabled
+                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                  : "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
+              }`}
+            >
+              {autofillStatus.enabled
+                ? t("settings.autofillEnabledBadge")
+                : t("settings.autofillDisabledBadge")}
+            </span>
+          )}
+        </div>
+        <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+          {t("settings.autofillDesc")}
+        </p>
+      </div>
+      <Button
+        type="button"
+        variant={autofillStatus?.enabled ? "secondary" : "primary"}
+        size={isMobile ? "md" : "sm"}
+        onClick={() => void handleOpenAutofillSettings()}
+        className={isMobile ? "w-full" : "shrink-0"}
+      >
+        <Smartphone size={14} />
+        <span>{t("settings.autofillOpenBtn")}</span>
+      </Button>
+    </div>
+  );
+
+  const renderHealthCard = () => (
+    <div
+      className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${
+        isMobile ? "flex flex-col gap-3" : "flex items-center justify-between gap-4"
+      }`}
+    >
+      <div className="flex flex-col gap-0.5 min-w-0">
+        <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+          {t("settings.healthTitle")}
+        </span>
+        <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+          {t("settings.healthDesc")}
+        </p>
+      </div>
+      <Button
+        type="button"
+        variant="secondary"
+        size={isMobile ? "md" : "sm"}
+        onClick={onOpenSecurityAudit}
+        className={isMobile ? "w-full" : "shrink-0"}
+      >
+        <ShieldAlert size={14} />
+        <span>{t("settings.healthBtn")}</span>
+      </Button>
+    </div>
+  );
+
+  const renderSyncSection = () => (
+    <div className="flex flex-col gap-3">
+      {!isMobile && (
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          <Cloud size={14} />
+          <span>{t("sync.settingsHeading")}</span>
+        </div>
+      )}
+
+      <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-col gap-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {t("sync.cardTitle")}
+              </span>
+              <span
+                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  effectiveSyncing
+                    ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                    : effectiveSyncStatus?.last_error
+                    ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                    : effectiveSyncStatus?.configured
+                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                    : "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
+                }`}
+              >
+                {effectiveSyncing
+                  ? t("sync.statusSyncing")
+                  : effectiveSyncStatus?.last_error
+                  ? t("sync.statusError")
+                  : effectiveSyncStatus?.configured
+                  ? t("sync.statusConnected")
+                  : t("sync.statusDisconnected")}
+              </span>
+            </div>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              {t("sync.cardDesc")}
+            </p>
+          </div>
+        </div>
+
+        {effectiveSyncStatus?.configured && (
+          <div className="rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 px-3 py-2.5 flex flex-col gap-1 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                {syncProviderName(effectiveSyncStatus.provider_type)}
+              </span>
+              {effectiveSyncStatus.pending_changes > 0 && (
+                <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                  {t("sync.pendingCount", { count: effectiveSyncStatus.pending_changes })}
+                </span>
+              )}
+            </div>
+            {effectiveSyncStatus.provider_label && (
+              <span className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate font-mono">
+                {effectiveSyncStatus.provider_label}
+              </span>
+            )}
+            <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              {effectiveSyncStatus.last_synced_at
+                ? t("sync.lastSynced", {
+                    time: new Date(effectiveSyncStatus.last_synced_at * 1000).toLocaleString(),
+                  })
+                : t("sync.neverSynced")}
+            </span>
+          </div>
+        )}
+
+        {effectiveSyncStatus?.last_error && (
+          <div className="border-y border-zinc-200/80 dark:border-zinc-800/80 py-2 flex items-start gap-2 text-[11px] text-zinc-700 dark:text-zinc-300 break-words">
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0 mt-1.5" />
+            <span>{effectiveSyncStatus.last_error}</span>
+          </div>
+        )}
+
+        <div className={isMobile ? "flex flex-col gap-2 pt-0.5" : "flex flex-wrap items-center gap-2 pt-0.5"}>
+          {effectiveSyncStatus?.configured && (
+            <Button
+              type="button"
+              variant="primary"
+              size={isMobile ? "md" : "sm"}
+              isLoading={effectiveSyncing}
+              onClick={() => void handleTriggerSync()}
+              className={isMobile ? "w-full" : ""}
+            >
+              <RefreshCw size={14} className={effectiveSyncing ? "animate-spin" : ""} />
+              <span>{t("sync.syncNowBtn")}</span>
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant={effectiveSyncStatus?.configured ? "secondary" : "primary"}
+            size={isMobile ? "md" : "sm"}
+            onClick={() => setIsSyncModalOpen(true)}
+            className={isMobile ? "w-full" : ""}
+          >
+            <Cloud size={14} />
+            <span>
+              {effectiveSyncStatus?.configured ? t("sync.switchBtn") : t("sync.configureBtn")}
+            </span>
+          </Button>
+          {effectiveSyncStatus?.configured && (
+            <Button
+              type="button"
+              variant="secondary"
+              size={isMobile ? "md" : "sm"}
+              onClick={() => setIsDisconnectConfirmOpen(true)}
+              className={`text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 ${
+                isMobile ? "w-full" : ""
+              }`}
+            >
+              <Unplug size={14} />
+              <span>{t("sync.disconnectBtn")}</span>
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderDataSection = (includeHealthOnMobile: boolean) => (
+    <div className="flex flex-col gap-3">
+      {!isMobile && (
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          <DatabaseBackup size={14} />
+          <span>{t("settings.dataHeading")}</span>
+        </div>
+      )}
+
+      <div
+        className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${
+          isMobile ? "flex flex-col gap-3" : "flex items-center justify-between gap-4"
+        }`}
+      >
+        <div className="flex flex-col gap-0.5 min-w-0">
+          <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            {t("settings.backupExportTitle")}
+          </span>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+            {t("settings.backupExportDesc")}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          size={isMobile ? "md" : "sm"}
+          onClick={() => setIsBackupModalOpen(true)}
+          className={isMobile ? "w-full" : "shrink-0"}
+        >
+          <DatabaseBackup size={14} />
+          <span>{t("settings.backupManageBtn")}</span>
+        </Button>
+      </div>
+
+      {includeHealthOnMobile && onOpenSecurityAudit && renderHealthCard()}
+    </div>
+  );
+
+  const renderAboutSection = () => (
+    <div className="flex flex-col gap-3">
+      {!isMobile && (
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          <Info size={14} />
+          <span>{t("settings.aboutHeading")}</span>
+        </div>
+      )}
+
+      <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-4 shadow-xs">
+        <div className="flex items-center gap-3.5">
+          <img
+            src={logoBlack}
+            alt="PassVisor"
+            draggable={false}
+            className="w-11 h-11 block dark:hidden object-contain translate-x-0.5 shrink-0 select-none pointer-events-none"
+          />
+          <img
+            src={logoWhite}
+            alt="PassVisor"
+            draggable={false}
+            className="w-11 h-11 hidden dark:block object-contain translate-x-0.5 shrink-0 select-none pointer-events-none"
+          />
+          <div>
+            <h4 className="text-base font-bold tracking-tight text-zinc-950 dark:text-white">
+              PassVisor
+            </h4>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              {t("app.tagline")}
+            </p>
+          </div>
+        </div>
+
+        <div className="divide-y divide-zinc-200/80 dark:divide-zinc-800/80 border-t border-zinc-200/80 dark:border-zinc-800/80 text-xs">
+          <div className="py-2.5 flex items-center justify-between gap-4">
+            <span className="text-zinc-500 dark:text-zinc-400">{t("settings.versionLabel")}</span>
+            <span className="font-mono font-medium text-zinc-800 dark:text-zinc-200">{__APP_VERSION__}</span>
+          </div>
+          <div className="py-2.5 flex items-center justify-between gap-4">
+            <span className="text-zinc-500 dark:text-zinc-400">{t("settings.devBy")}</span>
+            <span className="font-medium text-zinc-800 dark:text-zinc-200 text-right">MinkWungNe Studio</span>
+          </div>
+          <div className="py-2.5 flex items-center justify-between gap-4">
+            <span className="text-zinc-500 dark:text-zinc-400">{t("settings.cryptoLabel")}</span>
+            <span className="font-mono text-zinc-700 dark:text-zinc-300 text-right">XChaCha20-Poly1305 • Argon2id</span>
+          </div>
+          <div className="pt-2.5 flex items-center justify-between gap-4">
+            <span className="text-zinc-500 dark:text-zinc-400">{t("settings.licenseLabel")}</span>
+            <span className="font-medium text-zinc-700 dark:text-zinc-300 text-right">{t("settings.licenseValue")}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const mobileMenuItems: Array<{
+    id: MobileSettingsSection;
+    title: string;
+    subtitle: string;
+    icon: React.ComponentType<{ size?: number; className?: string }>;
+    badge?: { text: string; tone: "emerald" | "rose" | "sky" | "neutral" };
+  }> = [
+    {
+      id: "appearance",
+      title: t("settings.menuAppearance"),
+      subtitle: `${themeSummary} • ${langSummary}`,
+      icon: Sun,
+    },
+    {
+      id: "security",
+      title: t("settings.menuSecurity"),
+      subtitle: biometricStatus?.available
+        ? `${timeoutSummary} • ${
+            biometricStatus.enabled ? t("settings.bioEnabledBadge") : t("settings.bioDisabledBadge")
+          }`
+        : timeoutSummary,
+      icon: Fingerprint,
+    },
+    ...(autofillStatus?.supported
+      ? [
+          {
+            id: "autofill" as MobileSettingsSection,
+            title: t("settings.menuAutofill"),
+            subtitle: autofillStatus.enabled
+              ? t("settings.autofillEnabledBadge")
+              : t("settings.autofillDisabledBadge"),
+            icon: Smartphone,
+            badge: {
+              text: autofillStatus.enabled
+                ? t("settings.autofillEnabledBadge")
+                : t("settings.autofillDisabledBadge"),
+              tone: autofillStatus.enabled ? ("emerald" as const) : ("neutral" as const),
+            },
+          },
+        ]
+      : []),
+    {
+      id: "sync",
+      title: t("settings.menuSync"),
+      subtitle: effectiveSyncStatus?.configured
+        ? syncProviderName(effectiveSyncStatus.provider_type)
+        : t("sync.statusDisconnected"),
+      icon: Cloud,
+      badge: {
+        text: effectiveSyncing
+          ? t("sync.statusSyncing")
+          : effectiveSyncStatus?.last_error
+          ? t("sync.statusError")
+          : effectiveSyncStatus?.configured
+          ? t("sync.statusConnected")
+          : t("sync.statusDisconnected"),
+        tone: effectiveSyncing
+          ? "sky"
+          : effectiveSyncStatus?.last_error
+          ? "rose"
+          : effectiveSyncStatus?.configured
+          ? "emerald"
+          : "neutral",
+      },
+    },
+    {
+      id: "data",
+      title: t("settings.menuDataHealth"),
+      subtitle: t("settings.menuDataHealthDesc"),
+      icon: DatabaseBackup,
+    },
+    {
+      id: "about",
+      title: t("settings.menuAbout"),
+      subtitle: `PassVisor v${__APP_VERSION__}`,
+      icon: Info,
+    },
+  ];
+
+  const badgeToneClass = (tone: "emerald" | "rose" | "sky" | "neutral") => {
+    if (tone === "emerald") return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
+    if (tone === "rose") return "bg-rose-500/15 text-rose-700 dark:text-rose-300";
+    if (tone === "sky") return "bg-sky-500/15 text-sky-700 dark:text-sky-300";
+    return "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400";
+  };
+
   return (
     <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-left transition-colors duration-150">
       <RubberBandGlowBars axis="y" startRef={startGlowRef} endRef={endGlowRef} />
@@ -175,395 +889,156 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         >
           {/* Top Header (Desktop only; mobile uses MobileAppBar) */}
           {!isMobile && (
-            <div className="h-[100px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <Tooltip content={t("common.backToItems")} placement="right">
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    aria-label={t("common.backToItems")}
-                    className="p-2 rounded-xl border border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-900 transition-all duration-150 cursor-pointer"
-                  >
-                    <ArrowLeft size={18} />
-                  </button>
-                </Tooltip>
-                <div>
-                  <h2 className="text-xl font-bold tracking-tight text-zinc-900 dark:text-white">
-                    {t("settings.title")}
-                  </h2>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                    {t("settings.subtitle")}
-                  </p>
-                </div>
+            <div className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center justify-between">
+              <div className="min-w-0">
+                <h2 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
+                  {t("settings.title")}
+                </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+                  {t("settings.subtitle")}
+                </p>
               </div>
             </div>
           )}
 
-      {/* Main Settings Sections */}
-      <div className="p-5 sm:p-6 pb-8 flex flex-col gap-8 max-w-2xl">
-        {/* Section 1: Appearance Theme */}
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-            <Moon size={14} />
-            <span>{t("settings.themeHeading")}</span>
-          </div>
-
-          <div className="p-1 rounded-2xl bg-zinc-200 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 grid grid-cols-3 gap-1 relative shadow-inner">
-            <button
-              type="button"
-              onClick={() => onThemeChange("light")}
-              className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-semibold transition-colors duration-150 cursor-pointer ${
-                theme === "light"
-                  ? "bg-white text-zinc-950 shadow-xs"
-                  : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              }`}
-            >
-              <Sun size={15} />
-              <span>{t("settings.themeLight")}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onThemeChange("dark")}
-              className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-semibold transition-colors duration-150 cursor-pointer ${
-                theme === "dark"
-                  ? "bg-zinc-800 text-white shadow-xs"
-                  : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              }`}
-            >
-              <Moon size={15} />
-              <span>{t("settings.themeDark")}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onThemeChange("system")}
-              className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-semibold transition-colors duration-150 cursor-pointer ${
-                theme === "system"
-                  ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
-                  : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              }`}
-            >
-              <span className="w-3.5 h-3.5 rounded-full border border-current flex items-center justify-center text-[9px] font-bold">
-                A
-              </span>
-              <span>{t("settings.themeSystem")}</span>
-            </button>
-          </div>
-          <p className="text-[11px] text-zinc-500 px-1">
-            {theme === "system"
-              ? t("settings.themeHintSystem")
-              : theme === "light"
-              ? t("settings.themeHintLight")
-              : t("settings.themeHintDark")}
-          </p>
-        </div>
-
-        {/* Section 2: Display Language */}
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-            <Languages size={14} />
-            <span>{t("settings.langHeading")}</span>
-          </div>
-
-          <div className="p-1 rounded-2xl bg-zinc-200 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 grid grid-cols-2 gap-1 shadow-inner">
-            {(
-              [
-                { id: "en" as Language, label: "English" },
-                { id: "vi" as Language, label: "Tiếng Việt" },
-              ]
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setLang(opt.id)}
-                className={`flex items-center justify-center py-2 px-3 rounded-xl text-xs font-semibold transition-colors duration-150 cursor-pointer ${
-                  lang === opt.id
-                    ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
-                    : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-          <p className="text-[11px] text-zinc-500 px-1">{t("settings.langHint")}</p>
-        </div>
-
-        {/* Section 3: Security & Auto-Lock */}
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-            <Clock size={14} />
-            <span>{t("settings.securityHeading")}</span>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs">
-            <div className="flex flex-col gap-1">
-              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                {t("settings.timeoutTitle")}
-              </span>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                {t("settings.timeoutDesc")}
-              </p>
-            </div>
-            <div className="p-1 rounded-2xl bg-zinc-200 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 grid grid-cols-4 gap-1 shadow-inner">
-              {AUTO_LOCK_PRESETS.map((preset) => (
-                <button
-                  key={preset.secs}
-                  type="button"
-                  onClick={() => void handleSelectTimeout(preset.secs)}
-                  className={`py-2 px-2 rounded-xl text-xs font-semibold transition-colors duration-150 cursor-pointer ${
-                    timeoutSecs === preset.secs
-                      ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
-                      : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900"
-                  }`}
-                >
-                  {t(preset.labelKey)}
-                </button>
-              ))}
-            </div>
-            <p className="text-[11px] text-zinc-500">{t("settings.timeoutNote")}</p>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 shadow-xs">
-            <div className="flex flex-col gap-0.5 min-w-0">
-              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                {t("settings.changePwdTitle")}
-              </span>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                {t("settings.changePwdDesc")}
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => setIsChangePwdOpen(true)}
-              className="shrink-0"
-            >
-              <KeyRound size={13} />
-              <span>{t("settings.changePwdBtn")}</span>
-            </Button>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex flex-col gap-0.5 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                    {t("settings.bioTitle")}
-                  </span>
-                  {biometricStatus?.available && (
-                    <span
-                      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        biometricStatus.enabled
-                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                          : "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
-                      }`}
+          {isMobile ? (
+            activeMobileSection === null ? (
+              /* Mobile Level 1: Clean Drill-Down Settings Menu List */
+              <div className="p-4 pb-8 flex flex-col gap-2.5 max-w-2xl">
+                {mobileMenuItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveMobileSection(item.id)}
+                      className="w-full p-3.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 text-left shadow-xs active:scale-[0.99] transition-transform cursor-pointer"
                     >
-                      {biometricStatus.enabled
-                        ? t("settings.bioEnabledBadge")
-                        : t("settings.bioDisabledBadge")}
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  {t("settings.bioDesc")}
-                </p>
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="w-9 h-9 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700/80 flex items-center justify-center text-zinc-700 dark:text-zinc-200 shrink-0">
+                          <Icon size={17} />
+                        </div>
+                        <div className="flex flex-col min-w-0 flex-1">
+                          <span className="text-sm font-semibold text-zinc-950 dark:text-white truncate">
+                            {item.title}
+                          </span>
+                          <span className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                            {item.subtitle}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {item.badge && (
+                          <span
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeToneClass(
+                              item.badge.tone
+                            )}`}
+                          >
+                            {item.badge.text}
+                          </span>
+                        )}
+                        <ChevronRight size={16} className="text-zinc-400 dark:text-zinc-500" />
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
-              {biometricStatus?.available && !biometricStatus.blocked_by_portable && (
-                <Button
-                  type="button"
-                  variant={biometricStatus.enabled ? "secondary" : "primary"}
-                  size="sm"
-                  isLoading={isBioBusy}
-                  onClick={() => void handleToggleBiometric()}
-                  className="shrink-0"
-                >
-                  <Fingerprint size={13} />
-                  <span>
-                    {biometricStatus.enabled
-                      ? t("settings.bioDisableBtn")
-                      : t("settings.bioEnableBtn")}
-                  </span>
-                </Button>
-              )}
-            </div>
-            {biometricStatus?.blocked_by_portable ? (
-              <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 leading-relaxed">
-                {t("settings.bioPortableNote")}
-              </p>
             ) : (
-              biometricStatus &&
-              !biometricStatus.available && (
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 bg-zinc-100 dark:bg-zinc-950/70 border border-zinc-200 dark:border-zinc-800 rounded-xl px-3 py-2 leading-relaxed">
-                  {t("settings.bioUnavailableNote")}
-                </p>
-              )
-            )}
-          </div>
-
-          {autofillStatus?.supported && (
-            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 shadow-xs">
-              <div className="flex flex-col gap-0.5 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                    {t("settings.autofillTitle")}
-                  </span>
-                  <span
-                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                      autofillStatus.enabled
-                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                        : "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
-                    }`}
-                  >
-                    {autofillStatus.enabled
-                      ? t("settings.autofillEnabledBadge")
-                      : t("settings.autofillDisabledBadge")}
-                  </span>
-                </div>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  {t("settings.autofillDesc")}
-                </p>
+              /* Mobile Level 2: Dedicated Sub-Page per Section */
+              <div className="p-4 pb-10 flex flex-col gap-6 max-w-2xl animate-view-fade">
+                {activeMobileSection === "appearance" && renderAppearanceSection()}
+                {activeMobileSection === "security" && renderSecuritySection(false)}
+                {activeMobileSection === "autofill" && autofillStatus?.supported && (
+                  <div className="flex flex-col gap-3">{renderAutofillCard()}</div>
+                )}
+                {activeMobileSection === "sync" && renderSyncSection()}
+                {activeMobileSection === "data" && renderDataSection(true)}
+                {activeMobileSection === "about" && renderAboutSection()}
               </div>
-              <Button
-                type="button"
-                variant={autofillStatus.enabled ? "secondary" : "primary"}
-                size="sm"
-                onClick={() => void handleOpenAutofillSettings()}
-                className="shrink-0"
-              >
-                <Smartphone size={13} />
-                <span>{t("settings.autofillOpenBtn")}</span>
-              </Button>
+            )
+          ) : (
+            /* Desktop Full Scrollable View */
+            <div className="p-5 sm:p-6 pb-8 flex flex-col gap-8 max-w-2xl w-full mx-auto">
+              {renderAppearanceSection()}
+              {renderSecuritySection(true)}
+              {renderSyncSection()}
+              {renderDataSection(false)}
+              {renderAboutSection()}
             </div>
           )}
-
-          {onOpenSecurityAudit && (
-            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 shadow-xs">
-              <div className="flex flex-col gap-0.5 min-w-0">
-                <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                  {t("settings.healthTitle")}
-                </span>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  {t("settings.healthDesc")}
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={onOpenSecurityAudit}
-                className="shrink-0"
-              >
-                <ShieldAlert size={13} />
-                <span>{t("settings.healthBtn")}</span>
-              </Button>
-            </div>
-          )}
-        </div>
-
-        <ChangePasswordModal
-          isOpen={isChangePwdOpen}
-          onClose={() => setIsChangePwdOpen(false)}
-          onSuccess={() => {
-            onNotify?.(t("settings.changePwdSuccess"), "info");
-            void getBiometricStatus()
-              .then((bio) => setBiometricStatus(bio))
-              .catch(() => {});
-          }}
-        />
-
-        {/* Section 4: Data & Backup */}
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-            <DatabaseBackup size={14} />
-            <span>{t("settings.dataHeading")}</span>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 shadow-xs">
-            <div className="flex flex-col gap-0.5 min-w-0">
-              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                {t("settings.backupExportTitle")}
-              </span>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                {t("settings.backupExportDesc")}
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => setIsBackupModalOpen(true)}
-              className="shrink-0"
-            >
-              <DatabaseBackup size={13} />
-              <span>{t("settings.backupManageBtn")}</span>
-            </Button>
-          </div>
-        </div>
-
-        <BackupImportModal
-          isOpen={isBackupModalOpen}
-          onClose={() => setIsBackupModalOpen(false)}
-          onNotify={(msg, type) => onNotify?.(msg, type)}
-          onImported={() => onVaultChanged?.()}
-        />
-
-        {/* Section 5: About */}
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-            <Info size={14} />
-            <span>{t("settings.aboutHeading")}</span>
-          </div>
-
-          <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-4 shadow-xs">
-            <div className="flex items-center gap-3.5">
-              <img
-                src={logoBlack}
-                alt="PassVisor"
-                draggable={false}
-                className="w-11 h-11 block dark:hidden object-contain translate-x-0.5 shrink-0 select-none pointer-events-none"
-              />
-              <img
-                src={logoWhite}
-                alt="PassVisor"
-                draggable={false}
-                className="w-11 h-11 hidden dark:block object-contain translate-x-0.5 shrink-0 select-none pointer-events-none"
-              />
-              <div>
-                <h4 className="text-base font-bold tracking-tight text-zinc-950 dark:text-white">
-                  PassVisor
-                </h4>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  {t("app.tagline")}
-                </p>
-              </div>
-            </div>
-
-            <div className="divide-y divide-zinc-200/80 dark:divide-zinc-800/80 border-t border-zinc-200/80 dark:border-zinc-800/80 text-xs">
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-zinc-500 dark:text-zinc-400">{t("settings.versionLabel")}</span>
-                <span className="font-mono font-medium text-zinc-800 dark:text-zinc-200">{__APP_VERSION__}</span>
-              </div>
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-zinc-500 dark:text-zinc-400">{t("settings.devBy")}</span>
-                <span className="font-medium text-zinc-800 dark:text-zinc-200 text-right">MinkWungNe Studio</span>
-              </div>
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-zinc-500 dark:text-zinc-400">{t("settings.cryptoLabel")}</span>
-                <span className="font-mono text-zinc-700 dark:text-zinc-300 text-right">XChaCha20-Poly1305 • Argon2id</span>
-              </div>
-              <div className="pt-2.5 flex items-center justify-between gap-4">
-                <span className="text-zinc-500 dark:text-zinc-400">{t("settings.licenseLabel")}</span>
-                <span className="font-medium text-zinc-700 dark:text-zinc-300 text-right">{t("settings.licenseValue")}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-          </div>
         </div>
       </div>
+
+      <ChangePasswordModal
+        isOpen={isChangePwdOpen}
+        onClose={() => setIsChangePwdOpen(false)}
+        onSuccess={() => {
+          onNotify?.(t("settings.changePwdSuccess"), "info");
+          void onVaultChanged?.();
+          void getBiometricStatus()
+            .then((bio) => setBiometricStatus(bio))
+            .catch(() => {});
+        }}
+      />
+
+      <SyncSettingsModal
+        isOpen={isSyncModalOpen}
+        onClose={() => setIsSyncModalOpen(false)}
+        currentStatus={effectiveSyncStatus}
+        onConfigured={async () => {
+          await handleRefreshSync();
+          await handleTriggerSync();
+        }}
+        onVaultReplaced={async () => {
+          await handleRefreshSync();
+          await onVaultChanged?.();
+          void getBiometricStatus()
+            .then((bio) => setBiometricStatus(bio))
+            .catch(() => {});
+          onNotify?.(t("sync.replaceSuccessToast"), "info");
+        }}
+      />
+
+      <Modal
+        isOpen={isDisconnectConfirmOpen}
+        onClose={() => setIsDisconnectConfirmOpen(false)}
+        title={t("sync.disconnectTitle")}
+        maxWidth="sm"
+      >
+        <div className="flex flex-col gap-4 text-left">
+          <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+            {t("sync.disconnectConfirm")}
+          </p>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setIsDisconnectConfirmOpen(false)}
+              disabled={isSyncActionBusy}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              isLoading={isSyncActionBusy}
+              onClick={() => void handleConfirmDisconnect()}
+            >
+              {t("sync.disconnectBtn")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <BackupImportModal
+        isOpen={isBackupModalOpen}
+        onClose={() => setIsBackupModalOpen(false)}
+        onNotify={(msg, type) => onNotify?.(msg, type)}
+        onImported={() => onVaultChanged?.()}
+      />
     </div>
   );
 };

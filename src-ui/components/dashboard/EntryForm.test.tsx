@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { EntryForm } from "./EntryForm";
 import { VaultEntry } from "../../types";
+import * as tauriApi from "../../services/tauriApi";
 
 describe("EntryForm", () => {
   afterEach(() => {
@@ -280,11 +281,49 @@ describe("EntryForm", () => {
     expect((screen.getByDisplayValue("JBSWY3DPEHPK3PXP") as HTMLInputElement).value).toBe("JBSWY3DPEHPK3PXP");
   });
 
-  it("validates, adds, removes, and saves linked android_packages for logins", async () => {
+  it("hides Linked Android Apps UI on Desktop while preserving existing android_packages on save", async () => {
+    const onSave = vi.fn(async () => true);
+    const existingWithPkg: VaultEntry = {
+      id: "entry-android-preserved",
+      title: "Shopee",
+      category: "login",
+      is_favorite: false,
+      fields: [{ id: "u", label: "Username", field_type: "text", value: "mink" }],
+      android_packages: ["com.shopee.vn"],
+      created_at: 1000,
+      updated_at: 1000,
+    };
+
+    render(
+      <EntryForm
+        initialEntry={existingWithPkg}
+        isAndroid={false}
+        onSave={onSave}
+        onCancel={vi.fn()}
+        onOpenGeneratorForField={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByText(/Linked Android Apps/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Choose Installed App" })).toBeNull();
+
+    fireEvent.submit(screen.getByPlaceholderText(/Google Account/i).closest("form")!);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const saved = (onSave.mock.calls[0] as unknown[])[0] as VaultEntry;
+    expect(saved.android_packages).toEqual(["com.shopee.vn"]);
+  });
+
+  it("lets Android users pick installed apps via picker and enter manual package IDs", async () => {
+    vi.spyOn(tauriApi, "listInstalledAndroidApps").mockResolvedValue([
+      { package_name: "com.github.android", label: "GitHub", icon_data_url: null },
+      { package_name: "vn.com.techcombank.bb.app", label: "Techcombank", icon_data_url: null },
+    ]);
+
     const onSave = vi.fn(async () => true);
     render(
       <EntryForm
         initialEntry={null}
+        isAndroid={true}
         onSave={onSave}
         onCancel={vi.fn()}
         onOpenGeneratorForField={vi.fn()}
@@ -294,34 +333,56 @@ describe("EntryForm", () => {
     const titleInput = screen.getByPlaceholderText(/Google Account/i);
     fireEvent.change(titleInput, { target: { value: "GitHub App" } });
 
+    // Open Installed App Picker and select GitHub
+    fireEvent.click(screen.getByRole("button", { name: "Choose Installed App" }));
+    await waitFor(() => {
+      expect(screen.getByText("Techcombank")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByText("GitHub"));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    // Open manual fallback, validate invalid, duplicate, and add second package
+    fireEvent.click(screen.getByRole("button", { name: "Enter package ID manually" }));
     const pkgInput = screen.getByPlaceholderText("e.g. com.github.android") as HTMLInputElement;
     const addBtn = screen.getByRole("button", { name: "Add App" });
 
-    // Rejects invalid package ID
     fireEvent.change(pkgInput, { target: { value: "invalidpkg" } });
     fireEvent.click(addBtn);
     expect(screen.getByText(/Enter a valid Android package ID/i)).toBeTruthy();
 
-    // Adds valid normalized package ID
-    fireEvent.change(pkgInput, { target: { value: "  Com.GitHub.Android  " } });
-    fireEvent.click(addBtn);
-    expect(screen.getByText("com.github.android")).toBeTruthy();
-    expect(pkgInput.value).toBe("");
-
-    // Rejects duplicate
     fireEvent.change(pkgInput, { target: { value: "com.github.android" } });
     fireEvent.click(addBtn);
     expect(screen.getByText(/already linked/i)).toBeTruthy();
 
-    // Add second package then remove the first
     fireEvent.change(pkgInput, { target: { value: "com.github.enterprise" } });
     fireEvent.click(addBtn);
     fireEvent.click(screen.getByRole("button", { name: "Remove linked app com.github.android" }));
-    expect(screen.queryByText("com.github.android")).toBeNull();
 
     fireEvent.submit(titleInput.closest("form")!);
     expect(onSave).toHaveBeenCalledTimes(1);
     const saved = (onSave.mock.calls[0] as unknown[])[0] as VaultEntry;
     expect(saved.android_packages).toEqual(["com.github.enterprise"]);
+  });
+
+  it("pre-selects template fields from initialCategory", () => {
+    const { container } = render(
+      <EntryForm
+        initialEntry={null}
+        initialCategory="card"
+        onSave={vi.fn(async () => true)}
+        onCancel={vi.fn()}
+        onOpenGeneratorForField={vi.fn()}
+      />
+    );
+
+    const categorySelect = container.querySelector("select") as HTMLSelectElement;
+    expect(categorySelect.value).toBe("card");
+    const labels = (screen.getAllByPlaceholderText("Field Label") as HTMLInputElement[]).map((i) => i.value);
+    expect(labels).toEqual([
+      "Cardholder Name",
+      "Card Number",
+      "Expiry Date (MM/YY)",
+      "Security Code (CVV)",
+    ]);
   });
 });

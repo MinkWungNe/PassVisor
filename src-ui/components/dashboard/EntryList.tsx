@@ -7,19 +7,16 @@
 
 import React from "react";
 import {
-  Search,
   Plus,
   Star,
   Layers,
-  X,
   Trash2,
 } from "lucide-react";
 import { VaultEntryHeader } from "../../types";
-import { EntryListSkeleton } from "../common/Skeleton";
 import { getCategoryIcon } from "../common/categoryIcon";
+import { SearchBar } from "../common/SearchBar";
 import { useI18n } from "../../i18n";
 import { useRubberBand } from "../../hooks/useRubberBand";
-import { Tooltip } from "../common/Tooltip";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { SpotlightBorder } from "../common/SpotlightBorder";
 
@@ -146,46 +143,16 @@ export const EntryList: React.FC<EntryListProps> = ({
         )}
 
         {/* Search Input Box */}
-        <div className="spotlight-card relative flex items-center rounded-xl border border-zinc-200/90 dark:border-zinc-800 focus-within:border-zinc-400 dark:focus-within:border-zinc-700 bg-zinc-100/80 dark:bg-zinc-900/90 transition-colors shadow-xs">
-          <SpotlightBorder radius={12} glowSize={200} />
-          <Search
-            size={14}
-            className="absolute left-3 text-zinc-400 dark:text-zinc-500 pointer-events-none"
-          />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder={t("list.searchPlaceholder")}
-            aria-label={t("list.searchAria")}
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            className={`w-full bg-transparent border-0 rounded-xl pl-9 ${
-              isMobile ? "pr-10 py-2 text-sm" : "pr-16 py-1.5 text-xs"
-            } text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none`}
-          />
-          {searchQuery ? (
-            <Tooltip content={t("list.clearSearch")} placement="top">
-              <button
-                type="button"
-                onClick={() => onSearchChange("")}
-                aria-label={t("list.clearSearch")}
-                className="absolute right-1.5 p-2 sm:p-1 rounded-md text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer transition-colors"
-              >
-                <X size={13} />
-              </button>
-            </Tooltip>
-          ) : (
-            !isMobile && (
-              <kbd className="absolute right-3 text-[10px] font-mono text-zinc-400 dark:text-zinc-500 pointer-events-none select-none">
-                Ctrl+F
-              </kbd>
-            )
-          )}
-        </div>
+        <SearchBar
+          value={searchQuery}
+          onChange={onSearchChange}
+          placeholder={t("list.searchPlaceholder")}
+          ariaLabel={t("list.searchAria")}
+          clearAriaLabel={t("list.clearSearch")}
+          inputRef={searchInputRef}
+          isMobile={isMobile}
+          shortcutHint="Ctrl+F"
+        />
       </div>
 
       {afterSearch}
@@ -214,9 +181,7 @@ export const EntryList: React.FC<EntryListProps> = ({
               isMobile ? "pb-24" : ""
             }`}
           >
-            {isLoading && headers.length === 0 ? (
-              <EntryListSkeleton />
-            ) : headers.length === 0 ? (
+            {isLoading && headers.length === 0 ? null : headers.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-12 px-4 text-center text-zinc-500 select-none">
                 {searchQuery ? (
                   <>

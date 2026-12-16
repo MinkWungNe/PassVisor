@@ -20,8 +20,9 @@ import {
   ShieldCheck,
   ShieldAlert,
   Trash2,
+  RefreshCw,
 } from "lucide-react";
-import { CustomCategory } from "../../types";
+import { CustomCategory, SyncStatus } from "../../types";
 import { useI18n } from "../../i18n";
 import { Tooltip } from "../common/Tooltip";
 import { SpotlightBorder } from "../common/SpotlightBorder";
@@ -43,6 +44,9 @@ export interface SidebarProps {
   counts?: Record<string, number>;
   width?: number;
   isSnapping?: boolean;
+  syncStatus?: SyncStatus | null;
+  isSyncing?: boolean;
+  onSyncNow?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -62,6 +66,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   counts,
   width = 224,
   isSnapping = false,
+  syncStatus,
+  isSyncing = false,
+  onSyncNow,
 }) => {
   const { t } = useI18n();
   const isCollapsed = width < 100;
@@ -236,12 +243,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <Tooltip content={t("nav.authenticator")} placement="right" disabled={!isCollapsed}>
           <button
             onClick={onOpenAuthenticator}
-            className={`group flex items-center h-9 w-full px-3 gap-2.5 overflow-hidden rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
+            className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
               isAuthenticatorActive
                 ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
                 : "bg-zinc-50 dark:bg-zinc-950 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
             }`}
           >
+            <SpotlightBorder radius={12} />
             <ShieldCheck
               size={16}
               className={`shrink-0 ${
@@ -258,12 +266,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={onOpenSecurityAudit}
-            className={`group flex items-center h-9 w-full px-3 gap-2.5 overflow-hidden rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
+            className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
               isSecurityAuditActive
                 ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
                 : "bg-zinc-50 dark:bg-zinc-950 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
             }`}
           >
+            <SpotlightBorder radius={12} />
             <ShieldAlert
               size={16}
               className={`shrink-0 ${
@@ -279,8 +288,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <Tooltip content={t("gen.title")} placement="right" disabled={!isCollapsed}>
           <button
             onClick={onOpenGenerator}
-            className="group flex items-center h-9 w-full px-3 gap-2.5 overflow-hidden rounded-xl text-xs font-medium border border-transparent bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 transition-colors duration-150 cursor-pointer"
+            className="relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border border-transparent bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 transition-colors duration-150 cursor-pointer"
           >
+            <SpotlightBorder radius={12} />
             <Sparkles size={16} className="shrink-0 text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100" />
             {!isCollapsed && <span className="animate-sidebar-mode truncate">{t("nav.generator")}</span>}
           </button>
@@ -303,7 +313,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectCategory("trash")}
-                className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 overflow-hidden rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer min-w-0 ${
+                className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer min-w-0 ${
                   isTrashActive
                     ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
                     : "bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100"
@@ -342,22 +352,67 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <Tooltip content={t("nav.settings")} placement="right" disabled={!isCollapsed}>
           <button
             onClick={onOpenSettings}
-            className={`group flex items-center h-9 w-full px-3 gap-2.5 overflow-hidden rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
+            className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
               isSettingsActive
                 ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
                 : "bg-zinc-50 dark:bg-zinc-950 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
             }`}
           >
+            <SpotlightBorder radius={12} />
             <Settings size={16} className={`shrink-0 ${isSettingsActive ? "text-zinc-950 dark:text-white" : "text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100"}`} />
             {!isCollapsed && <span className="animate-sidebar-mode truncate">{t("nav.settings")}</span>}
           </button>
         </Tooltip>
 
+        {syncStatus?.configured && onSyncNow && (
+          <Tooltip
+            content={
+              isSyncing
+                ? t("sync.statusSyncing")
+                : syncStatus.last_error
+                ? t("sync.statusError")
+                : t("sync.syncNowBtn")
+            }
+            placement="right"
+            disabled={!isCollapsed}
+          >
+            <button
+              type="button"
+              onClick={onSyncNow}
+              disabled={isSyncing}
+              className="relative group spotlight-card flex items-center justify-between h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border border-transparent bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 transition-colors duration-150 cursor-pointer disabled:opacity-60"
+            >
+              <SpotlightBorder radius={12} />
+              <div className="flex items-center gap-2.5 min-w-0">
+                <RefreshCw
+                  size={15}
+                  className={`shrink-0 ${
+                    isSyncing
+                      ? "animate-spin text-sky-600 dark:text-sky-400"
+                      : syncStatus.last_error
+                      ? "text-rose-500"
+                      : "text-emerald-600 dark:text-emerald-400"
+                  }`}
+                />
+                {!isCollapsed && (
+                  <span className="animate-sidebar-mode truncate">
+                    {isSyncing ? t("sync.statusSyncing") : t("sync.syncNowBtn")}
+                  </span>
+                )}
+              </div>
+              {!isCollapsed && syncStatus.pending_changes > 0 && !isSyncing && (
+                <span className="animate-sidebar-mode shrink-0 w-2 h-2 rounded-full bg-amber-500" />
+              )}
+            </button>
+          </Tooltip>
+        )}
+
         <Tooltip content={t("nav.lockVault")} shortcut="Ctrl+L" placement="right" disabled={!isCollapsed}>
           <button
             onClick={onLock}
-            className="group flex items-center justify-between h-9 w-full px-3 gap-2.5 overflow-hidden rounded-xl text-xs font-medium border border-transparent bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors duration-150 cursor-pointer"
+            className="relative group spotlight-card spotlight-danger flex items-center justify-between h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border border-transparent bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors duration-150 cursor-pointer"
           >
+            <SpotlightBorder radius={12} />
             <div className="flex items-center gap-2.5 min-w-0">
               <Lock size={16} className="shrink-0" />
               {!isCollapsed && <span className="animate-sidebar-mode truncate">{t("nav.lockVault")}</span>}

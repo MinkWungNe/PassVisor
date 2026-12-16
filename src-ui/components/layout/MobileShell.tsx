@@ -1,25 +1,26 @@
 // ============================================================================
 // File: MobileShell.tsx
 // Description: Mobile single-column navigation shell with MobileAppBar,
-//              CategoryFilterChips, fullscreen form/detail, generator, settings,
-//              and BottomNav.
+//              CategoryFilterChips, fullscreen form/2FA/settings sub-pages, and
+//              BottomNav.
 // ============================================================================
 
 import React from "react";
 import { Trash2 } from "lucide-react";
-import { CustomCategory, VaultEntry, VaultEntryHeader } from "../../types";
+import { CustomCategory, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
 import { ThemeMode } from "../../hooks/useTheme";
 import { useI18n } from "../../i18n";
 import { MobileAppBar } from "../mobile/MobileAppBar";
 import { BottomNav, MobileTab } from "../mobile/BottomNav";
 import { CategoryFilterChips } from "../mobile/CategoryFilterChips";
-import { MobileFloatingActionButton } from "../mobile/MobileFloatingActionButton";
+import { VaultFabSpeedDial } from "../mobile/VaultFabSpeedDial";
 import { MobileGeneratorView } from "../mobile/MobileGeneratorView";
 import { EntryForm } from "../dashboard/EntryForm";
 import { EntryDetail } from "../dashboard/EntryDetail";
 import { EntryList } from "../dashboard/EntryList";
-import { SettingsView } from "../dashboard/SettingsView";
+import { MobileSettingsSection, SettingsView } from "../dashboard/SettingsView";
 import { AuthenticatorView } from "../dashboard/AuthenticatorView";
+import { TotpForm } from "../dashboard/TotpForm";
 import { SecurityAuditView } from "../dashboard/SecurityAuditView";
 
 export interface MobileShellProps {
@@ -27,17 +28,25 @@ export interface MobileShellProps {
   onThemeChange: (theme: ThemeMode) => void;
   mobileTab: MobileTab;
   onMobileTabChange: (tab: MobileTab) => void;
+  mobileSettingsSection: MobileSettingsSection | null;
+  onMobileSettingsSectionChange: (section: MobileSettingsSection | null) => void;
   isFormOpen: boolean;
   editingEntry: VaultEntry | null;
+  newEntryCategory?: string;
   onCloseForm: () => void;
   onSaveEntry: (entry: VaultEntry, isNew: boolean) => Promise<boolean>;
   onOpenGeneratorForField: (fieldId: string) => void;
   generatedPassword: { fieldId: string; value: string } | null;
   onConsumeGeneratedPassword: () => void;
   isPromotingFromTotp: boolean;
+  isTotpFormOpen: boolean;
+  editingTotpEntry: VaultEntry | null;
+  initialTotpSecret?: string;
+  onOpenAddTotp: (initialSecret?: string) => void;
+  onOpenEditTotp: (entry: VaultEntry) => void;
+  onCloseTotpForm: () => void;
   selectedEntry: VaultEntry | null;
   selectedId: string | null;
-  isDetailLoading: boolean;
   onClearSelectedEntry: () => void;
   onSelectEntry: (id: string) => void;
   onEdit: (entry: VaultEntry) => void;
@@ -45,7 +54,11 @@ export interface MobileShellProps {
   onToggleFavorite: (id: string) => void;
   onCopy: (text: string, fieldId?: string, isSensitive?: boolean) => void;
   copiedFieldId: string | null;
-  onAddNew: () => void;
+  onAddNew: (category?: string) => void;
+  isFabOpen: boolean;
+  onFabOpenChange: (open: boolean) => void;
+  isFabSheetOpen: boolean;
+  onFabSheetOpenChange: (open: boolean) => void;
   onOpenGenerator: () => void;
   headers: VaultEntryHeader[];
   vaultHeaders: VaultEntryHeader[];
@@ -76,6 +89,10 @@ export interface MobileShellProps {
   isSecurityAuditOpen: boolean;
   onOpenSecurityAudit: () => void;
   onCloseSecurityAudit: () => void;
+  syncStatus?: SyncStatus | null;
+  isSyncing?: boolean;
+  onSyncNow?: () => Promise<void> | void;
+  onRefreshSyncStatus?: () => Promise<void> | void;
   sharedOverlays: React.ReactNode;
 }
 
@@ -84,17 +101,25 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   onThemeChange,
   mobileTab,
   onMobileTabChange,
+  mobileSettingsSection,
+  onMobileSettingsSectionChange,
   isFormOpen,
   editingEntry,
+  newEntryCategory,
   onCloseForm,
   onSaveEntry,
   onOpenGeneratorForField,
   generatedPassword,
   onConsumeGeneratedPassword,
   isPromotingFromTotp,
+  isTotpFormOpen,
+  editingTotpEntry,
+  initialTotpSecret,
+  onOpenAddTotp,
+  onOpenEditTotp,
+  onCloseTotpForm,
   selectedEntry,
   selectedId,
-  isDetailLoading,
   onClearSelectedEntry,
   onSelectEntry,
   onEdit,
@@ -103,6 +128,10 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   onCopy,
   copiedFieldId,
   onAddNew,
+  isFabOpen,
+  onFabOpenChange,
+  isFabSheetOpen,
+  onFabSheetOpenChange,
   onOpenGenerator,
   headers,
   vaultHeaders,
@@ -133,18 +162,48 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   isSecurityAuditOpen,
   onOpenSecurityAudit,
   onCloseSecurityAudit,
+  syncStatus,
+  isSyncing = false,
+  onSyncNow,
+  onRefreshSyncStatus,
   sharedOverlays,
 }) => {
   const { t } = useI18n();
+
+  const settingsSectionTitle = (sec: MobileSettingsSection): string => {
+    switch (sec) {
+      case "appearance":
+        return t("settings.menuAppearance");
+      case "security":
+        return t("settings.menuSecurity");
+      case "autofill":
+        return t("settings.menuAutofill");
+      case "sync":
+        return t("settings.menuSync");
+      case "data":
+        return t("settings.menuDataHealth");
+      case "about":
+        return t("settings.menuAbout");
+    }
+  };
+
+  const isInSettingsSubPage =
+    mobileTab === "settings" && mobileSettingsSection !== null && !isSecurityAuditOpen;
 
   const mobileTitle = isFormOpen
     ? editingEntry && !isPromotingFromTotp
       ? t("mobile.editCard")
       : t("mobile.addCard")
+    : isTotpFormOpen
+    ? editingTotpEntry
+      ? t("auth2fa.editTitle")
+      : t("auth2fa.addTitle")
     : selectedEntry
     ? t("mobile.cardDetail")
     : isSecurityAuditOpen
     ? t("health.title")
+    : isInSettingsSubPage && mobileSettingsSection
+    ? settingsSectionTitle(mobileSettingsSection)
     : mobileTab === "authenticator"
     ? t("auth2fa.title")
     : mobileTab === "generator"
@@ -153,21 +212,32 @@ export const MobileShell: React.FC<MobileShellProps> = ({
     ? t("nav.settings")
     : t("nav.vault");
 
+  const showBack = Boolean(
+    isFormOpen || isTotpFormOpen || selectedEntry || isSecurityAuditOpen || isInSettingsSubPage
+  );
+
   return (
     <>
       <MobileAppBar
         title={mobileTitle}
-        showBack={Boolean(isFormOpen || selectedEntry || isSecurityAuditOpen)}
+        showBack={showBack}
         onBack={() => {
           if (isFormOpen) {
             onCloseForm();
+          } else if (isTotpFormOpen) {
+            onCloseTotpForm();
           } else if (selectedEntry) {
             onClearSelectedEntry();
           } else if (isSecurityAuditOpen) {
             onCloseSecurityAudit();
+          } else if (isInSettingsSubPage) {
+            onMobileSettingsSectionChange(null);
           }
         }}
         onLock={onLock}
+        syncStatus={syncStatus}
+        isSyncing={isSyncing}
+        onSyncNow={onSyncNow ? () => void onSyncNow() : undefined}
       />
 
       <main className="relative flex-1 overflow-hidden flex flex-col">
@@ -175,6 +245,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
           <div className="flex-1 overflow-y-auto animate-view-fade">
             <EntryForm
               initialEntry={editingEntry}
+              initialCategory={newEntryCategory}
               customCategories={customCategories}
               onSave={onSaveEntry}
               onCancel={onCloseForm}
@@ -185,11 +256,24 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               isPromotingFromTotp={isPromotingFromTotp}
             />
           </div>
+        ) : isTotpFormOpen ? (
+          <div className="flex-1 overflow-y-auto animate-view-fade">
+            <TotpForm
+              editingEntry={editingTotpEntry}
+              initialSecret={initialTotpSecret}
+              vaultHeaders={vaultHeaders}
+              onSaveEntry={onSaveEntry}
+              onPromoteToCard={onPromoteTotpToCard}
+              onVaultChanged={onVaultChanged}
+              onNotify={onNotify}
+              onCancel={onCloseTotpForm}
+              isMobilePage={true}
+            />
+          </div>
         ) : selectedEntry ? (
           <div className="flex-1 flex flex-col overflow-hidden animate-view-fade">
             <EntryDetail
               entry={selectedEntry}
-              isLoading={isDetailLoading}
               onEdit={onEdit}
               onDelete={onDeleteEntry}
               onToggleFavorite={onToggleFavorite}
@@ -259,7 +343,16 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               />
             </div>
 
-            {!isTrashView && <MobileFloatingActionButton onClick={onAddNew} />}
+            {!isTrashView && (
+              <VaultFabSpeedDial
+                customCategories={customCategories}
+                isOpen={isFabOpen}
+                onOpenChange={onFabOpenChange}
+                isSheetOpen={isFabSheetOpen}
+                onSheetOpenChange={onFabSheetOpenChange}
+                onSelectCategory={(cat) => onAddNew(cat)}
+              />
+            )}
           </div>
         ) : mobileTab === "authenticator" ? (
           <div className="flex-1 flex flex-col overflow-hidden animate-view-fade">
@@ -275,6 +368,8 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               onPromoteToCard={onPromoteTotpToCard}
               onVaultChanged={onVaultChanged}
               onNotify={onNotify}
+              onOpenAddTotp={onOpenAddTotp}
+              onOpenEditTotp={onOpenEditTotp}
               isMobile={true}
             />
           </div>
@@ -291,7 +386,13 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               onNotify={onNotify}
               onVaultChanged={onVaultChanged}
               onOpenSecurityAudit={onOpenSecurityAudit}
+              syncStatus={syncStatus}
+              isSyncing={isSyncing}
+              onSyncNow={onSyncNow}
+              onRefreshSyncStatus={onRefreshSyncStatus}
               isMobile={true}
+              mobileSection={mobileSettingsSection}
+              onMobileSectionChange={onMobileSettingsSectionChange}
             />
           </div>
         )}
@@ -299,9 +400,13 @@ export const MobileShell: React.FC<MobileShellProps> = ({
         {sharedOverlays}
       </main>
 
-      {!selectedEntry && !isFormOpen && !isSecurityAuditOpen && (
-        <BottomNav currentTab={mobileTab} onTabChange={onMobileTabChange} />
-      )}
+      {!selectedEntry &&
+        !isFormOpen &&
+        !isTotpFormOpen &&
+        !isSecurityAuditOpen &&
+        !isInSettingsSubPage && (
+          <BottomNav currentTab={mobileTab} onTabChange={onMobileTabChange} />
+        )}
     </>
   );
 };

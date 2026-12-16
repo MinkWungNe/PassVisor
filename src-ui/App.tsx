@@ -8,12 +8,14 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { CustomCategory, VaultEntry } from "./types";
 import { useVault } from "./hooks/useVault";
 import { useEntries } from "./hooks/useEntries";
+import { useSync } from "./hooks/useSync";
 import { useSecureClipboard } from "./hooks/useSecureClipboard";
 import { useActivityTracker } from "./hooks/useActivityTracker";
 import { useTheme } from "./hooks/useTheme";
 import { useResponsiveLayout } from "./hooks/useResponsiveLayout";
 import { useSpotlight } from "./hooks/useSpotlight";
 import { useMobileShellEffects } from "./hooks/useMobileShellEffects";
+import { useFormError } from "./hooks/useFormError";
 import { useI18n } from "./i18n";
 
 import { SetupScreen } from "./components/auth/SetupScreen";
@@ -24,9 +26,13 @@ import { TitleBar } from "./components/common/TitleBar";
 import { Toast } from "./components/common/Toast";
 import { Modal } from "./components/common/Modal";
 import { Button } from "./components/common/Button";
+import { FormErrorSlot } from "./components/common/FormErrorSlot";
+import { Input } from "./components/common/Input";
+import { getErrorCode, getErrorMessage } from "./utils/error";
 import { DesktopShell } from "./components/layout/DesktopShell";
 import { MobileShell } from "./components/layout/MobileShell";
 import { MobileTab } from "./components/mobile/BottomNav";
+import { MobileSettingsSection } from "./components/dashboard/SettingsView";
 import {
   DevScreenSwitcher,
   DevScreenTarget,
@@ -101,7 +107,6 @@ export function App() {
     selectedTrashedDeletedAt,
     searchQuery,
     isLoading: isListLoading,
-    isDetailLoading,
     error: entriesError,
     setSelectedCategory,
     setSearchQuery,
@@ -123,6 +128,14 @@ export function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<VaultEntry | null>(null);
+  const [newEntryCategory, setNewEntryCategory] = useState<string>("login");
+  const [isTotpFormOpen, setIsTotpFormOpen] = useState(false);
+  const [editingTotpEntry, setEditingTotpEntry] = useState<VaultEntry | null>(null);
+  const [initialTotpSecret, setInitialTotpSecret] = useState<string | undefined>(undefined);
+  const [mobileSettingsSection, setMobileSettingsSection] =
+    useState<MobileSettingsSection | null>(null);
+  const [isFabOpen, setIsFabOpen] = useState(false);
+  const [isFabSheetOpen, setIsFabSheetOpen] = useState(false);
   const [isPromotingTotp, setIsPromotingTotp] = useState(false);
 
   const [isGeneratorOpen, setIsGeneratorOpen] = useState(false);
@@ -142,6 +155,14 @@ export function App() {
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [deleteCategoryCandidate, setDeleteCategoryCandidate] =
     useState<CustomCategory | null>(null);
+  const [reauthPassword, setReauthPassword] = useState("");
+  const {
+    error: reauthError,
+    isShaking: isReauthShaking,
+    triggerError: triggerReauthError,
+    clearError: clearReauthError,
+  } = useFormError();
+  const [isReauthBusy, setIsReauthBusy] = useState(false);
   const [appNotice, setAppNotice] = useState<{
     message: string;
     type: "info" | "error";
@@ -166,6 +187,91 @@ export function App() {
       }
     };
   }, []);
+
+  const selectedIdRef = useRef<string | null>(selectedId);
+  selectedIdRef.current = selectedId;
+
+  const handleRemoteSyncApplied = useCallback(async () => {
+    await reloadHeaders();
+    if (selectedIdRef.current) {
+      await selectEntryById(selectedIdRef.current);
+    }
+  }, [reloadHeaders, selectEntryById]);
+
+  const {
+    syncStatus,
+    isSyncing,
+    needsRemoteReauth,
+    refreshSyncStatus,
+    triggerSyncNow,
+    scheduleSync,
+    completeRemoteReauth,
+    dismissRemoteReauth,
+  } = useSync({
+    isUnlocked,
+    onRemoteChangesApplied: handleRemoteSyncApplied,
+    onNotify: notify,
+    translate: {
+      syncedToast: t("sync.syncedToast"),
+      conflictPreservedToast: (count) => t("sync.conflictPreservedToast", { count }),
+      errVaultMismatch: t("sync.errVaultMismatch"),
+      errAuthExpired: t("sync.errAuthExpired"),
+      errGeneric: t("sync.errGeneric"),
+    },
+  });
+
+  const handleSaveEntrySynced = useCallback(
+    async (entry: VaultEntry, isNew: boolean) => {
+      const ok = await saveEntry(entry, isNew);
+      if (ok) scheduleSync();
+      return ok;
+    },
+    [saveEntry, scheduleSync]
+  );
+
+  const handleToggleFavoriteSynced = useCallback(
+    async (id: string) => {
+      await toggleEntryFavorite(id);
+      scheduleSync();
+    },
+    [toggleEntryFavorite, scheduleSync]
+  );
+
+  const handleAddCategorySynced = useCallback(
+    async (name: string) => {
+      const created = await addCategory(name);
+      scheduleSync();
+      return created;
+    },
+    [addCategory, scheduleSync]
+  );
+
+  const handleVaultChangedSynced = useCallback(async () => {
+    await reloadHeaders();
+    scheduleSync();
+  }, [reloadHeaders, scheduleSync]);
+
+  const handleSubmitRemoteReauth = async (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    if (!reauthPassword) return;
+    clearReauthError();
+    setIsReauthBusy(true);
+    const pwd = reauthPassword;
+    setReauthPassword("");
+    try {
+      await completeRemoteReauth(pwd);
+      notify(t("sync.reauthSuccessToast"), "info");
+    } catch (err: unknown) {
+      const code = getErrorCode(err);
+      triggerReauthError(
+        code === "INVALID_MASTER_PASSWORD"
+          ? t("sync.errWrongPassword")
+          : getErrorMessage(err, t("sync.errGeneric"))
+      );
+    } finally {
+      setIsReauthBusy(false);
+    }
+  };
 
   // Global Keyboard Shortcuts (Desktop environment)
   useEffect(() => {
@@ -206,6 +312,13 @@ export function App() {
       setIsSettingsOpen(false);
       setIsFormOpen(false);
       setEditingEntry(null);
+      setNewEntryCategory("login");
+      setIsTotpFormOpen(false);
+      setEditingTotpEntry(null);
+      setInitialTotpSecret(undefined);
+      setMobileSettingsSection(null);
+      setIsFabOpen(false);
+      setIsFabSheetOpen(false);
       setIsPromotingTotp(false);
       setIsGeneratorOpen(false);
       setTargetFieldForGen(null);
@@ -215,6 +328,9 @@ export function App() {
       setIsEmptyTrashConfirmOpen(false);
       setIsCategoryModalOpen(false);
       setDeleteCategoryCandidate(null);
+      setReauthPassword("");
+      clearReauthError();
+      setIsReauthBusy(false);
       setAppNotice(null);
       void clearSensitiveClipboard();
     }
@@ -234,14 +350,15 @@ export function App() {
     void selectEntryById(id);
   };
 
-  const handleOpenLinkedEntry = (entryId: string) => {
-    setIsAuthenticatorOpen(false);
-    setIsSecurityAuditOpen(false);
-    setIsSettingsOpen(false);
-    setSelectedCategory("all");
-    setSearchQuery("");
-    setMobileTab("vault");
-    void selectEntryById(entryId);
+  const handleOpenLinkedEntry = async (entryId: string) => {
+    await selectEntryById(entryId);
+    if (!isMobile) {
+      setIsAuthenticatorOpen(false);
+      setIsSecurityAuditOpen(false);
+      setIsSettingsOpen(false);
+      setSelectedCategory("all");
+      setSearchQuery("");
+    }
   };
 
   const handlePromoteTotpToCard = (standalone: VaultEntry) => {
@@ -284,9 +401,10 @@ export function App() {
     setIsFormOpen(true);
   };
 
-  const handleAddNew = () => {
+  const handleAddNew = (category = "login") => {
     setIsPromotingTotp(false);
     setEditingEntry(null);
+    setNewEntryCategory(category);
     setGeneratedPasswordPayload(null);
     setIsFormOpen(true);
   };
@@ -294,6 +412,7 @@ export function App() {
   const handleEdit = (entry: VaultEntry) => {
     setIsPromotingTotp(false);
     setEditingEntry(entry);
+    setNewEntryCategory(entry.category);
     setGeneratedPasswordPayload(null);
     setIsFormOpen(true);
   };
@@ -302,8 +421,34 @@ export function App() {
     setIsFormOpen(false);
     setIsPromotingTotp(false);
     setEditingEntry(null);
+    setNewEntryCategory("login");
     setGeneratedPasswordPayload(null);
     setTargetFieldForGen(null);
+  };
+
+  const handleOpenAddTotp = (prefillSecret?: string) => {
+    setEditingTotpEntry(null);
+    setInitialTotpSecret(prefillSecret);
+    setIsTotpFormOpen(true);
+  };
+
+  const handleOpenEditTotp = (entry: VaultEntry) => {
+    setInitialTotpSecret(undefined);
+    setEditingTotpEntry(entry);
+    setIsTotpFormOpen(true);
+  };
+
+  const handleCloseTotpForm = () => {
+    setIsTotpFormOpen(false);
+    setEditingTotpEntry(null);
+    setInitialTotpSecret(undefined);
+  };
+
+  const handleMobileTabChange = (tab: MobileTab) => {
+    if (tab !== "settings") {
+      setMobileSettingsSection(null);
+    }
+    setMobileTab(tab);
   };
 
   const handleConsumeGeneratedPassword = useCallback(() => {
@@ -337,6 +482,7 @@ export function App() {
       setDeleteCandidate(null);
       if (deleted) {
         notify(t("trash.movedToast"), "info");
+        scheduleSync();
       }
     }
   };
@@ -345,6 +491,7 @@ export function App() {
     const restored = await restoreTrashedEntry(id);
     if (restored) {
       notify(t("trash.restoredToast"), "info");
+      scheduleSync();
     }
   };
 
@@ -354,6 +501,7 @@ export function App() {
       setPurgeCandidateId(null);
       if (purged) {
         notify(t("trash.purgedToast"), "info");
+        scheduleSync();
       }
     }
   };
@@ -363,13 +511,17 @@ export function App() {
     setIsEmptyTrashConfirmOpen(false);
     if (purgedCount > 0) {
       notify(t("trash.emptiedToast"), "info");
+      scheduleSync();
     }
   };
 
   const confirmDeleteCategory = async () => {
     if (deleteCategoryCandidate) {
-      await removeCategory(deleteCategoryCandidate.id);
+      const deleted = await removeCategory(deleteCategoryCandidate.id);
       setDeleteCategoryCandidate(null);
+      if (deleted) {
+        scheduleSync();
+      }
     }
   };
 
@@ -443,6 +595,12 @@ export function App() {
   }, []);
 
   useMobileShellEffects(isMobile, () => {
+    if (needsRemoteReauth) {
+      setReauthPassword("");
+      clearReauthError();
+      dismissRemoteReauth();
+      return true;
+    }
     if (isEmptyTrashConfirmOpen) {
       setIsEmptyTrashConfirmOpen(false);
       return true;
@@ -459,6 +617,14 @@ export function App() {
       setDeleteCandidate(null);
       return true;
     }
+    if (isFabSheetOpen) {
+      setIsFabSheetOpen(false);
+      return true;
+    }
+    if (isFabOpen) {
+      setIsFabOpen(false);
+      return true;
+    }
     if (isCategoryModalOpen) {
       setIsCategoryModalOpen(false);
       return true;
@@ -472,6 +638,10 @@ export function App() {
       handleCloseForm();
       return true;
     }
+    if (isTotpFormOpen) {
+      handleCloseTotpForm();
+      return true;
+    }
     if (isMobile && selectedEntry) {
       void selectEntryById(null);
       return true;
@@ -480,8 +650,12 @@ export function App() {
       setIsSecurityAuditOpen(false);
       return true;
     }
+    if (isMobile && mobileTab === "settings" && mobileSettingsSection !== null) {
+      setMobileSettingsSection(null);
+      return true;
+    }
     if (isMobile && mobileTab !== "vault") {
-      setMobileTab("vault");
+      handleMobileTabChange("vault");
       return true;
     }
     return false;
@@ -536,9 +710,12 @@ export function App() {
       <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 ${isMobile ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
         {!isMobile && <TitleBar />}
         <div className="flex-1 flex flex-col items-center justify-center gap-4 p-6 text-center">
-          <div className="max-w-sm rounded-2xl border border-rose-500/20 bg-rose-500/10 p-4 text-xs text-rose-600 dark:text-rose-400">
-            <p className="font-semibold mb-1">{t("app.storageErrorTitle")}</p>
-            <p className="opacity-90 break-words">{vaultError}</p>
+          <div className="max-w-sm border-y border-zinc-200 dark:border-zinc-800 py-3.5 px-2 text-xs text-zinc-800 dark:text-zinc-200">
+            <p className="font-semibold mb-1 flex items-center justify-center gap-2">
+              <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+              <span>{t("app.storageErrorTitle")}</span>
+            </p>
+            <p className="text-zinc-500 dark:text-zinc-400 break-words">{vaultError}</p>
           </div>
           <Button variant="primary" size="sm" onClick={() => void refreshStatus()} isLoading={isVaultLoading}>
             {t("app.retry")}
@@ -555,7 +732,11 @@ export function App() {
       <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobile ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
         {!isMobile && <TitleBar />}
         <div className="flex-1 overflow-auto">
-          <SetupScreen onInitialize={handleSetupInitialize} isLoading={isVaultLoading} />
+          <SetupScreen
+            onInitialize={handleSetupInitialize}
+            isLoading={isVaultLoading}
+            onJoinSuccess={refreshStatus}
+          />
         </div>
         {devSwitcher}
       </div>
@@ -598,9 +779,65 @@ export function App() {
         isOpen={isCategoryModalOpen}
         onClose={() => setIsCategoryModalOpen(false)}
         existingNames={customCategories.map((c) => c.name)}
-        onCreateCategory={addCategory}
+        onCreateCategory={handleAddCategorySynced}
         onCreated={(created) => handleSelectCategory(created.name)}
       />
+
+      <Modal
+        isOpen={needsRemoteReauth}
+        onClose={() => {
+          setReauthPassword("");
+          clearReauthError();
+          dismissRemoteReauth();
+        }}
+        title={t("sync.reauthTitle")}
+        maxWidth="sm"
+      >
+        <form onSubmit={handleSubmitRemoteReauth} className="flex flex-col gap-3.5 text-left">
+          <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+            {t("sync.reauthDesc")}
+          </p>
+          <Input
+            label={t("sync.reauthLabel")}
+            isPassword
+            spotlight
+            autoFocus
+            value={reauthPassword}
+            onChange={(e) => {
+              setReauthPassword(e.target.value);
+              if (reauthError) clearReauthError();
+            }}
+            placeholder={t("sync.reauthPlaceholder")}
+            disabled={isReauthBusy}
+          />
+          <FormErrorSlot error={reauthError} />
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setReauthPassword("");
+                clearReauthError();
+                dismissRemoteReauth();
+              }}
+              disabled={isReauthBusy}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              isLoading={isReauthBusy}
+              disabled={!reauthPassword}
+              shake={isReauthShaking}
+            >
+              {t("sync.reauthSubmit")}
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal
         isOpen={Boolean(deleteCandidate)}
@@ -710,18 +947,26 @@ export function App() {
           theme={theme}
           onThemeChange={setTheme}
           mobileTab={mobileTab}
-          onMobileTabChange={setMobileTab}
+          onMobileTabChange={handleMobileTabChange}
+          mobileSettingsSection={mobileSettingsSection}
+          onMobileSettingsSectionChange={setMobileSettingsSection}
           isFormOpen={isFormOpen}
           editingEntry={editingEntry}
+          newEntryCategory={newEntryCategory}
           onCloseForm={handleCloseForm}
-          onSaveEntry={saveEntry}
+          onSaveEntry={handleSaveEntrySynced}
           onOpenGeneratorForField={handleOpenGeneratorForField}
           generatedPassword={generatedPasswordPayload}
           onConsumeGeneratedPassword={handleConsumeGeneratedPassword}
           isPromotingFromTotp={isPromotingTotp}
+          isTotpFormOpen={isTotpFormOpen}
+          editingTotpEntry={editingTotpEntry}
+          initialTotpSecret={initialTotpSecret}
+          onOpenAddTotp={handleOpenAddTotp}
+          onOpenEditTotp={handleOpenEditTotp}
+          onCloseTotpForm={handleCloseTotpForm}
           selectedEntry={selectedEntry}
           selectedId={selectedId}
-          isDetailLoading={isDetailLoading}
           onClearSelectedEntry={() => void selectEntryById(null)}
           onSelectEntry={handleSelectEntry}
           onEdit={handleEdit}
@@ -734,10 +979,14 @@ export function App() {
               ),
             })
           }
-          onToggleFavorite={toggleEntryFavorite}
+          onToggleFavorite={handleToggleFavoriteSynced}
           onCopy={copyToClipboard}
           copiedFieldId={copiedFieldId}
           onAddNew={handleAddNew}
+          isFabOpen={isFabOpen}
+          onFabOpenChange={setIsFabOpen}
+          isFabSheetOpen={isFabSheetOpen}
+          onFabSheetOpenChange={setIsFabSheetOpen}
           onOpenGenerator={handleOpenStandaloneGenerator}
           headers={headers}
           vaultHeaders={vaultHeaders}
@@ -758,11 +1007,11 @@ export function App() {
             setDeleteCandidate({ id, hasTotp: true, standaloneTitle: title })
           }
           onToggleFavoriteStandalone={async (id) => {
-            await toggleEntryFavorite(id);
+            await handleToggleFavoriteSynced(id);
           }}
           onPromoteTotpToCard={handlePromoteTotpToCard}
           onNotify={notify}
-          onVaultChanged={reloadHeaders}
+          onVaultChanged={handleVaultChangedSynced}
           isTrashView={isTrashView}
           isSelectedEntryTrashed={isSelectedEntryTrashed}
           selectedTrashedDeletedAt={selectedTrashedDeletedAt}
@@ -772,6 +1021,14 @@ export function App() {
           isSecurityAuditOpen={isSecurityAuditOpen}
           onOpenSecurityAudit={() => setIsSecurityAuditOpen(true)}
           onCloseSecurityAudit={() => setIsSecurityAuditOpen(false)}
+          syncStatus={syncStatus}
+          isSyncing={isSyncing}
+          onSyncNow={async () => {
+            await triggerSyncNow(true);
+          }}
+          onRefreshSyncStatus={async () => {
+            await refreshSyncStatus();
+          }}
           sharedOverlays={sharedOverlays}
         />
       ) : (
@@ -815,9 +1072,8 @@ export function App() {
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           isListLoading={isListLoading}
-          isDetailLoading={isDetailLoading}
           searchInputRef={searchInputRef}
-          onAddNew={handleAddNew}
+          onAddNew={() => handleAddNew()}
           onEdit={handleEdit}
           onDeleteEntry={(id) =>
             setDeleteCandidate({
@@ -828,13 +1084,14 @@ export function App() {
               ),
             })
           }
-          onToggleFavorite={toggleEntryFavorite}
+          onToggleFavorite={handleToggleFavoriteSynced}
           onCopy={copyToClipboard}
           copiedFieldId={copiedFieldId}
           isFormOpen={isFormOpen}
           editingEntry={editingEntry}
+          newEntryCategory={newEntryCategory}
           onCloseForm={handleCloseForm}
-          onSaveEntry={saveEntry}
+          onSaveEntry={handleSaveEntrySynced}
           onOpenGeneratorForField={handleOpenGeneratorForField}
           generatedPassword={generatedPasswordPayload}
           onConsumeGeneratedPassword={handleConsumeGeneratedPassword}
@@ -845,17 +1102,25 @@ export function App() {
             setDeleteCandidate({ id, hasTotp: true, standaloneTitle: title })
           }
           onToggleFavoriteStandalone={async (id) => {
-            await toggleEntryFavorite(id);
+            await handleToggleFavoriteSynced(id);
           }}
           onPromoteTotpToCard={handlePromoteTotpToCard}
           onNotify={notify}
-          onVaultChanged={reloadHeaders}
+          onVaultChanged={handleVaultChangedSynced}
           isTrashView={isTrashView}
           isSelectedEntryTrashed={isSelectedEntryTrashed}
           selectedTrashedDeletedAt={selectedTrashedDeletedAt}
           onRestoreEntry={(id) => void handleRestoreEntry(id)}
           onPurgeEntry={(id) => setPurgeCandidateId(id)}
           onEmptyTrash={() => setIsEmptyTrashConfirmOpen(true)}
+          syncStatus={syncStatus}
+          isSyncing={isSyncing}
+          onSyncNow={async () => {
+            await triggerSyncNow(true);
+          }}
+          onRefreshSyncStatus={async () => {
+            await refreshSyncStatus();
+          }}
           sharedOverlays={sharedOverlays}
         />
       )}

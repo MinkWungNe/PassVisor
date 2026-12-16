@@ -29,11 +29,9 @@ import {
   RotateCcw,
   History,
   ChevronDown,
-  AlertTriangle,
   Smartphone,
 } from "lucide-react";
 import { VaultEntry, CustomField } from "../../types";
-import { EntryDetailSkeleton } from "../common/Skeleton";
 import { getCategoryIcon } from "../common/categoryIcon";
 import { calculatePasswordStrength } from "../../services/passwordGen";
 import { isTauri } from "../../services/tauriApi";
@@ -44,7 +42,6 @@ import { TotpFieldView } from "./TotpFieldView";
 
 export interface EntryDetailProps {
   entry: VaultEntry | null;
-  isLoading: boolean;
   onEdit: (entry: VaultEntry) => void;
   onDelete: (id: string) => void;
   onToggleFavorite: (id: string) => void;
@@ -104,7 +101,6 @@ function getFieldIcon(field: CustomField, size = 14) {
 // ----------------------------------------------------------------------------
 export const EntryDetail: React.FC<EntryDetailProps> = ({
   entry,
-  isLoading,
   onEdit,
   onDelete,
   onToggleFavorite,
@@ -191,10 +187,6 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
         return t("strength.empty");
     }
   };
-
-  if (isLoading) {
-    return <EntryDetailSkeleton />;
-  }
 
   // --------------------------------------------------------------------------
   // Empty State: No Entry Selected
@@ -357,8 +349,8 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
 
       {/* Trashed Entry Banner */}
       {isTrashed && (
-        <div className="mx-4 sm:mx-6 mt-4 px-3.5 py-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 flex items-center gap-2.5 text-xs">
-          <AlertTriangle size={15} className="shrink-0 text-amber-600 dark:text-amber-400" />
+        <div className="mx-4 sm:mx-6 mt-4 py-2.5 border-y border-zinc-200/80 dark:border-zinc-800/80 text-zinc-700 dark:text-zinc-300 flex items-center gap-2 text-xs">
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
           <span>{t("trash.banner", { days: computeTrashDaysLeft(deletedAt) })}</span>
         </div>
       )}

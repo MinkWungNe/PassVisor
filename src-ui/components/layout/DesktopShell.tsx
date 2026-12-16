@@ -5,7 +5,7 @@
 // ============================================================================
 
 import React from "react";
-import { CustomCategory, VaultEntry, VaultEntryHeader } from "../../types";
+import { CustomCategory, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
 import { ThemeMode } from "../../hooks/useTheme";
 import { useDesktopSplitters } from "../../hooks/useDesktopSplitters";
 import { TitleBar } from "../common/TitleBar";
@@ -45,7 +45,6 @@ export interface DesktopShellProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   isListLoading: boolean;
-  isDetailLoading: boolean;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   onAddNew: () => void;
   onEdit: (entry: VaultEntry) => void;
@@ -55,6 +54,7 @@ export interface DesktopShellProps {
   copiedFieldId: string | null;
   isFormOpen: boolean;
   editingEntry: VaultEntry | null;
+  newEntryCategory?: string;
   onCloseForm: () => void;
   onSaveEntry: (entry: VaultEntry, isNew: boolean) => Promise<boolean>;
   onOpenGeneratorForField: (fieldId: string) => void;
@@ -74,6 +74,10 @@ export interface DesktopShellProps {
   onRestoreEntry: (id: string) => void;
   onPurgeEntry: (id: string) => void;
   onEmptyTrash: () => void;
+  syncStatus?: SyncStatus | null;
+  isSyncing?: boolean;
+  onSyncNow?: () => Promise<void> | void;
+  onRefreshSyncStatus?: () => Promise<void> | void;
   sharedOverlays: React.ReactNode;
 }
 
@@ -105,7 +109,6 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   searchQuery,
   onSearchChange,
   isListLoading,
-  isDetailLoading,
   searchInputRef,
   onAddNew,
   onEdit,
@@ -115,6 +118,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   copiedFieldId,
   isFormOpen,
   editingEntry,
+  newEntryCategory,
   onCloseForm,
   onSaveEntry,
   onOpenGeneratorForField,
@@ -134,6 +138,10 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   onRestoreEntry,
   onPurgeEntry,
   onEmptyTrash,
+  syncStatus,
+  isSyncing = false,
+  onSyncNow,
+  onRefreshSyncStatus,
   sharedOverlays,
 }) => {
   const {
@@ -147,6 +155,9 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     startSidebarResize,
     startListResize,
   } = useDesktopSplitters();
+
+  const isFullCanvasView =
+    isAuthenticatorOpen || isSecurityAuditOpen || isSettingsOpen;
 
   return (
     <>
@@ -170,6 +181,9 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           isSecurityAuditActive={isSecurityAuditOpen}
           isSettingsActive={isSettingsOpen}
           counts={counts}
+          syncStatus={syncStatus}
+          isSyncing={isSyncing}
+          onSyncNow={onSyncNow ? () => void onSyncNow() : undefined}
         />
 
         <div
@@ -182,29 +196,33 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           <span className="splitter-line w-[1.5px] h-full pointer-events-none" />
         </div>
 
-        <EntryList
-          width={entryListWidth}
-          headers={headers}
-          selectedId={selectedId}
-          onSelectId={onSelectEntry}
-          searchQuery={searchQuery}
-          onSearchChange={onSearchChange}
-          onAddNew={onAddNew}
-          isLoading={isListLoading}
-          searchInputRef={searchInputRef}
-          isTrashMode={isTrashView}
-          onEmptyTrash={onEmptyTrash}
-        />
+        {!isFullCanvasView && (
+          <>
+            <EntryList
+              width={entryListWidth}
+              headers={headers}
+              selectedId={selectedId}
+              onSelectId={onSelectEntry}
+              searchQuery={searchQuery}
+              onSearchChange={onSearchChange}
+              onAddNew={onAddNew}
+              isLoading={isListLoading}
+              searchInputRef={searchInputRef}
+              isTrashMode={isTrashView}
+              onEmptyTrash={onEmptyTrash}
+            />
 
-        <div
-          ref={listSplitterRef}
-          onMouseDown={startListResize}
-          className={`group spotlight-splitter relative w-[7px] -mx-[3.5px] flex justify-center cursor-col-resize select-none shrink-0 z-20 ${
-            isResizingList ? "splitter-active" : ""
-          }`}
-        >
-          <span className="splitter-line w-[1.5px] h-full pointer-events-none" />
-        </div>
+            <div
+              ref={listSplitterRef}
+              onMouseDown={startListResize}
+              className={`group spotlight-splitter relative w-[7px] -mx-[3.5px] flex justify-center cursor-col-resize select-none shrink-0 z-20 ${
+                isResizingList ? "splitter-active" : ""
+              }`}
+            >
+              <span className="splitter-line w-[1.5px] h-full pointer-events-none" />
+            </div>
+          </>
+        )}
 
         {isAuthenticatorOpen ? (
           <AuthenticatorView
@@ -235,11 +253,14 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             onNotify={onNotify}
             onVaultChanged={onVaultChanged}
             onOpenSecurityAudit={onOpenSecurityAudit}
+            syncStatus={syncStatus}
+            isSyncing={isSyncing}
+            onSyncNow={onSyncNow}
+            onRefreshSyncStatus={onRefreshSyncStatus}
           />
         ) : (
           <EntryDetail
             entry={selectedEntry}
-            isLoading={isDetailLoading}
             onEdit={onEdit}
             onDelete={onDeleteEntry}
             onToggleFavorite={onToggleFavorite}
@@ -259,6 +280,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           onClose={onCloseForm}
           onSave={onSaveEntry}
           initialEntry={editingEntry}
+          initialCategory={newEntryCategory}
           customCategories={customCategories}
           onOpenGeneratorForField={onOpenGeneratorForField}
           generatedPassword={generatedPassword}

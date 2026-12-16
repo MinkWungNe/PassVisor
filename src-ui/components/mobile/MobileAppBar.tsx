@@ -4,16 +4,19 @@
 //              page title, contextual back button, and quick vault lock.
 // ============================================================================
 
-import React from "react";
-import { ArrowLeft, Lock } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { ArrowLeft, Lock, RefreshCw } from "lucide-react";
+import { SyncStatus } from "../../types";
 import { useI18n } from "../../i18n";
-import { Tooltip } from "../common/Tooltip";
 
 export interface MobileAppBarProps {
   title: string;
   showBack?: boolean;
   onBack?: () => void;
   onLock?: () => void;
+  syncStatus?: SyncStatus | null;
+  isSyncing?: boolean;
+  onSyncNow?: () => void;
 }
 
 export const MobileAppBar: React.FC<MobileAppBarProps> = ({
@@ -21,8 +24,34 @@ export const MobileAppBar: React.FC<MobileAppBarProps> = ({
   showBack = false,
   onBack,
   onLock,
+  syncStatus,
+  isSyncing = false,
+  onSyncNow,
 }) => {
   const { t } = useI18n();
+  const [justSynced, setJustSynced] = useState(false);
+  const prevSyncingRef = useRef(isSyncing);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    if (isSyncing) {
+      setJustSynced(false);
+    } else if (prevSyncingRef.current && !isSyncing) {
+      if (syncStatus?.configured && !syncStatus.last_error) {
+        setJustSynced(true);
+        timer = setTimeout(() => setJustSynced(false), 2000);
+      } else {
+        setJustSynced(false);
+      }
+    }
+    prevSyncingRef.current = isSyncing;
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [isSyncing, syncStatus?.configured, syncStatus?.last_error]);
+
+  const hasError = Boolean(syncStatus?.last_error);
+  const hasPending = Boolean(syncStatus && syncStatus.pending_changes > 0);
 
   return (
     <header className="min-h-14 w-full pt-[var(--safe-top,env(safe-area-inset-top,0px))] bg-zinc-100 dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between px-2 select-none shrink-0 z-50 relative transition-colors duration-200">
@@ -45,19 +74,56 @@ export const MobileAppBar: React.FC<MobileAppBarProps> = ({
         {title}
       </h1>
 
-      {/* Right slot: Quick lock action or spacer */}
-      <div className="w-11 h-14 flex items-center justify-end shrink-0">
+      {/* Right slot: Sync indicator + Quick lock action */}
+      <div className="min-w-11 h-14 flex items-center justify-end shrink-0">
+        {syncStatus?.configured && onSyncNow && (
+          <button
+            type="button"
+            onClick={onSyncNow}
+            disabled={isSyncing}
+            aria-label={
+              isSyncing
+                ? t("sync.statusSyncing")
+                : hasError
+                ? t("sync.statusError")
+                : hasPending
+                ? t("sync.pendingCount", { count: syncStatus.pending_changes })
+                : t("sync.syncNowBtn")
+            }
+            className="relative w-10 h-11 rounded-full flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw
+              size={16}
+              className={`transition-colors duration-200 ${
+                isSyncing
+                  ? "animate-spin text-sky-600 dark:text-sky-400"
+                  : hasError
+                  ? "text-rose-500"
+                  : justSynced
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : ""
+              }`}
+            />
+            {!isSyncing && (hasError || hasPending) && (
+              <span
+                aria-hidden="true"
+                data-testid={hasError ? "mobile-sync-error-dot" : "mobile-sync-pending-dot"}
+                className={`absolute top-2.5 right-2 w-2 h-2 rounded-full ring-2 ring-zinc-100 dark:ring-zinc-950 ${
+                  hasError ? "bg-rose-500" : "bg-amber-500 animate-pulse"
+                }`}
+              />
+            )}
+          </button>
+        )}
         {onLock && (
-          <Tooltip content={t("nav.lockVault")} placement="bottom">
-            <button
-              type="button"
-              onClick={onLock}
-              aria-label={t("nav.lockVault")}
-              className="w-11 h-11 rounded-full flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 active:bg-rose-500/10 transition-colors cursor-pointer"
-            >
-              <Lock size={18} />
-            </button>
-          </Tooltip>
+          <button
+            type="button"
+            onClick={onLock}
+            aria-label={t("nav.lockVault")}
+            className="w-11 h-11 rounded-full flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 active:bg-rose-500/10 transition-colors cursor-pointer"
+          >
+            <Lock size={18} />
+          </button>
         )}
       </div>
     </header>

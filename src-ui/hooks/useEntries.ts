@@ -38,7 +38,6 @@ export interface EntriesHookState {
   selectedTrashedDeletedAt: number | null;
   searchQuery: string;
   isLoading: boolean;
-  isDetailLoading: boolean;
   error: string | null;
   setSelectedCategory: (cat: string) => void;
   setSearchQuery: (query: string) => void;
@@ -75,7 +74,6 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
   const [selectedCategory, setSelectedCategoryState] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [isDetailLoading, setIsDetailLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const headersRequestIdRef = useRef(0);
@@ -94,7 +92,6 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     setSelectedId(null);
     setSearchQuery("");
     setIsLoading(false);
-    setIsDetailLoading(false);
     setError(null);
   }, []);
 
@@ -145,7 +142,6 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
           detailRequestIdRef.current += 1;
           setSelectedId(null);
           setSelectedEntry(null);
-          setIsDetailLoading(false);
         }
       }
       setSelectedCategoryState(nextCategory);
@@ -248,11 +244,9 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
 
     if (!id) {
       setSelectedEntry(null);
-      setIsDetailLoading(false);
       return;
     }
 
-    setIsDetailLoading(true);
     try {
       const entry = await getEntry(id);
       if (requestId !== detailRequestIdRef.current) return;
@@ -262,10 +256,6 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
       console.error("Failed to decrypt entry:", err);
       setSelectedEntry(null);
       setError(getErrorMessage(err));
-    } finally {
-      if (requestId === detailRequestIdRef.current) {
-        setIsDetailLoading(false);
-      }
     }
   }, []);
 
@@ -298,7 +288,6 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
             detailRequestIdRef.current += 1;
             setSelectedId(null);
             setSelectedEntry(null);
-            setIsDetailLoading(false);
           }
           await reloadHeaders();
         }
@@ -321,7 +310,6 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
             detailRequestIdRef.current += 1;
             setSelectedId(null);
             setSelectedEntry(null);
-            setIsDetailLoading(false);
           }
           await reloadHeaders();
         }
@@ -344,7 +332,6 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
             detailRequestIdRef.current += 1;
             setSelectedId(null);
             setSelectedEntry(null);
-            setIsDetailLoading(false);
           }
           await reloadHeaders();
         }
@@ -365,7 +352,6 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         detailRequestIdRef.current += 1;
         setSelectedId(null);
         setSelectedEntry(null);
-        setIsDetailLoading(false);
       }
       await reloadHeaders();
       return count;
@@ -451,7 +437,6 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     selectedTrashedDeletedAt,
     searchQuery,
     isLoading,
-    isDetailLoading,
     error,
     setSelectedCategory,
     setSearchQuery,

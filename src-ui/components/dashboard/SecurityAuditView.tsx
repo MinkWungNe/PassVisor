@@ -7,7 +7,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
-  ArrowLeft,
   ArrowUpRight,
   CheckCircle2,
   ChevronDown,
@@ -23,7 +22,6 @@ import { analyzeVaultHealth, checkVaultBreaches } from "../../services/tauriApi"
 import { useI18n } from "../../i18n";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
-import { Tooltip } from "../common/Tooltip";
 import { Button } from "../common/Button";
 import { SpotlightBorder } from "../common/SpotlightBorder";
 import { getCategoryIcon } from "../common/categoryIcon";
@@ -46,7 +44,6 @@ export interface SecurityAuditViewProps {
 export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
   isUnlocked,
   onOpenEntry,
-  onClose,
   isMobile = false,
 }) => {
   const { t } = useI18n();
@@ -219,28 +216,14 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
         >
           {/* Desktop Header */}
           {!isMobile && (
-            <div className="h-[100px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3 min-w-0">
-                {onClose && (
-                  <Tooltip content={t("common.backToItems")} placement="right">
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      aria-label={t("common.backToItems")}
-                      className="p-2 rounded-xl border border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-900 transition-all duration-150 cursor-pointer"
-                    >
-                      <ArrowLeft size={18} />
-                    </button>
-                  </Tooltip>
-                )}
-                <div className="min-w-0">
-                  <h2 className="text-xl font-bold tracking-tight text-zinc-900 dark:text-white truncate">
-                    {t("health.title")}
-                  </h2>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                    {t("health.subtitle")}
-                  </p>
-                </div>
+            <div className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <h2 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
+                  {t("health.title")}
+                </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+                  {t("health.subtitle")}
+                </p>
               </div>
 
               <Button
@@ -257,7 +240,7 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
             </div>
           )}
 
-          <div className="p-5 sm:p-6 pb-10 flex flex-col gap-5 max-w-3xl">
+          <div className="p-5 sm:p-6 pb-10 flex flex-col gap-5 max-w-3xl w-full mx-auto">
             {/* Summary Score Card */}
             <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-4">
@@ -382,23 +365,17 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
               </div>
 
               {breachError && (
-                <div className="px-3 py-2 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs flex items-center gap-2">
-                  <AlertTriangle size={14} className="shrink-0" />
+                <div className="pt-2.5 border-t border-zinc-200/80 dark:border-zinc-800/80 text-zinc-700 dark:text-zinc-300 text-xs flex items-center gap-2">
+                  <AlertTriangle size={14} className="shrink-0 text-amber-500 dark:text-amber-400" />
                   <span>{breachError}</span>
                 </div>
               )}
 
               {breachReport && !breachError && (
-                <div
-                  className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-2 ${
-                    breachReport.breached.length === 0
-                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                      : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
-                  }`}
-                >
+                <div className="pt-2.5 border-t border-zinc-200/80 dark:border-zinc-800/80 text-xs text-zinc-800 dark:text-zinc-200 flex items-center gap-2">
                   {breachReport.breached.length === 0 ? (
                     <>
-                      <CheckCircle2 size={14} className="shrink-0" />
+                      <CheckCircle2 size={14} className="shrink-0 text-emerald-500 dark:text-emerald-400" />
                       <span>
                         {t("health.hibpResultClean", {
                           count: breachReport.checked_passwords,
@@ -407,7 +384,7 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
                     </>
                   ) : (
                     <>
-                      <AlertTriangle size={14} className="shrink-0" />
+                      <AlertTriangle size={14} className="shrink-0 text-rose-500 dark:text-rose-400" />
                       <span>
                         {t("health.hibpResultFound", {
                           found: breachReport.breached.length,

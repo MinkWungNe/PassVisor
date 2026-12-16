@@ -14,6 +14,7 @@ export interface EntryFormModalProps {
   onClose: () => void;
   onSave: (entry: VaultEntry, isNew: boolean) => Promise<boolean>;
   initialEntry?: VaultEntry | null;
+  initialCategory?: string;
   customCategories?: CustomCategory[];
   onOpenGeneratorForField: (fieldId: string) => void;
   generatedPassword?: { fieldId: string; value: string } | null;
@@ -26,6 +27,7 @@ export const EntryFormModal: React.FC<EntryFormModalProps> = ({
   onClose,
   onSave,
   initialEntry,
+  initialCategory,
   customCategories,
   onOpenGeneratorForField,
   generatedPassword,
@@ -43,6 +45,7 @@ export const EntryFormModal: React.FC<EntryFormModalProps> = ({
     >
       <EntryForm
         initialEntry={initialEntry}
+        initialCategory={initialCategory}
         customCategories={customCategories}
         onSave={onSave}
         onCancel={onClose}

@@ -29,7 +29,6 @@ describe("EntryDetail", () => {
     };
 
     const baseProps = {
-      isLoading: false,
       onEdit: vi.fn(),
       onDelete: vi.fn(),
       onToggleFavorite: vi.fn(),
@@ -64,7 +63,6 @@ describe("EntryDetail", () => {
     render(
       <EntryDetail
         entry={entry}
-        isLoading={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onToggleFavorite={vi.fn()}
@@ -92,7 +90,6 @@ describe("EntryDetail", () => {
     const { rerender } = render(
       <EntryDetail
         entry={entry}
-        isLoading={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onToggleFavorite={vi.fn()}
@@ -105,7 +102,6 @@ describe("EntryDetail", () => {
     rerender(
       <EntryDetail
         entry={entry}
-        isLoading={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onToggleFavorite={vi.fn()}
@@ -152,7 +148,6 @@ describe("EntryDetail", () => {
     };
 
     const baseProps = {
-      isLoading: false,
       onEdit: vi.fn(),
       onDelete: vi.fn(),
       onToggleFavorite: vi.fn(),
@@ -198,7 +193,6 @@ describe("EntryDetail", () => {
     render(
       <EntryDetail
         entry={trashedEntry}
-        isLoading={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onToggleFavorite={vi.fn()}
@@ -237,7 +231,6 @@ describe("EntryDetail", () => {
     const { rerender } = render(
       <EntryDetail
         entry={withApps}
-        isLoading={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onToggleFavorite={vi.fn()}
@@ -253,7 +246,6 @@ describe("EntryDetail", () => {
     rerender(
       <EntryDetail
         entry={{ ...withApps, android_packages: [] }}
-        isLoading={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onToggleFavorite={vi.fn()}
