@@ -12,7 +12,14 @@ import {
   ConflictMode,
   CustomCategory,
   ImportResult,
+  InstalledAndroidApp,
+  JoinSyncResult,
   ParsedTotpUri,
+  QrScanResponse,
+  RemoteProviderInput,
+  RemoteVaultInspectResult,
+  SyncCycleReport,
+  SyncStatus,
   ThirdPartyFormat,
   ThirdPartyPreview,
   TotpAlgorithm,
@@ -32,6 +39,7 @@ const CATEGORIES_STORAGE_KEY = "passvisor_web_mock_categories_v1";
 const AUTOLOCK_STORAGE_KEY = "passvisor_web_mock_autolock_v1";
 const LOCK_STATE_KEY = "passvisor_web_mock_locked_v1";
 const BIOMETRIC_STORAGE_KEY = "passvisor_web_mock_biometric_v1";
+const SYNC_STORAGE_KEY = "passvisor_web_mock_sync_v1";
 const TRASH_RETENTION_SECS = 30 * 24 * 60 * 60;
 const MAX_PASSWORD_HISTORY_ITEMS = 10;
 
@@ -732,6 +740,8 @@ class MockVaultService {
     const summaries: TotpItemSummary[] = [];
     for (const entry of ordered) {
       const isStandalone = entry.category.toLowerCase() === "totp";
+      const hasExplicitTextField =
+        isStandalone && entry.fields.some((f) => f.field_type === "text");
       const accountField = entry.fields.find(
         (f) =>
           f.field_type === "text" &&
@@ -744,6 +754,9 @@ class MockVaultService {
         if (field.field_type !== "totp") continue;
         try {
           const res = await this.generateTotpCode(field.value);
+          const resolvedAccount = hasExplicitTextField
+            ? accountField?.value.trim() ?? null
+            : res.account ?? accountField?.value.trim() ?? null;
           summaries.push({
             entry_id: entry.id,
             entry_title: entry.title,
@@ -752,7 +765,7 @@ class MockVaultService {
             is_favorite: entry.is_favorite,
             field_id: field.id,
             field_label: field.label,
-            account_hint: res.account ?? accountField?.value.trim() ?? null,
+            account_hint: resolvedAccount,
             issuer: res.issuer,
             code: res.code,
             digits: res.digits,
@@ -1015,6 +1028,200 @@ class MockVaultService {
 
   async openAndroidAutofillSettings(): Promise<boolean> {
     return false;
+  }
+
+  async listInstalledAndroidApps(): Promise<InstalledAndroidApp[]> {
+    return [];
+  }
+
+  async scanAndroidQrCode(): Promise<QrScanResponse> {
+    return { status: "UNAVAILABLE", content: null, error_message: null };
+  }
+
+  private loadMockSync(): SyncStatus {
+    const raw = localStorage.getItem(SYNC_STORAGE_KEY);
+    if (raw) {
+      try {
+        return JSON.parse(raw) as SyncStatus;
+      } catch {
+        // ignore invalid stored mock
+      }
+    }
+    return {
+      configured: false,
+      provider_type: "none",
+      provider_label: null,
+      last_synced_at: null,
+      last_error: null,
+      is_syncing: false,
+      pending_changes: 0,
+    };
+  }
+
+  private saveMockSync(next: SyncStatus): SyncStatus {
+    localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(next));
+    return next;
+  }
+
+  async getSyncStatus(): Promise<SyncStatus> {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    return this.loadMockSync();
+  }
+
+  async configureSyncLocalFolder(folderPath: string): Promise<SyncStatus> {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    return this.saveMockSync({
+      configured: true,
+      provider_type: "local_folder",
+      provider_label: folderPath,
+      last_synced_at: null,
+      last_error: null,
+      is_syncing: false,
+      pending_changes: this.entries.length,
+    });
+  }
+
+  async configureSyncWebDav(
+    url: string,
+    _username: string,
+    _password: string
+  ): Promise<SyncStatus> {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    return this.saveMockSync({
+      configured: true,
+      provider_type: "web_dav",
+      provider_label: url,
+      last_synced_at: null,
+      last_error: null,
+      is_syncing: false,
+      pending_changes: this.entries.length,
+    });
+  }
+
+  async startGDriveOAuth(
+    _customClientId?: string | null,
+    _customClientSecret?: string | null
+  ): Promise<SyncStatus> {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    return this.saveMockSync({
+      configured: true,
+      provider_type: "g_drive",
+      provider_label: "demo@passvisor.local",
+      last_synced_at: null,
+      last_error: null,
+      is_syncing: false,
+      pending_changes: this.entries.length,
+    });
+  }
+
+  async startGDriveOAuthForJoin(
+    _customClientId?: string | null,
+    _customClientSecret?: string | null
+  ): Promise<RemoteVaultInspectResult> {
+    return {
+      vault_id: "mock-remote-vault-001",
+      key_version: 1,
+      updated_at: Math.floor(Date.now() / 1000),
+      has_checkpoint: true,
+      delta_count: 2,
+    };
+  }
+
+  async disconnectSync(): Promise<SyncStatus> {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    localStorage.removeItem(SYNC_STORAGE_KEY);
+    return this.loadMockSync();
+  }
+
+  async replaceLocalVaultWithPendingSync(_masterPassword: string): Promise<JoinSyncResult> {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      vault_id: "mock-remote-vault-002",
+      imported_entries: this.entries.length,
+      imported_categories: this.categories.length,
+      synced_at: now,
+    };
+  }
+
+  async cancelPendingReplaceSync(): Promise<void> {
+    return;
+  }
+
+  async syncNow(): Promise<SyncCycleReport> {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    const cur = this.loadMockSync();
+    if (!cur.configured) {
+      throw { code: "SYNC_NOT_CONFIGURED", message: "Cloud sync is not configured" };
+    }
+    const now = Math.floor(Date.now() / 1000);
+    this.saveMockSync({
+      ...cur,
+      last_synced_at: now,
+      last_error: null,
+      pending_changes: 0,
+    });
+    return {
+      applied_deltas: 0,
+      pushed_items: cur.pending_changes,
+      conflicts_preserved: 0,
+      compacted: false,
+      synced_at: now,
+    };
+  }
+
+  async inspectRemoteSyncVault(
+    _provider: RemoteProviderInput
+  ): Promise<RemoteVaultInspectResult> {
+    return {
+      vault_id: "mock-remote-vault-001",
+      key_version: 1,
+      updated_at: Math.floor(Date.now() / 1000),
+      has_checkpoint: true,
+      delta_count: 2,
+    };
+  }
+
+  async joinRemoteSyncVault(
+    provider: RemoteProviderInput,
+    masterPassword: string
+  ): Promise<JoinSyncResult> {
+    if (!masterPassword) {
+      throw { code: "INVALID_MASTER_PASSWORD", message: "Invalid master password" };
+    }
+    const now = Math.floor(Date.now() / 1000);
+    await this.initVault(masterPassword);
+    if (provider.type === "local_folder") {
+      await this.configureSyncLocalFolder(provider.folder_path);
+    } else if (provider.type === "web_dav") {
+      await this.configureSyncWebDav(provider.url, provider.username, provider.password);
+    } else {
+      await this.startGDriveOAuth();
+    }
+    return {
+      vault_id: "mock-remote-vault-001",
+      imported_entries: this.entries.length,
+      imported_categories: this.categories.length,
+      synced_at: now,
+    };
+  }
+
+  async reauthSyncMasterPassword(_newMasterPassword: string): Promise<SyncCycleReport> {
+    return await this.syncNow();
   }
 }
 

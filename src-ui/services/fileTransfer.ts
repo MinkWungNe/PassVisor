@@ -73,3 +73,15 @@ export async function pickOpenImportFile(
   }
   return null;
 }
+
+export async function pickSyncFolder(): Promise<string | null> {
+  if (!isTauri()) {
+    return "C:\\Users\\Demo\\OneDrive\\PassVisorSync";
+  }
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const selected = await open({
+    multiple: false,
+    directory: true,
+  });
+  return typeof selected === "string" && selected.length > 0 ? selected : null;
+}

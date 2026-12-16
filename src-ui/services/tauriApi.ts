@@ -14,7 +14,14 @@ import {
   ConflictMode,
   CustomCategory,
   ImportResult,
+  InstalledAndroidApp,
+  JoinSyncResult,
   ParsedTotpUri,
+  QrScanResponse,
+  RemoteProviderInput,
+  RemoteVaultInspectResult,
+  SyncCycleReport,
+  SyncStatus,
   ThirdPartyFormat,
   ThirdPartyPreview,
   TotpCodeResult,
@@ -320,6 +327,19 @@ export async function linkTotpToEntry(
   await invoke<void>("link_totp_to_entry", { standaloneId, targetEntryId });
 }
 
+export async function scanAndroidQrCode(
+  title?: string,
+  hint?: string
+): Promise<QrScanResponse> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).scanAndroidQrCode();
+  }
+  return await invoke<QrScanResponse>("scan_android_qr_code", {
+    title: title ?? null,
+    hint: hint ?? null,
+  });
+}
+
 export async function analyzeVaultHealth(): Promise<VaultHealthReport> {
   if (!isTauri()) {
     return await (await getMockVaultService()).analyzeVaultHealth();
@@ -386,4 +406,125 @@ export async function openAndroidAutofillSettings(): Promise<boolean> {
     return await (await getMockVaultService()).openAndroidAutofillSettings();
   }
   return await invoke<boolean>("open_android_autofill_settings");
+}
+
+export async function listInstalledAndroidApps(): Promise<InstalledAndroidApp[]> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).listInstalledAndroidApps();
+  }
+  return await invoke<InstalledAndroidApp[]>("list_installed_android_apps");
+}
+
+export async function getSyncStatus(): Promise<SyncStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).getSyncStatus();
+  }
+  return await invoke<SyncStatus>("get_sync_status");
+}
+
+export async function configureSyncLocalFolder(folderPath: string): Promise<SyncStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).configureSyncLocalFolder(folderPath);
+  }
+  return await invoke<SyncStatus>("configure_sync_local_folder", { folderPath });
+}
+
+export async function configureSyncWebDav(
+  url: string,
+  username: string,
+  password: string
+): Promise<SyncStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).configureSyncWebDav(url, username, password);
+  }
+  return await invoke<SyncStatus>("configure_sync_webdav", { url, username, password });
+}
+
+export async function startGDriveOAuth(
+  customClientId?: string | null,
+  customClientSecret?: string | null
+): Promise<SyncStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).startGDriveOAuth(customClientId, customClientSecret);
+  }
+  return await invoke<SyncStatus>("start_gdrive_oauth", {
+    customClientId: customClientId || null,
+    customClientSecret: customClientSecret || null,
+  });
+}
+
+export async function startGDriveOAuthForJoin(
+  customClientId?: string | null,
+  customClientSecret?: string | null
+): Promise<RemoteVaultInspectResult> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).startGDriveOAuthForJoin(
+      customClientId,
+      customClientSecret
+    );
+  }
+  return await invoke<RemoteVaultInspectResult>("start_gdrive_oauth_for_join", {
+    customClientId: customClientId || null,
+    customClientSecret: customClientSecret || null,
+  });
+}
+
+export async function disconnectSync(): Promise<SyncStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).disconnectSync();
+  }
+  return await invoke<SyncStatus>("disconnect_sync");
+}
+
+export async function syncNow(): Promise<SyncCycleReport> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).syncNow();
+  }
+  return await invoke<SyncCycleReport>("sync_now");
+}
+
+export async function inspectRemoteSyncVault(
+  provider: RemoteProviderInput
+): Promise<RemoteVaultInspectResult> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).inspectRemoteSyncVault(provider);
+  }
+  return await invoke<RemoteVaultInspectResult>("inspect_remote_sync_vault", { provider });
+}
+
+export async function joinRemoteSyncVault(
+  provider: RemoteProviderInput,
+  masterPassword: string
+): Promise<JoinSyncResult> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).joinRemoteSyncVault(provider, masterPassword);
+  }
+  return await invoke<JoinSyncResult>("join_remote_sync_vault", { provider, masterPassword });
+}
+
+export async function reauthSyncMasterPassword(
+  newMasterPassword: string
+): Promise<SyncCycleReport> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).reauthSyncMasterPassword(newMasterPassword);
+  }
+  return await invoke<SyncCycleReport>("reauth_sync_master_password", { newMasterPassword });
+}
+
+export async function replaceLocalVaultWithPendingSync(
+  masterPassword: string
+): Promise<JoinSyncResult> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).replaceLocalVaultWithPendingSync(masterPassword);
+  }
+  return await invoke<JoinSyncResult>("replace_local_vault_with_pending_sync", {
+    masterPassword,
+  });
+}
+
+export async function cancelPendingReplaceSync(): Promise<void> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).cancelPendingReplaceSync();
+  }
+  await invoke<void>("cancel_pending_replace_sync");
 }

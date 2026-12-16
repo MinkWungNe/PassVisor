@@ -175,3 +175,55 @@ export interface AndroidAutofillStatus {
   supported: boolean;
   enabled: boolean;
 }
+
+export interface InstalledAndroidApp {
+  package_name: string;
+  label: string;
+  icon_data_url: string | null;
+}
+
+export interface QrScanResponse {
+  status: "OK" | "CANCELLED" | "DENIED" | "ERROR" | "UNAVAILABLE";
+  content: string | null;
+  error_message: string | null;
+}
+
+export type SyncProviderType = "none" | "local_folder" | "web_dav" | "g_drive";
+
+export interface SyncStatus {
+  configured: boolean;
+  provider_type: SyncProviderType;
+  provider_label: string | null;
+  last_synced_at: number | null;
+  last_error: string | null;
+  is_syncing: boolean;
+  pending_changes: number;
+}
+
+export interface SyncCycleReport {
+  applied_deltas: number;
+  pushed_items: number;
+  conflicts_preserved: number;
+  compacted: boolean;
+  synced_at: number;
+}
+
+export type RemoteProviderInput =
+  | { type: "local_folder"; folder_path: string }
+  | { type: "web_dav"; url: string; username: string; password: string }
+  | { type: "g_drive_pending" };
+
+export interface RemoteVaultInspectResult {
+  vault_id: string;
+  key_version: number;
+  updated_at: number;
+  has_checkpoint: boolean;
+  delta_count: number;
+}
+
+export interface JoinSyncResult {
+  vault_id: string;
+  imported_entries: number;
+  imported_categories: number;
+  synced_at: number;
+}

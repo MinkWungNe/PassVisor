@@ -7,7 +7,9 @@
 import React, { useState } from "react";
 import { Fingerprint, Unlock } from "lucide-react";
 import { Button } from "../common/Button";
+import { FormErrorSlot } from "../common/FormErrorSlot";
 import { Input } from "../common/Input";
+import { useFormError } from "../../hooks/useFormError";
 import { useI18n } from "../../i18n";
 import { BiometricPlatform, BiometricPromptOptions, BiometricUnlockResult } from "../../types";
 import logoBlack from "../../../assets/brand/PassVisor_Logo-Detail-Black.svg";
@@ -41,10 +43,8 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 }) => {
   const { t } = useI18n();
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, isShaking, triggerError, clearError } = useFormError();
   const [isBioPending, setIsBioPending] = useState(false);
-
-  const [isShaking, setIsShaking] = useState(false);
 
   const biometricButtonLabel =
     biometricPlatform === "windows"
@@ -59,13 +59,10 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    setError(null);
-    setIsShaking(false);
+    clearError();
 
     if (!password) {
-      setError(t("lock.errEmpty"));
-      setIsShaking(true);
-      setTimeout(() => setIsShaking(false), 500);
+      triggerError(t("lock.errEmpty"));
       return;
     }
 
@@ -75,9 +72,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 
     const success = await onUnlock(passwordToSubmit);
     if (!success) {
-      setError(t("lock.errInvalid"));
-      setIsShaking(true);
-      setTimeout(() => setIsShaking(false), 500);
+      triggerError(t("lock.errInvalid"));
     }
   };
 
@@ -155,13 +150,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
           />
 
           {/* Reserved Error Slot - Keeps Height Stable */}
-          <div className="min-h-6 flex items-center justify-center text-center my-1.5 px-1 select-none">
-            {error && (
-              <span className="text-xs font-medium text-rose-600 dark:text-rose-400 animate-in fade-in duration-150 leading-snug">
-                {error}
-              </span>
-            )}
-          </div>
+          <FormErrorSlot error={error} align="center" className="my-1.5 px-1" />
 
           <Button
             type="submit"
@@ -169,11 +158,8 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             size="lg"
             isLoading={isLoading && !isBioPending}
             disabled={isBioPending}
-            className={`w-full transition-all duration-200 ${
-              isShaking
-                ? "animate-shake !bg-rose-600 !text-white !border-rose-500 shadow-rose-900/50"
-                : ""
-            }`}
+            shake={isShaking}
+            className="w-full"
           >
             <Unlock size={16} />
             <span>{t("lock.submit")}</span>

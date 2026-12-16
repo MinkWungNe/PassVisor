@@ -4,11 +4,14 @@
 //              with Zero-Retention form purging and Neutral Monochromatic styling.
 // ============================================================================
 
-import React, { useEffect, useRef, useState } from "react";
-import { Sparkles } from "lucide-react";
+import React, { useState } from "react";
+import { CloudDownload, Sparkles } from "lucide-react";
 import { Button } from "../common/Button";
+import { FormErrorSlot } from "../common/FormErrorSlot";
 import { Input } from "../common/Input";
+import { JoinSyncModal } from "./JoinSyncModal";
 import { calculatePasswordStrength } from "../../services/passwordGen";
+import { useFormError } from "../../hooks/useFormError";
 import { useI18n } from "../../i18n";
 import logoBlack from "../../../assets/brand/PassVisor_Logo-Detail-Black.svg";
 import logoWhite from "../../../assets/brand/PassVisor_Logo-Detail-White.svg";
@@ -16,6 +19,7 @@ import logoWhite from "../../../assets/brand/PassVisor_Logo-Detail-White.svg";
 export interface SetupScreenProps {
   onInitialize: (masterPassword: string) => Promise<boolean>;
   isLoading: boolean;
+  onJoinSuccess?: () => Promise<void> | void;
 }
 
 // ----------------------------------------------------------------------------
@@ -29,35 +33,18 @@ export interface SetupScreenProps {
 // Return:
 //   - JSX.Element: Rendered onboarding user interface.
 // ----------------------------------------------------------------------------
-export const SetupScreen: React.FC<SetupScreenProps> = ({ onInitialize, isLoading }) => {
+export const SetupScreen: React.FC<SetupScreenProps> = ({
+  onInitialize,
+  isLoading,
+  onJoinSuccess,
+}) => {
   const { t } = useI18n();
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [isShaking, setIsShaking] = useState(false);
-  const shakeTimerRef = useRef<number | null>(null);
+  const { error, isShaking, triggerError, clearError } = useFormError();
+  const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
 
   const strength = calculatePasswordStrength(password);
-
-  useEffect(() => {
-    return () => {
-      if (shakeTimerRef.current !== null) {
-        window.clearTimeout(shakeTimerRef.current);
-      }
-    };
-  }, []);
-
-  const triggerError = (msg: string) => {
-    setError(msg);
-    setIsShaking(true);
-    if (shakeTimerRef.current !== null) {
-      window.clearTimeout(shakeTimerRef.current);
-    }
-    shakeTimerRef.current = window.setTimeout(() => {
-      setIsShaking(false);
-      shakeTimerRef.current = null;
-    }, 500);
-  };
 
   // --------------------------------------------------------------------------
   // Handler: handleSubmit (Zero-Retention Security Enforced)
@@ -65,8 +52,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onInitialize, isLoadin
   // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    setError(null);
-    setIsShaking(false);
+    clearError();
 
     // Step 1. Validate password equality and minimal criteria
     if (password.length < 8) {
@@ -123,7 +109,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onInitialize, isLoadin
             value={password}
             onChange={(e) => {
               setPassword(e.target.value);
-              if (error) setError(null);
+              if (error) clearError();
             }}
             placeholder={t("setup.createPlaceholder")}
             autoFocus
@@ -161,37 +147,53 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onInitialize, isLoadin
             value={confirmPassword}
             onChange={(e) => {
               setConfirmPassword(e.target.value);
-              if (error) setError(null);
+              if (error) clearError();
             }}
             placeholder={t("setup.confirmPlaceholder")}
             disabled={isLoading}
           />
 
           {/* Reserved Error Slot - Keeps Height Completely Stable */}
-          <div className="min-h-6 flex items-center justify-center text-center -my-1 select-none">
-            {error && (
-              <span className="text-xs font-medium text-rose-600 dark:text-rose-400 animate-in fade-in duration-150">
-                {error}
-              </span>
-            )}
-          </div>
+          <FormErrorSlot error={error} align="center" className="-my-1" />
 
           <Button
             type="submit"
             variant="primary"
             size="lg"
             isLoading={isLoading}
-            className={`w-full transition-all duration-200 ${
-              isShaking
-                ? "animate-shake !bg-rose-600 !text-white !border-rose-500 shadow-rose-900/50"
-                : ""
-            }`}
+            shake={isShaking}
+            className="w-full"
           >
             <Sparkles size={16} />
             <span>{t("setup.submit")}</span>
           </Button>
         </form>
+
+        <div className="pt-4 border-t border-zinc-200/80 dark:border-zinc-800/80 flex flex-col gap-2.5 text-center">
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            {t("sync.setupJoinPrompt")}
+          </p>
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
+            disabled={isLoading}
+            onClick={() => setIsJoinModalOpen(true)}
+            className="w-full"
+          >
+            <CloudDownload size={15} />
+            <span>{t("sync.setupJoinBtn")}</span>
+          </Button>
+        </div>
       </div>
+
+      <JoinSyncModal
+        isOpen={isJoinModalOpen}
+        onClose={() => setIsJoinModalOpen(false)}
+        onJoinSuccess={async () => {
+          await onJoinSuccess?.();
+        }}
+      />
     </div>
   );
 };
