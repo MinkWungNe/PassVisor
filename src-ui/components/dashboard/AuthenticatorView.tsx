@@ -6,28 +6,31 @@
 // ============================================================================
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
-  ArrowLeft,
   ArrowUpRight,
   Check,
   Edit3,
+  MoreVertical,
   Plus,
-  Search,
   ShieldCheck,
   Star,
   Trash2,
-  X,
 } from "lucide-react";
 import { TotpItemSummary, VaultEntry, VaultEntryHeader } from "../../types";
-import { getEntry, listTotpCodes } from "../../services/tauriApi";
+import { getEntry, listTotpCodes, parseTotpUri } from "../../services/tauriApi";
 import { useI18n } from "../../i18n";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
+import { SearchBar } from "../common/SearchBar";
 import { Tooltip } from "../common/Tooltip";
 import { Button } from "../common/Button";
+import { SpotlightBorder } from "../common/SpotlightBorder";
+import { TotpFabSpeedDial } from "../mobile/TotpFabSpeedDial";
 import { formatTotpDigits, TotpCountdownRing } from "./TotpFieldView";
 import { AddEditTotpModal } from "./AddEditTotpModal";
+import { QrScannerModal } from "./QrScannerModal";
 
 export interface AuthenticatorViewProps {
   isUnlocked: boolean;
@@ -42,6 +45,8 @@ export interface AuthenticatorViewProps {
   onVaultChanged: () => Promise<void> | void;
   onNotify: (message: string, type?: "info" | "error") => void;
   onClose?: () => void;
+  onOpenAddTotp?: (initialSecret?: string) => void;
+  onOpenEditTotp?: (entry: VaultEntry) => void;
   isMobile?: boolean;
 }
 
@@ -57,7 +62,8 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
   onPromoteToCard,
   onVaultChanged,
   onNotify,
-  onClose,
+  onOpenAddTotp,
+  onOpenEditTotp,
   isMobile = false,
 }) => {
   const { t } = useI18n();
@@ -66,6 +72,15 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<VaultEntry | null>(null);
+  const [initialSecret, setInitialSecret] = useState<string | undefined>(undefined);
+  const [isFabOpen, setIsFabOpen] = useState(false);
+  const [isQuickQrOpen, setIsQuickQrOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<{
+    item: TotpItemSummary;
+    top: number;
+    right: number;
+    openUpward: boolean;
+  } | null>(null);
   const refreshInFlightRef = useRef(false);
 
   const { scrollRef, innerRef, startGlowRef, endGlowRef, handlers } = useRubberBand({
@@ -98,6 +113,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
       setItems([]);
       setIsModalOpen(false);
       setEditingEntry(null);
+      setOpenMenu(null);
       return;
     }
     setIsLoading(true);
@@ -119,6 +135,23 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
       window.removeEventListener("focus", onResume);
     };
   }, [isUnlocked, refreshCodes]);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const closeMenu = () => setOpenMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        closeMenu();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", closeMenu);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", closeMenu);
+    };
+  }, [openMenu]);
 
   // Single 1s countdown loop handling mixed periods (e.g. 30s & 60s) smoothly
   useEffect(() => {
@@ -154,102 +187,125 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
     );
   }, [items, searchQuery]);
 
+  const handleOpenAdd = (prefillSecret?: string) => {
+    if (onOpenAddTotp) {
+      onOpenAddTotp(prefillSecret);
+      return;
+    }
+    setEditingEntry(null);
+    setInitialSecret(prefillSecret);
+    setIsModalOpen(true);
+  };
+
+  const handleQuickQrScanned = async (uri: string) => {
+    try {
+      const parsed = await parseTotpUri(uri);
+      const issuer = parsed.issuer?.trim() ?? "";
+      const account = parsed.account?.trim() ?? "";
+
+      if (!issuer && !account) {
+        handleOpenAdd(uri);
+        return;
+      }
+
+      const now = Math.floor(Date.now() / 1000);
+      const title = issuer || account;
+      const fields = [
+        ...(issuer && account
+          ? [
+              {
+                id: crypto.randomUUID(),
+                label: "Account",
+                field_type: "text" as const,
+                value: account,
+              },
+            ]
+          : []),
+        {
+          id: crypto.randomUUID(),
+          label: "2FA Authenticator",
+          field_type: "totp" as const,
+          value: uri,
+        },
+      ];
+
+      const payload: VaultEntry = {
+        id: crypto.randomUUID(),
+        title,
+        category: "totp",
+        is_favorite: false,
+        fields,
+        created_at: now,
+        updated_at: now,
+      };
+
+      const ok = await onSaveEntry(payload, true);
+      if (ok) {
+        await onVaultChanged();
+        await refreshCodes();
+        onNotify(t("auth2fa.addedToast"), "info");
+      }
+    } catch {
+      handleOpenAdd(uri);
+    }
+  };
+
   const handleOpenEditStandalone = async (entryId: string) => {
     const full = await getEntry(entryId);
     if (!full) return;
+    if (onOpenEditTotp) {
+      onOpenEditTotp(full);
+      return;
+    }
+    setInitialSecret(undefined);
     setEditingEntry(full);
     setIsModalOpen(true);
   };
 
   return (
     <div className="flex-1 flex flex-col bg-zinc-50/50 dark:bg-zinc-950/60 overflow-hidden select-none">
-      {/* Desktop Header (matches height of EntryList / SettingsView headers) */}
+      {/* Desktop Header */}
       {!isMobile && (
-        <header className="h-[84px] px-6 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 shrink-0 bg-white/80 dark:bg-zinc-900/60 backdrop-blur-md">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center shrink-0">
-              <ShieldCheck size={17} className="text-zinc-800 dark:text-zinc-100" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="text-base font-bold text-zinc-950 dark:text-white tracking-tight truncate">
-                {t("auth2fa.title")}
-              </h2>
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                {items.length} {t("nav.authenticatorShort")}
-              </p>
-            </div>
+        <header className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
+              {t("auth2fa.title")}
+            </h2>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+              {items.length} {t("nav.authenticatorShort")}
+            </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              onClick={() => {
-                setEditingEntry(null);
-                setIsModalOpen(true);
-              }}
-            >
-              <Plus size={14} />
-              <span>{t("auth2fa.addBtn")}</span>
-            </Button>
-            {onClose && (
-              <Tooltip content={t("common.close")} placement="bottom">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label={t("common.close")}
-                  className="p-2 rounded-xl border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-                >
-                  <ArrowLeft size={16} />
-                </button>
-              </Tooltip>
-            )}
-          </div>
-        </header>
-      )}
-
-      {/* Search Bar & Mobile Quick Add */}
-      <div className="px-4 sm:px-6 pt-3 pb-2.5 border-b border-zinc-200/70 dark:border-zinc-800/70 flex items-center gap-2 shrink-0 bg-zinc-100/70 dark:bg-zinc-950/60">
-        <div className="relative flex-1">
-          <Search
-            size={14}
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none"
-          />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={t("auth2fa.searchPlaceholder")}
-            className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl pl-8 pr-8 py-2 text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-zinc-400 dark:focus:border-zinc-600 transition-colors"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              aria-label={t("list.clearSearch")}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
-            >
-              <X size={13} />
-            </button>
-          )}
-        </div>
-
-        {isMobile && (
           <Button
             type="button"
             variant="primary"
             size="sm"
-            onClick={() => {
-              setEditingEntry(null);
-              setIsModalOpen(true);
-            }}
+            onClick={() => handleOpenAdd()}
             className="shrink-0"
           >
             <Plus size={14} />
             <span>{t("auth2fa.addBtn")}</span>
           </Button>
-        )}
+        </header>
+      )}
+
+      {/* Search Bar (unified with Vault EntryList) */}
+      <div
+        className={
+          isMobile
+            ? "px-3 pt-2.5 pb-1 bg-zinc-50 dark:bg-zinc-950 shrink-0"
+            : "px-6 pt-3 pb-2.5 border-b border-zinc-200/70 dark:border-zinc-800/70 shrink-0 bg-zinc-100/70 dark:bg-zinc-950/60"
+        }
+      >
+        <div className={isMobile ? "" : "max-w-5xl mx-auto"}>
+          <SearchBar
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder={t("auth2fa.searchPlaceholder")}
+            clearAriaLabel={t("list.clearSearch")}
+            isMobile={isMobile}
+          />
+        </div>
       </div>
 
       {/* Scrollable TOTP Cards Area */}
@@ -259,19 +315,13 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
         <div
           ref={scrollRef}
           {...handlers}
-          className="h-full overflow-y-auto px-4 sm:px-6 py-4"
+          onScroll={() => {
+            if (openMenu) setOpenMenu(null);
+          }}
+          className={`h-full overflow-y-auto px-4 sm:px-6 py-4 ${isMobile ? "pb-24" : ""}`}
         >
-          <div ref={innerRef} className="max-w-3xl mx-auto">
-            {isLoading ? (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                {[1, 2, 3].map((n) => (
-                  <div
-                    key={n}
-                    className="h-24 rounded-2xl bg-zinc-200/60 dark:bg-zinc-900 animate-pulse border border-zinc-200 dark:border-zinc-800"
-                  />
-                ))}
-              </div>
-            ) : filteredItems.length === 0 ? (
+          <div ref={innerRef} className="max-w-5xl mx-auto">
+            {isLoading ? null : filteredItems.length === 0 ? (
               <div className="py-14 flex flex-col items-center justify-center text-center gap-3">
                 <div className="w-12 h-12 rounded-2xl bg-zinc-200/70 dark:bg-zinc-900 border border-zinc-300/70 dark:border-zinc-800 flex items-center justify-center text-zinc-500">
                   <ShieldCheck size={22} />
@@ -291,10 +341,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
                     type="button"
                     variant="primary"
                     size="sm"
-                    onClick={() => {
-                      setEditingEntry(null);
-                      setIsModalOpen(true);
-                    }}
+                    onClick={() => handleOpenAdd()}
                   >
                     <Plus size={14} />
                     <span>{t("auth2fa.addBtn")}</span>
@@ -302,12 +349,17 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pb-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 pb-4">
                 {filteredItems.map((item) => {
                   const copyKey = `totp_hub_${item.entry_id}_${item.field_id}`;
                   const isCopied = copiedFieldId === copyKey;
                   const isExpiring = !item.is_invalid && item.remaining_seconds <= 5;
-                  const subline = item.account_hint || item.field_label;
+                  const trimmedHint = item.account_hint?.trim() ?? "";
+                  const displayAccount =
+                    trimmedHint &&
+                    trimmedHint.toLowerCase() !== item.entry_title.trim().toLowerCase()
+                      ? trimmedHint
+                      : null;
 
                   return (
                     <div
@@ -326,7 +378,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
                           onCopy(item.code, copyKey, true);
                         }
                       }}
-                      className={`group p-4 rounded-2xl border bg-white dark:bg-zinc-900 flex flex-col gap-3 shadow-xs transition-all text-left ${
+                      className={`relative group spotlight-card p-4 rounded-2xl border bg-white dark:bg-zinc-900 flex flex-col gap-3 shadow-xs transition-all text-left ${
                         item.is_invalid
                           ? "border-rose-300/80 dark:border-rose-900/50 cursor-default"
                           : isCopied
@@ -334,26 +386,29 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
                           : "border-zinc-200/90 dark:border-zinc-800/90 hover:border-zinc-400 dark:hover:border-zinc-700 active:scale-[0.99] cursor-pointer"
                       }`}
                     >
-                      {/* Top Row: Title + Subline + Context Actions */}
+                      <SpotlightBorder radius={16} />
+                      {/* Top Row: <Service>: <Account> (~90% width) + single Overflow Action */}
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-sm font-bold text-zinc-950 dark:text-white truncate">
-                              {item.entry_title}
+                        <p className="text-sm leading-snug line-clamp-2 break-words min-w-0 flex-1 pt-0.5">
+                          {item.is_standalone && item.is_favorite && (
+                            <Star
+                              size={12}
+                              aria-hidden="true"
+                              className="inline-block fill-amber-400 text-amber-400 mr-1.5 -mt-0.5 align-middle"
+                            />
+                          )}
+                          <span className="font-bold text-zinc-950 dark:text-white">
+                            {item.entry_title}
+                          </span>
+                          {displayAccount && (
+                            <span className="font-normal text-zinc-500 dark:text-zinc-400">
+                              {`: ${displayAccount}`}
                             </span>
-                            {item.is_standalone && (
-                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 shrink-0">
-                                {t("auth2fa.standaloneBadge")}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
-                            {subline}
-                          </p>
-                        </div>
+                          )}
+                        </p>
 
                         <div
-                          className="flex items-center gap-0.5 shrink-0"
+                          className="shrink-0 -mr-1 -mt-0.5"
                           onClick={(e) => e.stopPropagation()}
                         >
                           {!item.is_standalone ? (
@@ -368,44 +423,30 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
                               </button>
                             </Tooltip>
                           ) : (
-                            <>
-                              <Tooltip
-                                content={item.is_favorite ? t("detail.removeFav") : t("detail.addFav")}
-                                placement="top"
+                            <Tooltip content={t("auth2fa.moreActions")} placement="top">
+                              <button
+                                type="button"
+                                aria-label={t("auth2fa.moreActions")}
+                                aria-haspopup="menu"
+                                aria-expanded={openMenu?.item.entry_id === item.entry_id}
+                                onClick={(e) => {
+                                  if (openMenu?.item.entry_id === item.entry_id) {
+                                    setOpenMenu(null);
+                                    return;
+                                  }
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  const openUpward = window.innerHeight - rect.bottom < 160;
+                                  const top = openUpward
+                                    ? window.innerHeight - rect.top + 4
+                                    : rect.bottom + 4;
+                                  const right = Math.max(8, window.innerWidth - rect.right);
+                                  setOpenMenu({ item, top, right, openUpward });
+                                }}
+                                className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                               >
-                                <button
-                                  type="button"
-                                  aria-label={item.is_favorite ? t("detail.removeFav") : t("detail.addFav")}
-                                  onClick={() => void onToggleFavoriteStandalone(item.entry_id).then(refreshCodes)}
-                                  className="p-1.5 rounded-lg text-zinc-400 hover:text-amber-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-                                >
-                                  <Star
-                                    size={14}
-                                    className={item.is_favorite ? "fill-amber-400 text-amber-400" : ""}
-                                  />
-                                </button>
-                              </Tooltip>
-                              <Tooltip content={t("auth2fa.editAction")} placement="top">
-                                <button
-                                  type="button"
-                                  aria-label={t("auth2fa.editAction")}
-                                  onClick={() => void handleOpenEditStandalone(item.entry_id)}
-                                  className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-                                >
-                                  <Edit3 size={14} />
-                                </button>
-                              </Tooltip>
-                              <Tooltip content={t("auth2fa.deleteAction")} placement="top">
-                                <button
-                                  type="button"
-                                  aria-label={t("auth2fa.deleteAction")}
-                                  onClick={() => onDeleteStandalone(item.entry_id, item.entry_title)}
-                                  className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                                >
-                                  <Trash2 size={14} />
-                                </button>
-                              </Tooltip>
-                            </>
+                                <MoreVertical size={16} />
+                              </button>
+                            </Tooltip>
                           )}
                         </div>
                       </div>
@@ -466,13 +507,102 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
         </div>
       </div>
 
+      {isMobile && (
+        <TotpFabSpeedDial
+          isOpen={isFabOpen}
+          onOpenChange={setIsFabOpen}
+          onScanQr={() => setIsQuickQrOpen(true)}
+          onManualEntry={() => handleOpenAdd()}
+        />
+      )}
+
+      <QrScannerModal
+        isOpen={isQuickQrOpen}
+        onClose={() => setIsQuickQrOpen(false)}
+        onScanned={(uri) => void handleQuickQrScanned(uri)}
+      />
+
+      {openMenu &&
+        createPortal(
+          <>
+            <div
+              aria-hidden="true"
+              className="fixed inset-0 z-40"
+              onClick={() => setOpenMenu(null)}
+            />
+            <div
+              role="menu"
+              aria-label={t("auth2fa.moreActions")}
+              style={{
+                top: openMenu.openUpward ? undefined : openMenu.top,
+                bottom: openMenu.openUpward ? openMenu.top : undefined,
+                right: openMenu.right,
+              }}
+              className="fixed z-50 w-48 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl py-1 animate-in fade-in zoom-in-95 duration-100"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = openMenu.item;
+                  setOpenMenu(null);
+                  void onToggleFavoriteStandalone(target.entry_id).then(refreshCodes);
+                }}
+                className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                <Star
+                  size={14}
+                  className={
+                    openMenu.item.is_favorite
+                      ? "fill-amber-400 text-amber-400 shrink-0"
+                      : "text-zinc-400 shrink-0"
+                  }
+                />
+                <span>
+                  {openMenu.item.is_favorite ? t("detail.removeFav") : t("detail.addFav")}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = openMenu.item;
+                  setOpenMenu(null);
+                  void handleOpenEditStandalone(target.entry_id);
+                }}
+                className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                <Edit3 size={14} className="text-zinc-500 dark:text-zinc-400 shrink-0" />
+                <span>{t("auth2fa.editAction")}</span>
+              </button>
+              <div className="my-1 border-t border-zinc-200/80 dark:border-zinc-800/80" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = openMenu.item;
+                  setOpenMenu(null);
+                  onDeleteStandalone(target.entry_id, target.entry_title);
+                }}
+                className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+              >
+                <Trash2 size={14} className="shrink-0" />
+                <span>{t("auth2fa.deleteAction")}</span>
+              </button>
+            </div>
+          </>,
+          document.body
+        )}
+
       <AddEditTotpModal
         isOpen={isModalOpen}
         onClose={() => {
           setIsModalOpen(false);
           setEditingEntry(null);
+          setInitialSecret(undefined);
         }}
         editingEntry={editingEntry}
+        initialSecret={initialSecret}
         vaultHeaders={vaultHeaders}
         onSaveEntry={onSaveEntry}
         onPromoteToCard={onPromoteToCard}

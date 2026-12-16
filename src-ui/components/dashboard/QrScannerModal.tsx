@@ -7,7 +7,8 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, ImageUp, RefreshCw } from "lucide-react";
-import { isTauri, parseTotpUri } from "../../services/tauriApi";
+import { isTauri, parseTotpUri, scanAndroidQrCode } from "../../services/tauriApi";
+import { isAndroidPlatform } from "../../utils/platform";
 import { useI18n } from "../../i18n";
 import { Modal } from "../common/Modal";
 import { Button } from "../common/Button";
@@ -19,11 +20,7 @@ export interface QrScannerModalProps {
 }
 
 function isNativeMobileTauri(): boolean {
-  return (
-    isTauri() &&
-    typeof navigator !== "undefined" &&
-    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
-  );
+  return isTauri() && isAndroidPlatform();
 }
 
 export const QrScannerModal: React.FC<QrScannerModalProps> = ({
@@ -129,29 +126,18 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     setError(null);
     setStatus("native");
     try {
-      const scanner = await import("@tauri-apps/plugin-barcode-scanner");
-      let perm = await scanner.checkPermissions();
-      if (perm !== "granted") {
-        perm = await scanner.requestPermissions();
-      }
-      if (perm !== "granted") {
-        setStatus("denied");
-        return;
-      }
-
-      const result = await scanner.scan({
-        windowed: false,
-        formats: [scanner.Format.QRCode],
-      });
-      if (result?.content) {
+      const result = await scanAndroidQrCode(t("qr.modalTitle"), t("qr.hint"));
+      if (result.status === "OK" && result.content) {
         await validateAndAccept(result.content);
+      } else if (result.status === "CANCELLED") {
+        onClose();
       } else {
         setStatus("denied");
       }
     } catch {
       setStatus("denied");
     }
-  }, [validateAndAccept]);
+  }, [onClose, t, validateAndAccept]);
 
   useEffect(() => {
     if (!isOpen) {

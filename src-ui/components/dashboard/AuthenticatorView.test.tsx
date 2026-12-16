@@ -89,6 +89,7 @@ describe("AuthenticatorView", () => {
         onPromoteToCard={vi.fn()}
         onVaultChanged={vi.fn()}
         onNotify={vi.fn()}
+        onClose={vi.fn()}
       />
     );
 
@@ -97,6 +98,11 @@ describe("AuthenticatorView", () => {
       expect(screen.getByText("739 204")).toBeTruthy();
       expect(screen.getByText("Invalid secret")).toBeTruthy();
     });
+
+    // Desktop header omits Back to items button and renders 1-line "<Service>: <Account>" on cards
+    expect(screen.queryByRole("button", { name: "Back to items" })).toBeNull();
+    expect(screen.getByText(": octocat@github.com")).toBeTruthy();
+    expect(screen.getByText(": alex@corp.io")).toBeTruthy();
 
     // Clicking anywhere on item card copies sensitive OTP
     fireEvent.click(screen.getByLabelText("Copy 2FA code for GitHub"));
@@ -109,9 +115,107 @@ describe("AuthenticatorView", () => {
     expect(onCopy).not.toHaveBeenCalled();
 
     // Search filters entries immediately
-    const searchInput = screen.getByPlaceholderText("Search 2FA services or accounts...");
+    const searchInput = screen.getByPlaceholderText("Search...");
     fireEvent.change(searchInput, { target: { value: "alex@corp.io" } });
     expect(screen.queryByText("GitHub")).toBeNull();
     expect(screen.getByText("Company VPN")).toBeTruthy();
+
+    // Standalone badge is removed; standalone cards expose a single More actions menu
+    expect(screen.queryByText("2FA only")).toBeNull();
+    onCopy.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(onCopy).not.toHaveBeenCalled();
+
+    expect(screen.getByRole("menuitem", { name: "Add to Favorites" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Edit or link 2FA" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete 2FA" }));
+    expect(onDeleteStandalone).toHaveBeenCalledWith("solo-vpn", "Company VPN");
+  });
+
+  it("renders a single FAB on mobile and removes the inline Add 2FA header button", async () => {
+    vi.mocked(tauriApi.listTotpCodes).mockResolvedValue([
+      {
+        entry_id: "solo-vpn",
+        entry_title: "Company VPN",
+        entry_category: "totp",
+        is_standalone: true,
+        is_favorite: false,
+        field_id: "f-vpn-totp",
+        field_label: "2FA Authenticator",
+        account_hint: "alex@corp.io",
+        issuer: "CorpVPN",
+        code: "739204",
+        digits: 6,
+        period: 30,
+        remaining_seconds: 15,
+        is_invalid: false,
+      },
+    ]);
+
+    render(
+      <AuthenticatorView
+        isUnlocked={true}
+        vaultHeaders={[]}
+        copiedFieldId={null}
+        onCopy={vi.fn()}
+        onOpenLinkedEntry={vi.fn()}
+        onSaveEntry={vi.fn(async () => true)}
+        onDeleteStandalone={vi.fn()}
+        onToggleFavoriteStandalone={vi.fn(async () => {})}
+        onPromoteToCard={vi.fn()}
+        onVaultChanged={vi.fn()}
+        onNotify={vi.fn()}
+        isMobile={true}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("739 204")).toBeTruthy();
+    });
+
+    const addFab = screen.getByRole("button", { name: "Add 2FA" });
+    expect(addFab.className).toContain("rounded-full");
+    expect(screen.getAllByRole("button", { name: "Add 2FA" })).toHaveLength(1);
+
+    fireEvent.click(addFab);
+    expect(screen.getByRole("menuitem", { name: "Scan QR code" })).toBeTruthy();
+    const manualItem = screen.getByRole("menuitem", { name: "Enter setup key" });
+    fireEvent.click(manualItem);
+    await waitFor(() => {
+      expect(screen.getByText("Service Name")).toBeTruthy();
+    });
+  });
+
+  it("delegates FAB manual entry to external full-screen handler on mobile when provided", async () => {
+    vi.mocked(tauriApi.listTotpCodes).mockResolvedValue([]);
+    const onOpenAddTotp = vi.fn();
+
+    render(
+      <AuthenticatorView
+        isUnlocked={true}
+        vaultHeaders={[]}
+        copiedFieldId={null}
+        onCopy={vi.fn()}
+        onOpenLinkedEntry={vi.fn()}
+        onSaveEntry={vi.fn(async () => true)}
+        onDeleteStandalone={vi.fn()}
+        onToggleFavoriteStandalone={vi.fn(async () => {})}
+        onPromoteToCard={vi.fn()}
+        onVaultChanged={vi.fn()}
+        onNotify={vi.fn()}
+        onOpenAddTotp={onOpenAddTotp}
+        isMobile={true}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("No 2FA Codes Yet")).toBeTruthy();
+    });
+
+    const addButtons = screen.getAllByRole("button", { name: "Add 2FA" });
+    fireEvent.click(addButtons[addButtons.length - 1]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Enter setup key" }));
+    expect(onOpenAddTotp).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

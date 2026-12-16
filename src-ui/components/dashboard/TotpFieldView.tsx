@@ -154,9 +154,9 @@ export const TotpFieldView: React.FC<TotpFieldViewProps> = ({
     return (
       <div
         role="alert"
-        className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center gap-2 text-xs text-rose-500 dark:text-rose-400"
+        className="py-2 border-y border-zinc-200/80 dark:border-zinc-800/80 flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300"
       >
-        <AlertTriangle size={14} className="shrink-0" />
+        <AlertTriangle size={14} className="shrink-0 text-rose-500 dark:text-rose-400" />
         <span>{t("detail.totpInvalid")}</span>
       </div>
     );
