@@ -12,6 +12,7 @@ pub mod entries;
 pub mod error;
 pub mod health;
 pub mod state;
+pub mod sync;
 pub mod totp;
 pub mod vault;
 
@@ -47,7 +48,19 @@ pub use health::{
     analyze_vault_health, check_vault_breaches, exec_analyze_vault_health,
     exec_check_vault_breaches,
 };
-pub use state::{AppState, KdfFlightGuard, VaultSession, DEFAULT_AUTO_LOCK_TIMEOUT_SECS};
+pub use state::{
+    AppState, KdfFlightGuard, SyncFlightGuard, VaultSession, DEFAULT_AUTO_LOCK_TIMEOUT_SECS,
+};
+pub use sync::{
+    cancel_pending_replace_sync, configure_sync_local_folder, configure_sync_webdav,
+    disconnect_sync, exec_cancel_pending_replace_sync, exec_configure_sync_local_folder,
+    exec_configure_sync_webdav, exec_disconnect_sync, exec_get_sync_status,
+    exec_inspect_remote_sync_vault, exec_join_remote_sync_vault,
+    exec_reauth_sync_master_password, exec_replace_local_vault_with_pending_sync, exec_sync_now,
+    get_sync_status, inspect_remote_sync_vault, join_remote_sync_vault,
+    reauth_sync_master_password, replace_local_vault_with_pending_sync, start_gdrive_oauth,
+    start_gdrive_oauth_for_join, sync_now, RemoteProviderInput, SyncStatus,
+};
 pub use totp::{
     exec_generate_totp_code, exec_link_totp_to_entry, exec_list_totp_codes, exec_parse_totp_uri,
     generate_totp_code, link_totp_to_entry, list_totp_codes, parse_totp_uri,
@@ -1150,6 +1163,184 @@ mod tests {
                     .unwrap()
                     .enabled
             );
+        });
+    }
+
+    #[test]
+    fn test_sync_commands_guard_status_redaction_and_disconnect() {
+        tauri::async_runtime::block_on(async {
+            let sync_dir = std::env::temp_dir().join(format!(
+                "passvisor_cmd_sync_{:016x}",
+                rand::random::<u64>()
+            ));
+            std::fs::create_dir_all(&sync_dir).unwrap();
+            let folder_str = sync_dir.to_string_lossy().to_string();
+
+            let state = setup_test_app_state(300);
+
+            // Locked / uninitialized blocks sync status and sync_now
+            assert!(matches!(
+                exec_get_sync_status(&state).await,
+                Err(CommandError::VaultLocked)
+            ));
+
+            exec_init_vault(&state, Zeroizing::new("SyncCmdPass!1".to_string()))
+                .await
+                .unwrap();
+
+            let initial = exec_get_sync_status(&state).await.unwrap();
+            assert!(!initial.configured);
+            assert_eq!(initial.provider_type, crate::db::SyncProviderType::None);
+            assert!(matches!(
+                exec_sync_now(&state).await,
+                Err(CommandError::SyncNotConfigured)
+            ));
+
+            // Configure LocalFolder & sync an entry
+            let configured = exec_configure_sync_local_folder(&state, folder_str.clone())
+                .await
+                .unwrap();
+            assert!(configured.configured);
+            assert_eq!(configured.provider_type, crate::db::SyncProviderType::LocalFolder);
+            assert_eq!(configured.provider_label.as_deref(), Some(folder_str.as_str()));
+
+            // Concurrent sync_in_flight guard blocks parallel sync_now
+            {
+                let _sync_guard = state.acquire_sync_guard().unwrap();
+                let busy = exec_sync_now(&state).await;
+                assert!(matches!(busy, Err(CommandError::SyncInProgress)));
+            }
+
+            let report = exec_sync_now(&state).await.unwrap();
+            assert!(report.compacted);
+
+            let after = exec_get_sync_status(&state).await.unwrap();
+            assert!(after.last_synced_at.is_some());
+            assert_eq!(after.pending_changes, 0);
+
+            // Disconnect sync clears local sync_state
+            let disconnected = exec_disconnect_sync(&state).await.unwrap();
+            assert!(!disconnected.configured);
+            assert_eq!(disconnected.provider_type, crate::db::SyncProviderType::None);
+
+            let _ = std::fs::remove_dir_all(&sync_dir);
+        });
+    }
+
+    #[test]
+    fn test_sync_replace_local_vault_with_remote_vault_atomically() {
+        tauri::async_runtime::block_on(async {
+            let dir_b = std::env::temp_dir().join(format!(
+                "passvisor_cmd_replace_b_{:016x}",
+                rand::random::<u64>()
+            ));
+            std::fs::create_dir_all(&dir_b).unwrap();
+            let dir_b_str = dir_b.to_string_lossy().to_string();
+
+            // Device B creates Vault B with an entry & category and syncs to dir_b
+            let state_b = setup_test_app_state(300);
+            exec_init_vault(&state_b, Zeroizing::new("VaultBPass!99".to_string()))
+                .await
+                .unwrap();
+            exec_create_category(&state_b, "Banking".to_string())
+                .await
+                .unwrap();
+            exec_create_entry(
+                &state_b,
+                VaultEntry {
+                    id: "entry-b1".to_string(),
+                    title: "Bank Account".to_string(),
+                    category: "Banking".to_string(),
+                    is_favorite: false,
+                    fields: vec![CustomField {
+                        id: "fb-1".to_string(),
+                        label: "Password".to_string(),
+                        field_type: FieldType::Concealed,
+                        value: "B-Secret-123".to_string(),
+                    }],
+                    notes: None,
+                    password_history: Vec::new(),
+                    password_updated_at: Some(1000),
+                    android_packages: Vec::new(),
+                    created_at: 1000,
+                    updated_at: 1000,
+                },
+            )
+            .await
+            .unwrap();
+            exec_configure_sync_local_folder(&state_b, dir_b_str.clone())
+                .await
+                .unwrap();
+            exec_sync_now(&state_b).await.unwrap();
+
+            // Device A has independent Vault A with its own entry
+            let state_a = setup_test_app_state(300);
+            exec_init_vault(&state_a, Zeroizing::new("VaultAPass!11".to_string()))
+                .await
+                .unwrap();
+            exec_create_entry(
+                &state_a,
+                VaultEntry {
+                    id: "entry-a1".to_string(),
+                    title: "Local Entry A".to_string(),
+                    category: "login".to_string(),
+                    is_favorite: false,
+                    fields: vec![CustomField {
+                        id: "fa-1".to_string(),
+                        label: "Password".to_string(),
+                        field_type: FieldType::Concealed,
+                        value: "A-Secret-999".to_string(),
+                    }],
+                    notes: None,
+                    password_history: Vec::new(),
+                    password_updated_at: Some(1000),
+                    android_packages: Vec::new(),
+                    created_at: 1000,
+                    updated_at: 1000,
+                },
+            )
+            .await
+            .unwrap();
+
+            // Connecting Device A to dir_b detects VaultMismatch & stages pending_replace_sync
+            let err = exec_configure_sync_local_folder(&state_a, dir_b_str.clone())
+                .await
+                .unwrap_err();
+            assert!(matches!(err, CommandError::SyncVaultMismatch(_)));
+            assert!(state_a.pending_replace_sync.lock().unwrap().is_some());
+
+            // Wrong Master Password rejects replacement while keeping Vault A & pending config intact
+            let wrong = exec_replace_local_vault_with_pending_sync(
+                &state_a,
+                Zeroizing::new("WrongPassword!".to_string()),
+            )
+            .await;
+            assert!(matches!(wrong, Err(CommandError::InvalidMasterPassword)));
+            assert!(state_a.pending_replace_sync.lock().unwrap().is_some());
+            let headers_still_a = exec_list_entry_headers(&state_a).await.unwrap();
+            assert_eq!(headers_still_a.len(), 1);
+            assert_eq!(headers_still_a[0].title, "Local Entry A");
+
+            // Correct Vault B Master Password atomically replaces Vault A with Vault B
+            let join_res = exec_replace_local_vault_with_pending_sync(
+                &state_a,
+                Zeroizing::new("VaultBPass!99".to_string()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(join_res.imported_entries, 1);
+            assert_eq!(join_res.imported_categories, 1);
+            assert!(state_a.pending_replace_sync.lock().unwrap().is_none());
+
+            let headers_now_b = exec_list_entry_headers(&state_a).await.unwrap();
+            assert_eq!(headers_now_b.len(), 1);
+            assert_eq!(headers_now_b[0].title, "Bank Account");
+
+            let status_a = exec_get_sync_status(&state_a).await.unwrap();
+            assert!(status_a.configured);
+            assert_eq!(status_a.pending_changes, 0);
+
+            let _ = std::fs::remove_dir_all(&dir_b);
         });
     }
 }

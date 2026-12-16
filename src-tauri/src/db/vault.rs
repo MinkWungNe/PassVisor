@@ -61,9 +61,53 @@ pub fn initialize_vault(
     Ok(())
 }
 
+/// Initializes vault metadata on a joining device using the exact remote vault_id, salt, verifier,
+/// KDF parameters, and key_version from the synced manifest.
+pub fn initialize_vault_from_sync(
+    conn: &Connection,
+    vault_id: &str,
+    salt: &[u8; 16],
+    verifier: &[u8],
+    params: &KdfParams,
+    key_version: i64,
+) -> Result<(), DbError> {
+    if is_vault_initialized(conn)? {
+        return Err(DbError::VaultAlreadyInitialized);
+    }
+
+    let now = current_unix_timestamp();
+    conn.execute(
+        "INSERT INTO vault_meta (
+             id, vault_id, salt, verifier, kdf_memory, kdf_iterations,
+             kdf_parallelism, key_version, schema_version, created_at, updated_at
+         )
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+        params![
+            vault_id,
+            salt.as_slice(),
+            verifier,
+            params.memory_kib,
+            params.iterations,
+            params.parallelism,
+            key_version,
+            SCHEMA_VERSION,
+            now
+        ],
+    )?;
+
+    Ok(())
+}
+
 /// Retrieves the persistent UUID v4 identifier for this vault.
 pub fn get_vault_id(conn: &Connection) -> Result<String, DbError> {
     conn.query_row("SELECT vault_id FROM vault_meta WHERE id = 1", [], |row| row.get(0))
+        .optional()?
+        .ok_or(DbError::VaultUninitialized)
+}
+
+/// Retrieves the raw encrypted verifier envelope from vault metadata.
+pub fn get_vault_verifier(conn: &Connection) -> Result<Vec<u8>, DbError> {
+    conn.query_row("SELECT verifier FROM vault_meta WHERE id = 1", [], |row| row.get(0))
         .optional()?
         .ok_or(DbError::VaultUninitialized)
 }
@@ -196,6 +240,25 @@ pub fn rotate_master_key(
         "DELETE FROM key_slots WHERE key_version < ?1",
         params![new_key_version],
     )?;
+
+    // Re-encrypt stored BYOS sync credentials atomically so sync survives password rotation
+    let sync_cfg_opt: Option<Option<Vec<u8>>> = tx
+        .query_row(
+            "SELECT encrypted_config FROM sync_state WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(Some(enc_cfg)) = sync_cfg_opt {
+        if !enc_cfg.is_empty() {
+            let plain_cfg: Zeroizing<Vec<u8>> = cipher::decrypt(old_key, &enc_cfg)?;
+            let reencrypted_cfg = cipher::encrypt(new_key, &plain_cfg)?;
+            tx.execute(
+                "UPDATE sync_state SET encrypted_config = ?1 WHERE id = 1",
+                params![reencrypted_cfg],
+            )?;
+        }
+    }
 
     tx.commit()?;
     Ok(())

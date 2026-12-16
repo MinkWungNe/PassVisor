@@ -1,0 +1,379 @@
+// ============================================================================
+// File: wire.rs
+// Description: Encrypted `.pvsync` checkpoint and `.pvdelta` delta envelopes
+//              with AAD-bound XChaCha20-Poly1305 verification and manifest schema.
+// ============================================================================
+
+use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+
+use crate::crypto::{cipher, CryptoError, KdfParams};
+use crate::db::{RawCategoryRow, RawEntryRow};
+use super::encoding::{base64_decode, base64_encode};
+use super::SyncError;
+
+pub const SYNC_FORMAT_VERSION: u32 = 1;
+pub const PVSYNC_FORMAT_ID: &str = "passvisor-pvsync";
+pub const PVDELTA_FORMAT_ID: &str = "passvisor-pvdelta";
+
+const MAX_SYNC_KDF_MEMORY_KIB: u32 = 512 * 1024; // 512 MiB anti-DoS cap
+const MAX_SYNC_KDF_ITERATIONS: u32 = 20;
+const MAX_SYNC_KDF_PARALLELISM: u32 = 16;
+
+/// Non-secret remote vault header stored in `manifest.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RemoteVaultManifest {
+    pub format_version: u32,
+    pub vault_id: String,
+    pub key_version: i64,
+    pub salt_b64: String,
+    pub kdf_memory: u32,
+    pub kdf_iterations: u32,
+    pub kdf_parallelism: u32,
+    pub verifier_b64: String,
+    pub latest_checkpoint_id: Option<String>,
+    pub latest_checkpoint_seq: u64,
+    pub updated_at: i64,
+}
+
+impl RemoteVaultManifest {
+    /// Validates manifest format, KDF safety bounds, and decodes salt + verifier bytes.
+    pub fn validate_and_decode(&self) -> Result<([u8; 16], Vec<u8>, KdfParams), SyncError> {
+        if self.format_version != SYNC_FORMAT_VERSION {
+            return Err(SyncError::InvalidFormat(format!(
+                "Unsupported remote sync manifest version {}",
+                self.format_version
+            )));
+        }
+        if self.vault_id.trim().is_empty() || self.key_version < 1 {
+            return Err(SyncError::InvalidFormat(
+                "Invalid vault identifier or key_version in remote manifest".to_string(),
+            ));
+        }
+        if self.kdf_memory == 0
+            || self.kdf_memory > MAX_SYNC_KDF_MEMORY_KIB
+            || self.kdf_iterations == 0
+            || self.kdf_iterations > MAX_SYNC_KDF_ITERATIONS
+            || self.kdf_parallelism == 0
+            || self.kdf_parallelism > MAX_SYNC_KDF_PARALLELISM
+        {
+            return Err(SyncError::InvalidFormat(
+                "Remote manifest KDF parameters exceed safety bounds".to_string(),
+            ));
+        }
+
+        let salt_bytes = base64_decode(&self.salt_b64)
+            .map_err(|e| SyncError::InvalidFormat(format!("Invalid manifest salt: {}", e)))?;
+        if salt_bytes.len() != 16 {
+            return Err(SyncError::InvalidFormat(
+                "Remote manifest salt must be 16 bytes".to_string(),
+            ));
+        }
+        let mut salt = [0u8; 16];
+        salt.copy_from_slice(&salt_bytes);
+
+        let verifier = base64_decode(&self.verifier_b64)
+            .map_err(|e| SyncError::InvalidFormat(format!("Invalid manifest verifier: {}", e)))?;
+        if verifier.len() < cipher::MIN_PAYLOAD_LENGTH {
+            return Err(SyncError::InvalidFormat(
+                "Remote manifest verifier payload is too short".to_string(),
+            ));
+        }
+
+        Ok((
+            salt,
+            verifier,
+            KdfParams {
+                memory_kib: self.kdf_memory,
+                iterations: self.kdf_iterations,
+                parallelism: self.kdf_parallelism,
+            },
+        ))
+    }
+}
+
+/// Remote delta descriptor returned by provider listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteDeltaMeta {
+    pub path: String,
+    pub name: String,
+}
+
+/// Wire representation of a single vault entry (inner secret stays AEAD-encrypted).
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct SyncEntryRecord {
+    #[zeroize(skip)]
+    pub id: String,
+    pub title: String,
+    #[zeroize(skip)]
+    pub category: String,
+    #[zeroize(skip)]
+    pub is_favorite: bool,
+    pub encrypted_data_b64: String,
+    #[zeroize(skip)]
+    pub created_at: i64,
+    #[zeroize(skip)]
+    pub updated_at: i64,
+    #[zeroize(skip)]
+    pub deleted_at: Option<i64>,
+    #[zeroize(skip)]
+    pub purged_at: Option<i64>,
+    #[zeroize(skip)]
+    pub revision: i64,
+    #[zeroize(skip)]
+    pub updated_by: String,
+}
+
+impl SyncEntryRecord {
+    pub fn from_raw(row: &RawEntryRow) -> Self {
+        Self {
+            id: row.id.clone(),
+            title: row.title.clone(),
+            category: row.category.clone(),
+            is_favorite: row.is_favorite,
+            encrypted_data_b64: base64_encode(&row.encrypted_data),
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+            deleted_at: row.deleted_at,
+            purged_at: row.purged_at,
+            revision: row.revision,
+            updated_by: row.updated_by.clone(),
+        }
+    }
+
+    pub fn decode_encrypted_data(&self) -> Result<Vec<u8>, SyncError> {
+        if self.encrypted_data_b64.is_empty() {
+            return Ok(Vec::new());
+        }
+        base64_decode(&self.encrypted_data_b64)
+            .map_err(|e| SyncError::InvalidFormat(format!("Invalid entry ciphertext base64: {}", e)))
+    }
+}
+
+/// Wire representation of a custom category or category tombstone.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SyncCategoryRecord {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub deleted_at: Option<i64>,
+    pub revision: i64,
+    pub updated_by: String,
+}
+
+impl From<&RawCategoryRow> for SyncCategoryRecord {
+    fn from(row: &RawCategoryRow) -> Self {
+        Self {
+            id: row.id.clone(),
+            name: row.name.clone(),
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+            deleted_at: row.deleted_at,
+            revision: row.revision,
+            updated_by: row.updated_by.clone(),
+        }
+    }
+}
+
+/// Full checkpoint payload encrypted inside `.pvsync`.
+#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct SyncCheckpointPayload {
+    #[zeroize(skip)]
+    pub vault_id: String,
+    #[zeroize(skip)]
+    pub key_version: i64,
+    #[zeroize(skip)]
+    pub checkpoint_seq: u64,
+    #[zeroize(skip)]
+    pub created_at: i64,
+    pub entries: Vec<SyncEntryRecord>,
+    #[zeroize(skip)]
+    pub categories: Vec<SyncCategoryRecord>,
+}
+
+/// Incremental append-only delta payload encrypted inside `.pvdelta`.
+#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct SyncDeltaPayload {
+    #[zeroize(skip)]
+    pub vault_id: String,
+    #[zeroize(skip)]
+    pub key_version: i64,
+    #[zeroize(skip)]
+    pub device_id: String,
+    #[zeroize(skip)]
+    pub seq: u64,
+    #[zeroize(skip)]
+    pub created_at: i64,
+    pub entries: Vec<SyncEntryRecord>,
+    #[zeroize(skip)]
+    pub categories: Vec<SyncCategoryRecord>,
+}
+
+/// Public envelope header wrapping AEAD-encrypted sync blobs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncBlobEnvelope {
+    pub format: String,
+    pub version: u32,
+    pub vault_id: String,
+    pub key_version: i64,
+    pub ciphertext_b64: String,
+}
+
+fn build_envelope_aad(format: &str, version: u32, vault_id: &str, key_version: i64) -> Vec<u8> {
+    format!("{}|v{}|{}|kv{}", format, version, vault_id, key_version).into_bytes()
+}
+
+pub fn peek_envelope_header(raw_bytes: &[u8]) -> Result<SyncBlobEnvelope, SyncError> {
+    let env: SyncBlobEnvelope = serde_json::from_slice(raw_bytes)
+        .map_err(|e| SyncError::InvalidFormat(format!("Malformed sync envelope: {}", e)))?;
+    if env.version != SYNC_FORMAT_VERSION {
+        return Err(SyncError::InvalidFormat(format!(
+            "Unsupported sync blob version {}",
+            env.version
+        )));
+    }
+    Ok(env)
+}
+
+fn seal_envelope<T: Serialize>(
+    format_id: &str,
+    vault_id: &str,
+    key_version: i64,
+    master_key: &[u8; 32],
+    payload: &T,
+) -> Result<Vec<u8>, SyncError> {
+    let plaintext = Zeroizing::new(
+        serde_json::to_vec(payload)
+            .map_err(|e| SyncError::InvalidFormat(format!("Serialize failed: {}", e)))?,
+    );
+    let aad = build_envelope_aad(format_id, SYNC_FORMAT_VERSION, vault_id, key_version);
+    let encrypted = cipher::encrypt_with_aad(master_key, &plaintext, &aad)?;
+    let envelope = SyncBlobEnvelope {
+        format: format_id.to_string(),
+        version: SYNC_FORMAT_VERSION,
+        vault_id: vault_id.to_string(),
+        key_version,
+        ciphertext_b64: base64_encode(&encrypted),
+    };
+    serde_json::to_vec(&envelope)
+        .map_err(|e| SyncError::InvalidFormat(format!("Envelope serialize failed: {}", e)))
+}
+
+fn open_envelope<T: for<'de> Deserialize<'de>>(
+    expected_format: &str,
+    expected_vault_id: &str,
+    expected_key_version: i64,
+    master_key: &[u8; 32],
+    raw_bytes: &[u8],
+) -> Result<T, SyncError> {
+    let envelope = peek_envelope_header(raw_bytes)?;
+    if envelope.format != expected_format {
+        return Err(SyncError::InvalidFormat(format!(
+            "Expected sync format '{}', found '{}'",
+            expected_format, envelope.format
+        )));
+    }
+    if envelope.vault_id != expected_vault_id {
+        return Err(SyncError::VaultMismatch(format!(
+            "Remote blob belongs to vault '{}', expected '{}'",
+            envelope.vault_id, expected_vault_id
+        )));
+    }
+    if envelope.key_version > expected_key_version {
+        return Err(SyncError::MasterPasswordChangedRemotely(format!(
+            "Remote blob uses key_version {} (local is {})",
+            envelope.key_version, expected_key_version
+        )));
+    }
+    if envelope.key_version != expected_key_version {
+        return Err(SyncError::InvalidFormat(format!(
+            "Stale sync blob key_version {} (expected {})",
+            envelope.key_version, expected_key_version
+        )));
+    }
+
+    let ciphertext = base64_decode(&envelope.ciphertext_b64)
+        .map_err(|e| SyncError::InvalidFormat(format!("Invalid envelope ciphertext: {}", e)))?;
+    let aad = build_envelope_aad(
+        expected_format,
+        envelope.version,
+        &envelope.vault_id,
+        envelope.key_version,
+    );
+    let plaintext = cipher::decrypt_with_aad(master_key, &ciphertext, &aad).map_err(|e| match e {
+        CryptoError::DecryptionFailed => {
+            SyncError::Crypto("Failed to authenticate remote sync blob".to_string())
+        }
+        other => SyncError::Crypto(other.to_string()),
+    })?;
+
+    let decoded: T = serde_json::from_slice(&plaintext)
+        .map_err(|e| SyncError::InvalidFormat(format!("Malformed decrypted sync payload: {}", e)))?;
+    Ok(decoded)
+}
+
+pub fn seal_checkpoint(
+    master_key: &[u8; 32],
+    payload: &SyncCheckpointPayload,
+) -> Result<Vec<u8>, SyncError> {
+    seal_envelope(
+        PVSYNC_FORMAT_ID,
+        &payload.vault_id,
+        payload.key_version,
+        master_key,
+        payload,
+    )
+}
+
+pub fn open_checkpoint(
+    master_key: &[u8; 32],
+    expected_vault_id: &str,
+    expected_key_version: i64,
+    raw_bytes: &[u8],
+) -> Result<SyncCheckpointPayload, SyncError> {
+    let payload = open_envelope::<SyncCheckpointPayload>(
+        PVSYNC_FORMAT_ID,
+        expected_vault_id,
+        expected_key_version,
+        master_key,
+        raw_bytes,
+    )?;
+    if payload.vault_id != expected_vault_id || payload.key_version != expected_key_version {
+        return Err(SyncError::InvalidFormat(
+            "Inner checkpoint metadata does not match envelope header".to_string(),
+        ));
+    }
+    Ok(payload)
+}
+
+pub fn seal_delta(master_key: &[u8; 32], payload: &SyncDeltaPayload) -> Result<Vec<u8>, SyncError> {
+    seal_envelope(
+        PVDELTA_FORMAT_ID,
+        &payload.vault_id,
+        payload.key_version,
+        master_key,
+        payload,
+    )
+}
+
+pub fn open_delta(
+    master_key: &[u8; 32],
+    expected_vault_id: &str,
+    expected_key_version: i64,
+    raw_bytes: &[u8],
+) -> Result<SyncDeltaPayload, SyncError> {
+    let payload = open_envelope::<SyncDeltaPayload>(
+        PVDELTA_FORMAT_ID,
+        expected_vault_id,
+        expected_key_version,
+        master_key,
+        raw_bytes,
+    )?;
+    if payload.vault_id != expected_vault_id || payload.key_version != expected_key_version {
+        return Err(SyncError::InvalidFormat(
+            "Inner delta metadata does not match envelope header".to_string(),
+        ));
+    }
+    Ok(payload)
+}

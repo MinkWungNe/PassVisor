@@ -13,6 +13,7 @@ pub mod importers;
 pub mod key_slots;
 pub mod schema;
 pub mod settings;
+pub mod sync;
 pub mod vault;
 
 pub use backup::{
@@ -50,9 +51,17 @@ pub use settings::{
     get_auto_lock_timeout_secs, get_or_create_local_device_id, set_auto_lock_timeout_secs,
     ALLOWED_AUTO_LOCK_TIMEOUTS_SECS,
 };
+pub use sync::{
+    clear_sync_state, count_pending_changes, get_decrypted_sync_config, get_sync_state,
+    list_all_categories, list_all_entries, list_dirty_categories, list_dirty_entries,
+    mark_synced_revisions, record_sync_error, record_sync_success, save_sync_config,
+    update_encrypted_sync_config, RawCategoryRow, RawEntryRow, SyncConfig, SyncProviderType,
+    SyncStateRecord,
+};
 pub use vault::{
-    get_vault_id, get_vault_kdf_params, get_vault_key_version, get_vault_salt, initialize_vault,
-    is_vault_initialized, rotate_master_key, verify_master_key,
+    get_vault_id, get_vault_kdf_params, get_vault_key_version, get_vault_salt, get_vault_verifier,
+    initialize_vault, initialize_vault_from_sync, is_vault_initialized, rotate_master_key,
+    verify_master_key,
 };
 
 #[cfg(test)]
@@ -1340,6 +1349,54 @@ mod tests {
         let linked_summary = after.iter().find(|s| s.entry_id == "login-1").unwrap();
         assert!(!linked_summary.is_standalone);
         assert_eq!(linked_summary.account_hint.as_deref(), Some("bob@acme.com"));
+
+        // 3. Explicit text field on standalone TOTP overrides original QR URI account hint (and clearing hides it)
+        let mut solo_renamed = VaultEntry {
+            id: "solo-renamed".to_string(),
+            title: "GitHub".to_string(),
+            category: "totp".to_string(),
+            is_favorite: false,
+            fields: vec![
+                CustomField {
+                    id: "acc-r".to_string(),
+                    label: "Account".to_string(),
+                    field_type: FieldType::Text,
+                    value: "renamed@corp.io".to_string(),
+                },
+                CustomField {
+                    id: "t-r".to_string(),
+                    label: "2FA Authenticator".to_string(),
+                    field_type: FieldType::Totp,
+                    value: "otpauth://totp/GitHub:old@example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub".to_string(),
+                },
+            ],
+            notes: None,
+            created_at: 1000,
+            updated_at: 1000,
+            password_history: Vec::new(),
+            password_updated_at: None,
+            android_packages: Vec::new(),
+        };
+        create_entry(&conn, &key, &solo_renamed).unwrap();
+        let with_override = list_totp_summaries(&conn, &key).unwrap();
+        let renamed_summary = with_override
+            .iter()
+            .find(|s| s.entry_id == "solo-renamed")
+            .unwrap();
+        assert_eq!(
+            renamed_summary.account_hint.as_deref(),
+            Some("renamed@corp.io")
+        );
+
+        // Clearing explicit text field to empty hides account_hint instead of resurrecting URI path
+        solo_renamed.fields[0].value.clear();
+        update_entry(&conn, &key, &solo_renamed).unwrap();
+        let with_cleared = list_totp_summaries(&conn, &key).unwrap();
+        let cleared_summary = with_cleared
+            .iter()
+            .find(|s| s.entry_id == "solo-renamed")
+            .unwrap();
+        assert_eq!(cleared_summary.account_hint, None);
     }
 
     #[test]
@@ -2082,6 +2139,64 @@ mod tests {
         rotate_master_key(&conn, &master_key, &new_key, &salt, &params).unwrap();
         assert_eq!(get_vault_key_version(&conn).unwrap(), 2);
         assert!(!has_valid_key_slot(&conn, "windows_hello").unwrap());
+    }
+
+    #[test]
+    fn test_sync_state_config_encryption_revision_clearing_and_key_rotation() {
+        let conn = setup_test_db();
+        let salt = kdf::generate_salt();
+        let old_key = [0x11u8; 32];
+        let new_key = [0x22u8; 32];
+        let params = KdfParams::default();
+        initialize_vault(&conn, &old_key, &salt, &params).unwrap();
+
+        let cfg = SyncConfig::WebDav {
+            url: "https://user:secret@cloud.example.com/dav".to_string(),
+            username: "alice".to_string(),
+            password: "webdav-secret-password".to_string(),
+        };
+        assert_eq!(cfg.public_label(), "https://cloud.example.com/dav");
+        assert!(format!("{:?}", cfg).contains("[REDACTED]"));
+
+        save_sync_config(&conn, &old_key, &cfg).unwrap();
+        let state = get_sync_state(&conn).unwrap();
+        assert_eq!(state.provider_type, SyncProviderType::WebDav);
+
+        let decrypted = get_decrypted_sync_config(&conn, &old_key).unwrap().unwrap();
+        assert_eq!(&*decrypted, &cfg);
+
+        // Rotate master key and confirm sync_state.encrypted_config survives under new_key
+        rotate_master_key(&conn, &old_key, &new_key, &salt, &params).unwrap();
+        assert!(get_decrypted_sync_config(&conn, &old_key).is_err());
+        let decrypted_after = get_decrypted_sync_config(&conn, &new_key).unwrap().unwrap();
+        assert_eq!(&*decrypted_after, &cfg);
+
+        // Revision-safe dirty clearing keeps concurrently mutated rows dirty
+        let entry = VaultEntry {
+            id: "sync-rev-1".to_string(),
+            title: "Rev Item".to_string(),
+            category: "login".to_string(),
+            is_favorite: false,
+            fields: vec![],
+            notes: None,
+            created_at: 1000,
+            updated_at: 1000,
+            password_history: vec![],
+            password_updated_at: None,
+            android_packages: vec![],
+        };
+        create_entry(&conn, &new_key, &entry).unwrap();
+        assert_eq!(count_pending_changes(&conn).unwrap(), 1);
+        // Simulate concurrent update bumping revision to 2 while uploader only uploaded rev 1
+        let mut updated = entry.clone();
+        updated.title = "Rev Item v2".to_string();
+        updated.updated_at = 2000;
+        update_entry(&conn, &new_key, &updated).unwrap();
+        mark_synced_revisions(&conn, &[("sync-rev-1".to_string(), 1)], &[]).unwrap();
+        assert_eq!(count_pending_changes(&conn).unwrap(), 1);
+
+        mark_synced_revisions(&conn, &[("sync-rev-1".to_string(), 2)], &[]).unwrap();
+        assert_eq!(count_pending_changes(&conn).unwrap(), 0);
     }
 }
 

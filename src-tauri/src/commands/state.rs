@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 use zeroize::Zeroizing;
 
+use crate::db::SyncConfig;
 use crate::storage::StorageMode;
 use super::error::CommandError;
 
@@ -96,12 +97,26 @@ impl Drop for KdfFlightGuard<'_> {
     }
 }
 
+/// RAII guard releasing the in-flight sync lock when a sync operation completes or errors.
+pub struct SyncFlightGuard<'a> {
+    flag: &'a AtomicBool,
+}
+
+impl Drop for SyncFlightGuard<'_> {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
+}
+
 /// Shared application state managed by Tauri across IPC threads.
 pub struct AppState {
     pub db: Arc<Mutex<Connection>>,
     pub session: RwLock<VaultSession>,
     pub storage_mode: StorageMode,
     kdf_in_flight: AtomicBool,
+    sync_in_flight: AtomicBool,
+    pub pending_join_oauth: Mutex<Option<Zeroizing<SyncConfig>>>,
+    pub pending_replace_sync: Mutex<Option<Zeroizing<SyncConfig>>>,
 }
 
 impl AppState {
@@ -156,6 +171,9 @@ impl AppState {
             session: RwLock::new(VaultSession::new(timeout_secs)),
             storage_mode,
             kdf_in_flight: AtomicBool::new(false),
+            sync_in_flight: AtomicBool::new(false),
+            pending_join_oauth: Mutex::new(None),
+            pending_replace_sync: Mutex::new(None),
         }
     }
 
@@ -167,6 +185,20 @@ impl AppState {
                 flag: &self.kdf_in_flight,
             })
             .map_err(|_| CommandError::OperationInProgress)
+    }
+
+    /// Acquires single-flight permission to execute a BYOS sync cycle.
+    pub fn acquire_sync_guard(&self) -> Result<SyncFlightGuard<'_>, CommandError> {
+        self.sync_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| SyncFlightGuard {
+                flag: &self.sync_in_flight,
+            })
+            .map_err(|_| CommandError::SyncInProgress)
+    }
+
+    pub fn is_sync_in_flight(&self) -> bool {
+        self.sync_in_flight.load(Ordering::Acquire)
     }
 
     pub(crate) fn write_session(&self) -> Result<RwLockWriteGuard<'_, VaultSession>, CommandError> {

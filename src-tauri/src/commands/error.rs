@@ -10,6 +10,7 @@ use thiserror::Error;
 
 use crate::crypto::CryptoError;
 use crate::db::DbError;
+use crate::sync::SyncError;
 
 /// High-level IPC command error variants returned to the frontend.
 #[derive(Debug, Error)]
@@ -50,6 +51,33 @@ pub enum CommandError {
     #[error("Biometric credentials were invalidated: {0}")]
     BiometricInvalidated(String),
 
+    #[error("Cloud sync is not configured")]
+    SyncNotConfigured,
+
+    #[error("{0}")]
+    SyncVaultMismatch(String),
+
+    #[error("{0}")]
+    KeyVersionRotatedRemotely(String),
+
+    #[error("No PassVisor sync vault found at that location")]
+    SyncRemoteNotFound,
+
+    #[error("Sync provider authorization expired: {0}")]
+    SyncAuthExpired(String),
+
+    #[error("Sync authorization was cancelled")]
+    SyncAuthCancelled,
+
+    #[error("Sync provider error: {0}")]
+    SyncProviderError(String),
+
+    #[error("Sync network error: {0}")]
+    SyncNetworkError(String),
+
+    #[error("Sync is already in progress")]
+    SyncInProgress,
+
     #[error("Internal runtime task failed: {0}")]
     InternalError(String),
 }
@@ -70,6 +98,15 @@ impl CommandError {
             Self::BiometricUnavailable(_) => "BIOMETRIC_UNAVAILABLE",
             Self::BiometricCancelled => "BIOMETRIC_CANCELLED",
             Self::BiometricInvalidated(_) => "BIOMETRIC_INVALIDATED",
+            Self::SyncNotConfigured => "SYNC_NOT_CONFIGURED",
+            Self::SyncVaultMismatch(_) => "SYNC_VAULT_MISMATCH",
+            Self::KeyVersionRotatedRemotely(_) => "KEY_VERSION_ROTATED_REMOTELY",
+            Self::SyncRemoteNotFound => "SYNC_REMOTE_NOT_FOUND",
+            Self::SyncAuthExpired(_) => "SYNC_AUTH_EXPIRED",
+            Self::SyncAuthCancelled => "SYNC_AUTH_CANCELLED",
+            Self::SyncProviderError(_) => "SYNC_PROVIDER_ERROR",
+            Self::SyncNetworkError(_) => "SYNC_NETWORK_ERROR",
+            Self::SyncInProgress => "SYNC_IN_PROGRESS",
             Self::InternalError(_) => "INTERNAL_ERROR",
         }
     }
@@ -111,6 +148,26 @@ impl From<CryptoError> for CommandError {
         match err {
             CryptoError::InvalidTotpInput(msg) => Self::InvalidInput(msg),
             other => Self::CryptoError(other.to_string()),
+        }
+    }
+}
+
+impl From<SyncError> for CommandError {
+    fn from(err: SyncError) -> Self {
+        match err {
+            SyncError::Database(e) => Self::from(e),
+            SyncError::Sqlite(e) => Self::DatabaseError(e.to_string()),
+            SyncError::Crypto(msg) => Self::CryptoError(msg),
+            SyncError::InvalidFormat(msg) | SyncError::InvalidConfig(msg) => Self::InvalidInput(msg),
+            SyncError::VaultMismatch(msg) => Self::SyncVaultMismatch(msg),
+            SyncError::MasterPasswordChangedRemotely(msg) => Self::KeyVersionRotatedRemotely(msg),
+            SyncError::RemoteNotFound => Self::SyncRemoteNotFound,
+            SyncError::VaultAlreadyInitialized => Self::VaultAlreadyInitialized,
+            SyncError::InvalidMasterPassword => Self::InvalidMasterPassword,
+            SyncError::AuthExpired(msg) => Self::SyncAuthExpired(msg),
+            SyncError::AuthCancelled => Self::SyncAuthCancelled,
+            SyncError::Network(msg) => Self::SyncNetworkError(msg),
+            SyncError::Provider(msg) => Self::SyncProviderError(msg),
         }
     }
 }

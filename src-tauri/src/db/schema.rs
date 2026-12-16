@@ -80,6 +80,17 @@ pub fn init_schema(conn: &Connection) -> Result<(), DbError> {
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS sync_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            provider_type TEXT NOT NULL DEFAULT 'none',
+            encrypted_config BLOB DEFAULT NULL,
+            last_checkpoint_id TEXT DEFAULT NULL,
+            last_checkpoint_seq INTEGER NOT NULL DEFAULT 0,
+            last_synced_at INTEGER DEFAULT NULL,
+            applied_deltas_json TEXT NOT NULL DEFAULT '[]',
+            last_error TEXT DEFAULT NULL,
+            local_delta_seq INTEGER NOT NULL DEFAULT 0
+        );
         CREATE INDEX IF NOT EXISTS idx_entries_category ON entries(category);
         CREATE INDEX IF NOT EXISTS idx_entries_updated_at ON entries(updated_at DESC);
         CREATE INDEX IF NOT EXISTS idx_entries_is_favorite ON entries(is_favorite);

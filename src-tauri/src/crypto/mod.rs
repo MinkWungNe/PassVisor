@@ -32,7 +32,10 @@ pub enum CryptoError {
     InvalidTotpInput(String),
 }
 
-pub use cipher::{decrypt, encrypt, CIPHER_VERSION_V1, MIN_PAYLOAD_LENGTH, NONCE_LENGTH};
+pub use cipher::{
+    decrypt, decrypt_with_aad, encrypt, encrypt_with_aad, CIPHER_VERSION_V1, MIN_PAYLOAD_LENGTH,
+    NONCE_LENGTH,
+};
 pub use health::{
     calculate_password_entropy, parse_hibp_range_count, sha1_hex_split, EphemeralReuseHasher,
     WEAK_PASSWORD_ENTROPY_THRESHOLD,
@@ -283,5 +286,23 @@ mod tests {
             parse_hibp_range_count(sample_hibp, "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"),
             0
         );
+    }
+
+    #[test]
+    fn test_encrypt_decrypt_with_aad_roundtrip_and_tamper_rejection() {
+        let key = [0x4au8; 32];
+        let aad = b"passvisor-pvsync|v1|vault-123|kv1";
+        let secret = b"Zero-knowledge sync checkpoint payload";
+
+        let encrypted = encrypt_with_aad(&key, secret, aad).expect("AAD encryption failed");
+        let decrypted = decrypt_with_aad(&key, &encrypted, aad).expect("AAD decryption failed");
+        assert_eq!(&*decrypted, secret);
+
+        // Wrong AAD must fail Poly1305 tag authentication immediately
+        let wrong_aad_res = decrypt_with_aad(&key, &encrypted, b"passvisor-pvsync|v1|vault-999|kv1");
+        assert_eq!(wrong_aad_res.err(), Some(CryptoError::DecryptionFailed));
+
+        // Empty AAD must also fail authentication
+        assert_eq!(decrypt(&key, &encrypted).err(), Some(CryptoError::DecryptionFailed));
     }
 }

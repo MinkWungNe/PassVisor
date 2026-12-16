@@ -11,6 +11,7 @@ pub mod crypto;
 pub mod db;
 pub mod models;
 pub mod storage;
+pub mod sync;
 
 use std::time::Duration;
 use rusqlite::Connection;
@@ -44,11 +45,6 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init());
-
-    #[cfg(mobile)]
-    {
-        builder = builder.plugin(tauri_plugin_barcode_scanner::init());
-    }
 
     builder
         .setup(|app| {
@@ -136,6 +132,7 @@ pub fn run() {
             commands::totp::generate_totp_code,
             commands::totp::list_totp_codes,
             commands::totp::link_totp_to_entry,
+            commands::totp::scan_android_qr_code,
             commands::health::analyze_vault_health,
             commands::health::check_vault_breaches,
             commands::biometric::get_biometric_status,
@@ -144,6 +141,19 @@ pub fn run() {
             commands::biometric::unlock_vault_with_biometric,
             commands::autofill::get_android_autofill_status,
             commands::autofill::open_android_autofill_settings,
+            commands::autofill::list_installed_android_apps,
+            commands::sync::get_sync_status,
+            commands::sync::configure_sync_local_folder,
+            commands::sync::configure_sync_webdav,
+            commands::sync::start_gdrive_oauth,
+            commands::sync::start_gdrive_oauth_for_join,
+            commands::sync::disconnect_sync,
+            commands::sync::sync_now,
+            commands::sync::inspect_remote_sync_vault,
+            commands::sync::join_remote_sync_vault,
+            commands::sync::reauth_sync_master_password,
+            commands::sync::replace_local_vault_with_pending_sync,
+            commands::sync::cancel_pending_replace_sync,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
