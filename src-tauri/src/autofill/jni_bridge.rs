@@ -137,6 +137,22 @@ pub fn open_android_autofill_settings() -> Result<bool, String> {
     })
 }
 
+pub fn list_installed_android_apps() -> Result<Vec<crate::commands::autofill::InstalledAndroidApp>, String> {
+    with_settings_helper(|env, ctx, cls| {
+        let json_obj = env
+            .call_static_method(
+                cls,
+                "listInstalledApps",
+                "(Landroid/content/Context;)Ljava/lang/String;",
+                &[JValue::Object(ctx)],
+            )
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        let json_str = opt_jstring(env, JString::from(json_obj)).unwrap_or_else(|| "[]".to_string());
+        serde_json::from_str(&json_str).map_err(|e| e.to_string())
+    })
+}
+
 fn to_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);

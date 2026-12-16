@@ -15,6 +15,14 @@ pub struct AndroidAutofillStatus {
     pub enabled: bool,
 }
 
+/// Lightweight launcher app metadata exposed to EntryForm's Android app picker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstalledAndroidApp {
+    pub package_name: String,
+    pub label: String,
+    pub icon_data_url: Option<String>,
+}
+
 // ----------------------------------------------------------------------------
 // 1. exec_get_android_autofill_status
 // - Queries whether Android AutofillService is supported and currently enabled.
@@ -63,4 +71,28 @@ pub async fn exec_open_android_autofill_settings() -> Result<bool, CommandError>
 #[tauri::command]
 pub async fn open_android_autofill_settings() -> Result<bool, CommandError> {
     exec_open_android_autofill_settings().await
+}
+
+// ----------------------------------------------------------------------------
+// 3. exec_list_installed_android_apps
+// - Lists user-installed launcher apps on Android for EntryForm linking.
+// ----------------------------------------------------------------------------
+pub async fn exec_list_installed_android_apps() -> Result<Vec<InstalledAndroidApp>, CommandError> {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(crate::autofill::jni_bridge::list_installed_android_apps)
+            .await
+            .map_err(|e| CommandError::InternalError(e.to_string()))?
+            .map_err(CommandError::InternalError)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(Vec::new())
+    }
+}
+
+/// Tauri IPC wrapper returning installed launcher apps on Android.
+#[tauri::command]
+pub async fn list_installed_android_apps() -> Result<Vec<InstalledAndroidApp>, CommandError> {
+    exec_list_installed_android_apps().await
 }

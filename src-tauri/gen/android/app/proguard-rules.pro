@@ -27,6 +27,21 @@
 -keep class com.minkwungne.passvisor.AutofillAuthActivity {
     *;
 }
+-keep class com.minkwungne.passvisor.GoogleDriveAuthManager {
+    *;
+}
+-keep class com.minkwungne.passvisor.GoogleAuthResult {
+    *;
+}
+-keep class com.minkwungne.passvisor.QrScannerManager {
+    *;
+}
+-keep class com.minkwungne.passvisor.QrScanResult {
+    *;
+}
+-keep class com.minkwungne.passvisor.QrScannerActivity {
+    *;
+}
 
 # Uncomment this to preserve the line number information for
 # debugging stack traces.

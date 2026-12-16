@@ -658,6 +658,8 @@ pub fn list_totp_summaries(
 
         let is_standalone = entry_category.eq_ignore_ascii_case("totp");
         let fallback_account = extract_account_hint(&payload, is_standalone);
+        let has_explicit_text_field = is_standalone
+            && payload.fields.iter().any(|f| f.field_type == FieldType::Text);
 
         for field in &payload.fields {
             if field.field_type != FieldType::Totp {
@@ -667,22 +669,29 @@ pub fn list_totp_summaries(
                 .and_then(|cfg| totp::generate_totp_now(&cfg));
 
             match generated {
-                Ok(res) => summaries.push(TotpItemSummary {
-                    entry_id: entry_id.clone(),
-                    entry_title: entry_title.clone(),
-                    entry_category: entry_category.clone(),
-                    is_standalone,
-                    is_favorite: is_fav == 1,
-                    field_id: field.id.clone(),
-                    field_label: field.label.clone(),
-                    account_hint: res.account.or_else(|| fallback_account.clone()),
-                    issuer: res.issuer,
-                    code: Some(res.code),
-                    digits: res.digits,
-                    period: res.period,
-                    remaining_seconds: res.remaining_seconds,
-                    is_invalid: false,
-                }),
+                Ok(res) => {
+                    let resolved_account = if has_explicit_text_field {
+                        fallback_account.clone()
+                    } else {
+                        res.account.or_else(|| fallback_account.clone())
+                    };
+                    summaries.push(TotpItemSummary {
+                        entry_id: entry_id.clone(),
+                        entry_title: entry_title.clone(),
+                        entry_category: entry_category.clone(),
+                        is_standalone,
+                        is_favorite: is_fav == 1,
+                        field_id: field.id.clone(),
+                        field_label: field.label.clone(),
+                        account_hint: resolved_account,
+                        issuer: res.issuer,
+                        code: Some(res.code),
+                        digits: res.digits,
+                        period: res.period,
+                        remaining_seconds: res.remaining_seconds,
+                        is_invalid: false,
+                    });
+                }
                 Err(_) => summaries.push(TotpItemSummary {
                     entry_id: entry_id.clone(),
                     entry_title: entry_title.clone(),

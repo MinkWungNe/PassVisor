@@ -10,6 +10,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.Keep
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -20,6 +21,24 @@ class MainActivity : TauriActivity() {
   @Volatile
   private var lastTopInsetCssPx: Int = 0
   private var webViewRef: WebView? = null
+
+  private val googleAuthLauncher = registerForActivityResult(
+    ActivityResultContracts.StartIntentSenderForResult()
+  ) { result ->
+    GoogleDriveAuthManager.onActivityResult(result.resultCode, result.data)
+  }
+
+  private val googleAccountPickerLauncher = registerForActivityResult(
+    ActivityResultContracts.StartActivityForResult()
+  ) { result ->
+    GoogleDriveAuthManager.onAccountPickerResult(result.resultCode, result.data)
+  }
+
+  private val qrScanLauncher = registerForActivityResult(
+    ActivityResultContracts.StartActivityForResult()
+  ) { result ->
+    QrScannerManager.onActivityResult(result.resultCode, result.data)
+  }
 
   @Keep
   inner class InsetsBridge {
@@ -57,6 +76,8 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     BiometricVaultManager.attachActivity(this)
+    GoogleDriveAuthManager.attachActivity(this, googleAuthLauncher, googleAccountPickerLauncher)
+    QrScannerManager.attachActivity(this, qrScanLauncher)
     if (resources.configuration.smallestScreenWidthDp < 600) {
       requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     }
@@ -121,10 +142,14 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     BiometricVaultManager.attachActivity(this)
+    GoogleDriveAuthManager.attachActivity(this, googleAuthLauncher, googleAccountPickerLauncher)
+    QrScannerManager.attachActivity(this, qrScanLauncher)
   }
 
   override fun onDestroy() {
     BiometricVaultManager.detachActivity(this)
+    GoogleDriveAuthManager.detachActivity(this)
+    QrScannerManager.detachActivity(this)
     super.onDestroy()
   }
 }
