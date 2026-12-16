@@ -6,7 +6,8 @@ PassVisor follows semantic versioning during active MVP and `0.x` development. S
 
 | Version | Supported | Notes |
 | :--- | :--- | :--- |
-| `0.3.x` | :white_check_mark: Yes | Active `v0.3.0` release and `v0.3.1`–`v0.3.9` security/bugfix patches |
+| `0.4.x` | :white_check_mark: Yes | Active `v0.4.0` release and `v0.4.1`–`v0.4.9` security/bugfix patches |
+| `0.3.x` | :x: No | Superseded by `v0.4.0` |
 | `0.2.x` | :x: No | Superseded by `v0.3.0` |
 | `0.1.x` | :x: No | Superseded by `v0.2.0` / `v0.3.0` |
 | `< 0.1.0` | :x: No | Pre-release / legacy development snapshots |
@@ -23,14 +24,14 @@ Because PassVisor handles sensitive user credentials, please report suspected vu
 
 ### What to Include
 - Clear description of the vulnerability and affected component (Rust crypto/db/commands, Tauri IPC/CSP, React frontend, or Android native shell).
-- Exact PassVisor version (`v0.3.0`, etc.) and platform (Windows x64 / Android version & device).
+- Exact PassVisor version (`v0.4.0`, etc.) and platform (Windows x64 / Android version & device).
 - Step-by-step reproduction steps or a minimal proof-of-concept (**never attach real master passwords or personal `vault.db` files**).
 - Potential security impact and any suggested remediation.
 
 ### Response Targets
 - **Initial acknowledgment:** within **72 hours**.
 - **Triage & fix plan:** shared in the private advisory thread once reproduced.
-- **Coordinated disclosure:** we ask for reasonable time to ship a patched release (`v0.3.x`) before public details are published.
+- **Coordinated disclosure:** we ask for reasonable time to ship a patched release (`v0.4.x`) before public details are published.
 
 ---
 
@@ -42,9 +43,10 @@ Because PassVisor handles sensitive user credentials, please report suspected vu
 - Vault health & opt-in leak checks (per-scan ephemeral HMAC reuse detection, Rust-only `k-Anonymity` SHA-1 prefix queries with `Add-Padding: true`, and zero WebView network relaxation).
 - 2FA / TOTP handling (`RFC 6238` generation, `otpauth://` URI parsing, `FieldType::Totp` secret redaction in `Debug`, and exclusion from deep search).
 - Memory hygiene (`zeroize` / `Zeroizing`, RAM key lifetime, single-flight KDF locking, auto-lock timeout enforcement, and `Zeroizing` import/backup buffers).
-- Local persistence & storage isolation (`vault_meta`, `entries`, `key_slots`, Trash purge scrubbing, SQLite handling, absence of unintended plaintext leakage, and True Portable storage resolution).
+- Local persistence & storage isolation (`vault_meta`, `entries`, `key_slots`, `sync_state`, Trash purge scrubbing, SQLite handling, absence of unintended plaintext leakage, and True Portable storage resolution).
+- Multi-device BYOS cloud sync (`sync/wire.rs` `XChaCha20-Poly1305` envelope AAD binding, OAuth 2.0 PKCE S256 desktop flow & Play Services Google Drive `appDataFolder` scope isolation, WebDAV/Synced Folder providers, and `JoinSyncModal` zero-retention Master Password verification).
 - WebView / IPC boundary (`tauri.conf.json` CSP, Tauri command authorization while locked, external URL opener validation, file transfer permissions, and clipboard auto-clear).
-- Android platform hardening (`FLAG_SECURE`, `android:allowBackup="false"`, `AutofillService` `eTLD+1` anti-phishing & HTTP anti-downgrade matching, `AutofillAuthActivity` zeroization, keystore & release configuration).
+- Android platform hardening (`FLAG_SECURE`, `android:allowBackup="false"`, CameraX/MLKit `QrScannerActivity`, `AutofillService` `eTLD+1` anti-phishing & HTTP anti-downgrade matching, `AutofillAuthActivity` zeroization, keystore & release configuration).
 
 ### Out of Scope
 - Compromised host OS, rooted Android devices, malicious accessibility services/keyloggers with root/OS privileges, or physical cold-boot attacks.
@@ -60,12 +62,12 @@ Always download binaries only from [GitHub Releases](https://github.com/MinkWung
 ```powershell
 # Windows: compare SHA-256 of installer/portable artifacts against release notes
 Get-FileHash .\passvisor.exe -Algorithm SHA256
-Get-FileHash .\PassVisor-v0.3.0-x64-portable.zip -Algorithm SHA256
+Get-FileHash .\PassVisor-v0.4.0-x64-portable.zip -Algorithm SHA256
 ```
 
 ```bash
 # Android: verify APK signing certificate fingerprint before installing
-apksigner verify --print-certs PassVisor-v0.3.0-android-release.apk
+apksigner verify --print-certs PassVisor-v0.4.0-android-release.apk
 ```
 
 Official PassVisor Android signing certificate **SHA-256**:

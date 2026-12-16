@@ -12,7 +12,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Android](https://img.shields.io/badge/Android-API_26%2B-3DDC84?logo=android&logoColor=000)](https://developer.android.com/)
-[![Release](https://img.shields.io/badge/Release-v0.3.0-2ea44f)](https://github.com/MinkWungNe/PassVisor/releases/tag/v0.3.0)
+[![Release](https://img.shields.io/badge/Release-v0.4.0-2ea44f)](https://github.com/MinkWungNe/PassVisor/releases/tag/v0.4.0)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
 [Overview](#overview--key-features) · [Architecture](#system-architecture) · [Security](#security-architecture) · [Tech Stack](#tech-stack) · [Structure](#project-structure) · [Getting Started](#getting-started) · [Testing & Builds](#testing--production-builds) · [Contributing](#contributing--community)
@@ -27,12 +27,13 @@
 
 - **Zero-Knowledge Cryptography:** Derives a 256-bit master key via **Argon2id (RFC 9106)** (`64 MiB`, `3` iterations, `2` lanes) and encrypts each entry payload independently with **XChaCha20-Poly1305** (`0x01` versioned envelopes + random 192-bit CSPRNG nonces).
 - **Strict Memory Hygiene & Atomic Key Rotation:** Master keys and decrypted buffers are wrapped in `zeroize::Zeroizing` / `ZeroizeOnDrop`, backed by single-flight KDF locking (`KdfFlightGuard`), configurable auto-lock timeouts (`1 / 5 / 15 / 30 min`), a 15-second background RAM sweeper, 30-second auto-clearing clipboard, and atomic master password rotation (`rotate_master_key`).
-- **2FA Authenticator Hub & Adaptive QR Scanner:** Built-in **RFC 6238** TOTP generator (`SHA-1`, `SHA-256`, `SHA-512`) and `otpauth://totp/` parser with a centralized Authenticator tab, standalone or card-linked 2FA codes, live countdown rings, and adaptive QR scanning (`tauri-plugin-barcode-scanner` on Android, lazy-loaded `jsQR` webcam + CSP-safe data URL image upload on desktop).
+- **Multi-Device BYOS Cloud Sync:** Synchronize vaults across Windows and Android via **Google Drive (`appDataFolder`)** (Desktop OAuth 2.0 PKCE S256 & native Android Play Services Account Picker), **Synced Folders** (OneDrive/Dropbox/iCloud/NAS), or self-hosted **WebDAV** using encrypted `XChaCha20-Poly1305` delta + checkpoint envelopes (`sync/wire.rs`), conflict-safe LWW/CRDT merges (`sync/merge.rs`), and zero-knowledge setup joining (`JoinSyncModal`).
+- **2FA Authenticator Hub & Native QR Scanner:** Built-in **RFC 6238** TOTP generator (`SHA-1`, `SHA-256`, `SHA-512`) and `otpauth://totp/` parser styled after Google Authenticator (`<Service>: <Account>` single-line cards, Desktop 3-column grid with `SpotlightBorder`, 2-option GPU-animated `TotpFabSpeedDial`, and native Android CameraX + MLKit `QrScannerActivity` alongside lazy-loaded `jsQR` webcam/image upload on desktop).
 - **Hardware Biometric Unlock (`Windows Hello` & `Android BiometricPrompt`):** Unlocks your vault in native RAM via **Windows Hello** (TPM 2.0 CNG RSA-OAEP / DPAPI fallback) and **Android `BiometricPrompt` + `AndroidKeyStore`** (AES-256-GCM Class 3), storing only wrapped keys in SQLite `key_slots`, blocking activation in True Portable Mode, and auto-revoking slots on master password rotation or enrollment changes.
 - **Android Native `AutofillService` (API 26+):** Auto-fills credentials in Chrome and Android apps (`android_packages`) with strict **eTLD+1** anti-phishing & HTTP anti-downgrade domain matching, hardware Biometric / Master Password verification (`AutofillAuthActivity` with `FLAG_SECURE`), manual fallback search, and sensitive TOTP clipboard copy.
 - **Vault Security Health & Opt-In Leak Check:** Offline Rust streaming audit flagging weak passwords, reused passwords (via per-scan CSPRNG HMAC-SHA256), stale logins (`>= 180` days), and missing 2FA, paired with a strict user-triggered Rust `k-Anonymity` HaveIBeenPwned range check (`Add-Padding: true`) keeping the WebView CSP 100% offline.
 - **30-Day Trash, Password History & Encrypted `.pvbackup`:** Soft-delete Trash with automatic 30-day expiry purge (`auto_purge_expired_trash`), automatic 10-item password history per card, offline XChaCha20-Poly1305 `.pvbackup` export/import, and Bitwarden / Chrome / Edge importers.
-- **Streaming Deep Search & Adaptive UX:** Pre-filters by category/title before single-row decryption inside `spawn_blocking`, zeroizes each payload per iteration, excludes `concealed` and `totp` fields from deep search, and adapts across Desktop 3-pane (`True Portable` / NSIS / MSI) and Android mobile shells with EN/VI localization and Light/Dark/System themes.
+- **Streaming Deep Search & Adaptive UX:** Pre-filters by category/title before single-row decryption inside `spawn_blocking`, zeroizes each payload per iteration, excludes `concealed` and `totp` fields from deep search, and adapts across full-canvas Desktop views (`True Portable` / NSIS / MSI) and 2-tier Android mobile shells (`VaultFabSpeedDial`, `TotpFabSpeedDial`, `AndroidAppPickerModal`) with EN/VI localization and Light/Dark/System themes.
 
 ---
 
@@ -43,7 +44,7 @@ flowchart TB
     subgraph UI["Frontend Adaptive UI (React 19 + TypeScript + Tailwind CSS v4)"]
         direction LR
         SHELLS["DesktopShell / MobileShell (Setup, Lock, Vault, Generator, Settings)"]
-        HOOKS["State & Interaction Hooks (useVault, useEntries, useSecureClipboard, useRubberBand, usePointerSortable)"]
+        HOOKS["State & Interaction Hooks (useVault, useEntries, useSync, useSecureClipboard, usePointerSortable, useFormError)"]
         API["tauriApi.ts (Tauri IPC Bridge · Dev-Only mockApi Dynamic Import)"]
         SHELLS --> HOOKS --> API
     end
@@ -58,6 +59,7 @@ flowchart TB
         CMD_HEALTH["health.rs (offline health audit & opt-in k-Anonymity check)"]
         CMD_BIO["biometric.rs (Windows Hello & Android BiometricPrompt unlock)"]
         CMD_AF["autofill.rs (Android AutofillService system settings)"]
+        CMD_SYNC["sync.rs (OAuth, BYOS config, push/pull & join)"]
         STATE["AppState (Arc&lt;Mutex&lt;Connection&gt;&gt; · VaultSession · StorageMode · KdfFlightGuard)"]
         CMD_VAULT --> STATE
         CMD_ENTRIES --> STATE
@@ -67,17 +69,20 @@ flowchart TB
         CMD_HEALTH --> STATE
         CMD_BIO --> STATE
         CMD_AF --> STATE
+        CMD_SYNC --> STATE
     end
 
     subgraph CORE["Rust Security & Persistence Core (src-tauri/src/)"]
         direction LR
         CRYPTO["crypto/ (Argon2id, XChaCha20-Poly1305, totp.rs, health.rs, Zeroizing)"]
         BIO_AF["biometric/ & autofill/ (WinRT/TPM/DPAPI, JNI, eTLD+1 matching)"]
-        DB["db/ (vault, entries, categories, settings, key_slots, health, backup, schema v2)"]
+        SYNC_ENG["sync/ (wire AEAD, CRDT merge, Google Drive / Local / WebDAV, OAuth PKCE)"]
+        DB["db/ (vault, entries, categories, settings, key_slots, health, backup, sync, schema v2)"]
         STORAGE["storage.rs (Portable vs Installed resolver)"]
-        SQLITE[("SQLite vault.db (Encrypted BLOB Payloads + key_slots + WAL)")]
+        SQLITE[("SQLite vault.db (Encrypted BLOB Payloads + key_slots + sync_state + WAL)")]
         CRYPTO --> DB --> SQLITE
         BIO_AF --> DB
+        SYNC_ENG --> DB
         STORAGE --> DB
     end
 
@@ -99,6 +104,7 @@ flowchart TB
 | **Hardware Biometrics** | Windows Hello + TPM/DPAPI; Android `BiometricPrompt` + `AndroidKeyStore` | Stores only wrapped 32B keys in `key_slots`; never stores Master Password; disabled in Portable Mode; auto-revoked on key rotation |
 | **Health & Leak Audit** | Local entropy, per-scan HMAC-SHA256 reuse, Rust TLS `k-Anonymity` | Passwords never leave RAM during offline scans; optional HIBP check sends only 5 SHA-1 hex prefix chars with `Add-Padding: true` |
 | **Android Autofill** | `PassVisorAutofillService` + JNI (`eTLD+1` + `android_packages`) | Enforces anti-phishing `eTLD+1` & HTTP anti-downgrade rules, `FLAG_SECURE` prompt, and sensitive TOTP clipboard copy |
+| **Multi-Device BYOS Sync** | `XChaCha20-Poly1305` wire envelopes + OAuth 2.0 PKCE S256 / Play Services | Per-envelope AAD binding, Google Drive `appDataFolder` isolation (zero personal-file access), conflict-safe LWW/CRDT merge, and zero-retention Master Password remote join |
 | **WebView & Clipboard** | Strict CSP (`object-src 'none'`, `frame-ancestors 'none'`) | Safe `http`/`https` URL opening only; 30s sensitive clipboard wipe with focus-resume fallback |
 | **Storage Isolation** | `portable.flag` / `data/` desktop storage resolver | True Portable isolation (`<exe_dir>/data/vault.db` + `WEBVIEW2_USER_DATA_FOLDER`) with startup write probing |
 | **Android Hardening** | `minSdk = 26`, `allowBackup="false"`, `FLAG_SECURE` | Blocks ADB cloud/device backup and prevents OS screenshots/recents thumbnail leaks |
@@ -118,13 +124,13 @@ For vulnerability reporting instructions and release verification steps, see [SE
 
 | Layer | Technologies & Libraries | Responsibility |
 | :--- | :--- | :--- |
-| **Runtime & Shell** | Tauri v2 (`opener`, `dialog`, `fs`, `barcode-scanner`), Native OS WebView | Cross-platform desktop & mobile host, file transfer (`content://` + desktop), native barcode scan, strict CSP |
-| **Core Backend** | Rust (2021 Edition), Tokio/Tauri async runtime, `csv`, `ureq` (TLS), `windows` (`0.62`), `jni` | Memory-safe IPC, background auto-lock sweeper, `spawn_blocking` offload, Windows Hello/TPM/DPAPI, Android JNI bridge, HIBP TLS range client |
-| **Cryptography** | `argon2` (RFC 9106), `chacha20poly1305`, `hmac`, `sha1`, `sha2`, `rand`, `zeroize` | Master key derivation, AEAD encryption, RFC 6238 TOTP (`SHA-1/256/512`), ephemeral HMAC reuse hashing, CSPRNG salts/nonces, RAM wiping |
-| **Local Database** | SQLite (`rusqlite` bundled, WAL mode, Schema `v2`) | Encrypted entry BLOB storage, `key_slots`, 30-day Trash tombstones, sync metadata, categories, atomic backup & key rotation |
-| **Android Native** | Kotlin, `androidx.biometric:biometric`, `AndroidKeyStore`, `AutofillService` (API 26+) | Class 3 BiometricPrompt key wrapping, `PassVisorAutofillService`, `AutofillAuthActivity` (`FLAG_SECURE`), AssistStructure parser |
-| **Frontend UI** | React 19, TypeScript 6, Tailwind CSS v4, Lucide Icons, `jsqr`, Vite 8 | Desktop 3-pane workspace, Mobile adaptive shell, Authenticator Hub, Security Audit, Biometric & Autofill settings, EN/VI i18n, custom tooltips & SVG spotlight |
-| **Testing** | Cargo Test (`77` unit tests), Vitest + Testing Library + Happy DOM (`67` tests across `21` files) | Crypto/TOTP vectors, `.pvbackup` & importers, Trash/history, health/k-Anonymity, biometric slots, `eTLD+1`/autofill matching, hooks & UI components |
+| **Runtime & Shell** | Tauri v2 (`opener`, `dialog`, `fs`), Native OS WebView | Cross-platform desktop & mobile host, file transfer (`content://` + desktop), strict CSP |
+| **Core Backend** | Rust (2021 Edition), Tokio/Tauri async runtime, `csv`, `ureq` (TLS), `windows` (`0.62`), `jni` | Memory-safe IPC, background auto-lock sweeper, `spawn_blocking` offload, BYOS cloud sync engine, Windows Hello/TPM/DPAPI, Android JNI bridge, HIBP TLS range client |
+| **Cryptography** | `argon2` (RFC 9106), `chacha20poly1305`, `hmac`, `sha1`, `sha2`, `rand`, `zeroize` | Master key derivation, AEAD encryption & wire envelopes, RFC 6238 TOTP (`SHA-1/256/512`), ephemeral HMAC reuse hashing, CSPRNG salts/nonces, RAM wiping |
+| **Local Database** | SQLite (`rusqlite` bundled, WAL mode, Schema `v2`) | Encrypted entry BLOB storage, `key_slots`, 30-day Trash tombstones, `sync_state`, categories, atomic backup & key rotation |
+| **Android Native** | Kotlin, `androidx.biometric:biometric`, `AndroidKeyStore`, CameraX + MLKit, Google Play Services Auth, `AutofillService` (API 26+) | Class 3 BiometricPrompt key wrapping, native `QrScannerActivity`, `GoogleDriveAuthManager`, `PassVisorAutofillService`, `AutofillAuthActivity` (`FLAG_SECURE`), AssistStructure parser |
+| **Frontend UI** | React 19, TypeScript 6, Tailwind CSS v4, Lucide Icons, `jsqr`, Vite 8 | Full-canvas Desktop workspace, 2-tier Mobile shell, Google Auth-style 2FA Hub, Security Audit, Cloud Sync modals, Biometric & Autofill settings, EN/VI i18n, SVG spotlight |
+| **Testing** | Cargo Test (`91` unit tests), Vitest + Testing Library + Happy DOM (`90` tests across `29` files) | Crypto/TOTP vectors, BYOS delta/checkpoint/merge sync, `.pvbackup` & importers, Trash/history, health/k-Anonymity, biometric slots, `eTLD+1`/autofill matching, hooks & UI components |
 
 ---
 
@@ -133,6 +139,7 @@ For vulnerability reporting instructions and release verification steps, see [SE
 ```text
 PassVisor/
 ├── .github/                         # Issue YAML forms, PR template, security advisory redirect
+├── .env.example                     # Optional compile-time Google Drive OAuth Client ID template
 ├── assets/brand/                    # 6-variant PassVisor logos (Detail + Minimal SVG/PNG)
 ├── public/                          # Web favicon
 ├── scripts/
@@ -146,29 +153,31 @@ PassVisor/
 │   ├── App.tsx                      # Root lifecycle coordinator & modal state
 │   ├── App.css                      # Theme tokens, spotlight CSS, custom scrollbars
 │   ├── components/
-│   │   ├── auth/                    # SetupScreen, LockScreen (+ biometric quick unlock)
-│   │   ├── common/                  # Button, Input, Modal, Skeleton, SpotlightBorder, TitleBar, Toast, Tooltip, RubberBandGlowBars
-│   │   ├── dashboard/               # Sidebar, EntryList, EntryDetail, EntryForm, AuthenticatorView, SecurityAuditView, Modals, SettingsView
+│   │   ├── auth/                    # SetupScreen, LockScreen (+ biometric quick unlock), JoinSyncModal
+│   │   ├── common/                  # Button, FormErrorSlot, GoogleDriveIcon, Input, Modal, SearchBar, SpotlightBorder, TitleBar, Toast, Tooltip, RubberBandGlowBars
+│   │   ├── dashboard/               # Sidebar, EntryList, EntryDetail, EntryForm, AuthenticatorView, TotpForm, SecurityAuditView, SyncSettingsModal, AndroidAppPickerModal, SettingsView
 │   │   ├── generator/               # PasswordGeneratorContent & Modal
 │   │   ├── layout/                  # DesktopShell, MobileShell
-│   │   └── mobile/                  # MobileAppBar, BottomNav, CategoryFilterChips, FAB, MobileGeneratorView
-│   ├── hooks/                       # useVault, useEntries, useSecureClipboard, usePointerSortable, useRubberBand, useSpotlight, ...
+│   │   └── mobile/                  # MobileAppBar, BottomNav, CategoryFilterChips, VaultFabSpeedDial, TotpFabSpeedDial, MobileGeneratorView
+│   ├── hooks/                       # useVault, useEntries, useSync, useFormError, useAnimatedPresence, useSecureClipboard, usePointerSortable, useSpotlight, ...
 │   ├── i18n/                        # English (en.ts) & Vietnamese (vi.ts) dictionaries
 │   ├── services/                    # tauriApi.ts, fileTransfer.ts, mockApi.ts (dev-only), passwordGen.ts, categoryValidation.ts
-│   └── utils/                       # error.ts
+│   └── utils/                       # error.ts, platform.ts
 │
 └── src-tauri/                       # Rust Core & Native Shells
     ├── capabilities/                # Tauri v2 window & mobile-only permissions
+    ├── build.rs                     # Loads optional compile-time .env Google Drive OAuth vars
     ├── tauri.conf.json              # App metadata (reads ../package.json version), window settings & strict CSP
-    ├── gen/android/                 # Selectively tracked Android Gradle, Manifest, ProGuard, Biometric & AutofillService Kotlin/XML sources
+    ├── gen/android/                 # Selectively tracked Android Gradle, Manifest, ProGuard, Biometric, AutofillService, Play Services Auth & CameraX QR Kotlin/XML sources
     └── src/
         ├── lib.rs                   # App builder, storage init, WAL SQLite setup, 15s session reaper, IPC registration
         ├── storage.rs               # Deterministic Desktop Portable vs Installed path & WebView2 resolver
         ├── biometric/               # mod.rs, windows.rs (Hello/TPM/DPAPI), android.rs (JNI bridge)
         ├── autofill/                # mod.rs (eTLD+1 & android_packages matcher), jni_bridge.rs
+        ├── sync/                    # engine, wire, encoding, merge, oauth, providers (gdrive, local_folder, webdav)
         ├── crypto/                  # kdf.rs, cipher.rs, totp.rs, health.rs (entropy, ephemeral HMAC, SHA-1 range)
-        ├── db/                      # vault, entries, categories, settings, key_slots, health, backup, importers, schema (v2), mod.rs tests
-        ├── commands/                # vault, entries, categories, biometric, autofill, health, backup, totp, state, error, mod.rs tests
+        ├── db/                      # vault, entries, categories, settings, key_slots, health, backup, sync, schema (v2), mod.rs tests
+        ├── commands/                # vault, entries, categories, biometric, autofill, health, backup, totp, sync, state, error, mod.rs tests
         └── models/                  # VaultEntry, VaultEntryHeader, CustomField, PasswordHistoryItem (ZeroizeOnDrop)
 ```
 
@@ -193,6 +202,8 @@ cd PassVisor
 # Install frontend dependencies
 npm install
 
+# (Optional) Copy .env.example to .env and fill Google Drive OAuth credentials if building Google Drive sync from source
+
 # Option A: Fast browser UI preview (uses dev-only mock storage, no Rust required)
 npm run dev
 
@@ -210,10 +221,10 @@ Run the full verification suite before opening a PR or cutting a release:
 # 1. Type-check frontend
 npx tsc --noEmit
 
-# 2. Run Vitest frontend test suite (67 tests across 21 files)
+# 2. Run Vitest frontend test suite (90 tests across 29 files)
 npm test
 
-# 3. Run Rust backend crypto, db, health, biometric, autofill & IPC tests (77 tests)
+# 3. Run Rust backend crypto, db, sync, health, biometric, autofill & IPC tests (91 tests)
 cargo test --manifest-path src-tauri/Cargo.toml
 
 # 4. Build frontend bundle and verify mockApi is excluded from dist/
