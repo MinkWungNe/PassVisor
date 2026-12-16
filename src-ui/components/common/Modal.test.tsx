@@ -55,6 +55,8 @@ describe("Modal LIFO Escape stack", () => {
     expect(onClose).not.toHaveBeenCalled();
 
     const dialog = screen.getByRole("dialog");
+    expect(dialog.className).toContain("rounded-3xl");
+    expect(dialog.className).not.toContain("rounded-t-3xl");
     fireEvent.click(dialog.parentElement!);
     expect(onClose).toHaveBeenCalledTimes(1);
   });

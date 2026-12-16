@@ -12,6 +12,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   variant?: ButtonVariant;
   size?: "sm" | "md" | "lg";
   isLoading?: boolean;
+  shake?: boolean;
 }
 
 // ----------------------------------------------------------------------------
@@ -22,6 +23,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 //   - variant: Style preset (primary, secondary, danger, ghost, outline).
 //   - size: Padding and font scale (sm, md, lg).
 //   - isLoading: Flag displaying spinner and disabling click.
+//   - shake: Transient error feedback state triggering shake & crimson flash.
 //   - children: Embedded button content.
 //
 // Return:
@@ -31,6 +33,7 @@ export const Button: React.FC<ButtonProps> = ({
   variant = "primary",
   size = "md",
   isLoading = false,
+  shake = false,
   disabled,
   children,
   className = "",
@@ -63,10 +66,14 @@ export const Button: React.FC<ButtonProps> = ({
       "bg-transparent hover:bg-zinc-100 text-zinc-700 border border-zinc-300 hover:border-zinc-400 dark:hover:bg-zinc-900 dark:text-zinc-300 dark:border-zinc-700 dark:hover:border-zinc-500",
   }[variant];
 
+  const shakeClasses = shake
+    ? "animate-shake !bg-rose-600 hover:!bg-rose-500 !text-white !border-rose-500 shadow-rose-900/30"
+    : "";
+
   return (
     <button
       disabled={disabled || isLoading}
-      className={`${baseClasses} ${sizeClasses} ${variantClasses} ${className}`}
+      className={`${baseClasses} ${sizeClasses} ${variantClasses} ${shakeClasses} ${className}`}
       {...props}
     >
       {isLoading ? (

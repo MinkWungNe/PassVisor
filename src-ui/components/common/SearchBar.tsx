@@ -1,0 +1,78 @@
+// ============================================================================
+// File: SearchBar.tsx
+// Description: Unified search input component with SpotlightBorder glow,
+//              mobile-friendly sizing, clear button, and optional shortcut hint.
+// ============================================================================
+
+import React from "react";
+import { Search, X } from "lucide-react";
+import { SpotlightBorder } from "./SpotlightBorder";
+import { Tooltip } from "./Tooltip";
+
+export interface SearchBarProps {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  ariaLabel?: string;
+  clearAriaLabel: string;
+  inputRef?: React.RefObject<HTMLInputElement | null>;
+  isMobile?: boolean;
+  shortcutHint?: string;
+}
+
+export const SearchBar: React.FC<SearchBarProps> = ({
+  value,
+  onChange,
+  placeholder,
+  ariaLabel,
+  clearAriaLabel,
+  inputRef,
+  isMobile = false,
+  shortcutHint,
+}) => {
+  const desktopRightPad = shortcutHint ? "pr-16" : "pr-9";
+
+  return (
+    <div className="spotlight-card relative flex items-center rounded-xl border border-zinc-200/90 dark:border-zinc-800 focus-within:border-zinc-400 dark:focus-within:border-zinc-700 bg-zinc-100/80 dark:bg-zinc-900/90 transition-colors shadow-xs">
+      <SpotlightBorder radius={12} glowSize={200} />
+      <Search
+        size={14}
+        className="absolute left-3 text-zinc-400 dark:text-zinc-500 pointer-events-none"
+      />
+      <input
+        ref={inputRef}
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        aria-label={ariaLabel ?? placeholder}
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        className={`w-full bg-transparent border-0 rounded-xl pl-9 ${
+          isMobile ? "pr-10 py-2 text-sm" : `${desktopRightPad} py-1.5 text-xs`
+        } text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none`}
+      />
+      {value ? (
+        <Tooltip content={clearAriaLabel} placement="top">
+          <button
+            type="button"
+            onClick={() => onChange("")}
+            aria-label={clearAriaLabel}
+            className="absolute right-1.5 p-2 sm:p-1 rounded-md text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer transition-colors"
+          >
+            <X size={13} />
+          </button>
+        </Tooltip>
+      ) : (
+        !isMobile &&
+        shortcutHint && (
+          <kbd className="absolute right-3 text-[10px] font-mono text-zinc-400 dark:text-zinc-500 pointer-events-none select-none">
+            {shortcutHint}
+          </kbd>
+        )
+      )}
+    </div>
+  );
+};

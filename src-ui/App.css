@@ -89,36 +89,63 @@ html.dark #root {
   animation: view-slide-fade 150ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Skeleton Loading Shimmer */
-@keyframes shimmer {
+/* FAB Speed-Dial GPU Transitions (no backdrop-blur on animated opacity) */
+@keyframes fab-pill-in {
   0% {
-    background-position: -200% 0;
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.75);
   }
   100% {
-    background-position: 200% 0;
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
-.skeleton-shimmer {
-  background: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0.03) 25%,
-    rgba(255, 255, 255, 0.08) 37%,
-    rgba(255, 255, 255, 0.03) 63%
-  );
-  background-size: 400% 100%;
-  animation: shimmer 1.4s ease infinite;
+@keyframes fab-pill-out {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.75);
+  }
 }
 
-.light .skeleton-shimmer {
-  background: linear-gradient(
-    90deg,
-    rgba(0, 0, 0, 0.04) 25%,
-    rgba(0, 0, 0, 0.09) 37%,
-    rgba(0, 0, 0, 0.04) 63%
-  );
-  background-size: 400% 100%;
-  animation: shimmer 1.4s ease infinite;
+@keyframes fab-backdrop-in {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes fab-backdrop-out {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.fab-pill-enter {
+  animation: fab-pill-in 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fab-pill-exit {
+  animation: fab-pill-out 145ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+
+.fab-backdrop-enter {
+  animation: fab-backdrop-in 160ms ease-out both;
+}
+
+.fab-backdrop-exit {
+  animation: fab-backdrop-out 160ms ease-in both;
+  pointer-events: none;
 }
 
 /* Custom scrollbars (desktop hover glow) */
@@ -152,6 +179,14 @@ html.dark #root {
 /* Spotlight Border Effect (Single-Pass Vector SVG Stroke) */
 .spotlight-card {
   position: relative;
+}
+
+.spotlight-danger {
+  --glow-color: rgba(225, 29, 72, 0.65);
+}
+
+.dark .spotlight-danger {
+  --glow-color: rgba(251, 113, 133, 0.75);
 }
 
 .spotlight-svg {
@@ -233,7 +268,11 @@ html.dark #root {
 
 @media (prefers-reduced-motion: reduce) {
   .animate-sidebar-mode,
-  .animate-tooltip-in {
+  .animate-tooltip-in,
+  .fab-pill-enter,
+  .fab-pill-exit,
+  .fab-backdrop-enter,
+  .fab-backdrop-exit {
     animation: none;
   }
 }

@@ -119,4 +119,61 @@ describe("Tooltip", () => {
     expect(active).toHaveLength(1);
     expect(active[0].textContent).toBe("Second");
   });
+
+  it("suppresses tooltips on non-hover touch devices and after pointer click focus", () => {
+    vi.useFakeTimers();
+
+    // 1. Desktop pointerDown before focus should not reopen tooltip
+    render(
+      <Tooltip content="Sync Now" delay={50}>
+        <button type="button">Sync</button>
+      </Tooltip>
+    );
+    const syncBtn = screen.getByRole("button", { name: "Sync" });
+    fireEvent.pointerDown(syncBtn);
+    act(() => {
+      syncBtn.focus();
+      fireEvent.focus(syncBtn);
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    cleanup();
+
+    // 2. Touch device (matchMedia("(hover: hover)").matches === false) disables Tooltip completely
+    const origMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === "(hover: hover)" ? false : false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      render(
+        <Tooltip content="Touch Tip" delay={0}>
+          <button type="button">TouchBtn</button>
+        </Tooltip>
+      );
+      const touchBtn = screen.getByRole("button", { name: "TouchBtn" });
+      fireEvent.mouseEnter(touchBtn);
+      fireEvent.focus(touchBtn);
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(screen.queryByRole("tooltip")).toBeNull();
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        writable: true,
+        configurable: true,
+        value: origMatchMedia,
+      });
+    }
+  });
 });

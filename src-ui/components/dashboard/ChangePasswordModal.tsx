@@ -4,14 +4,16 @@
 //              with Zero-Retention input clearing and password strength meter.
 // ============================================================================
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { KeyRound } from "lucide-react";
 import { changeMasterPassword } from "../../services/tauriApi";
 import { calculatePasswordStrength } from "../../services/passwordGen";
+import { useFormError } from "../../hooks/useFormError";
 import { useI18n } from "../../i18n";
 import { Modal } from "../common/Modal";
 import { Input } from "../common/Input";
 import { Button } from "../common/Button";
+import { FormErrorSlot } from "../common/FormErrorSlot";
 
 export interface ChangePasswordModalProps {
   isOpen: boolean;
@@ -35,10 +37,8 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [isShaking, setIsShaking] = useState(false);
+  const { error, isShaking, triggerError, clearError } = useFormError();
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const shakeTimerRef = useRef<number | null>(null);
 
   const strength = calculatePasswordStrength(newPassword);
 
@@ -51,31 +51,10 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       clearSecrets();
-      setError(null);
-      setIsShaking(false);
+      clearError();
       setIsSubmitting(false);
     }
-  }, [isOpen]);
-
-  useEffect(() => {
-    return () => {
-      if (shakeTimerRef.current !== null) {
-        window.clearTimeout(shakeTimerRef.current);
-      }
-    };
-  }, []);
-
-  const triggerError = (msg: string) => {
-    setError(msg);
-    setIsShaking(true);
-    if (shakeTimerRef.current !== null) {
-      window.clearTimeout(shakeTimerRef.current);
-    }
-    shakeTimerRef.current = window.setTimeout(() => {
-      setIsShaking(false);
-      shakeTimerRef.current = null;
-    }, 500);
-  };
+  }, [isOpen, clearError]);
 
   const handleClose = () => {
     if (isSubmitting) return;
@@ -86,8 +65,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
-    setError(null);
-    setIsShaking(false);
+    clearError();
 
     if (!currentPassword) {
       triggerError(t("settings.changePwdErrWrongCurrent"));
@@ -159,7 +137,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
           value={currentPassword}
           onChange={(e) => {
             setCurrentPassword(e.target.value);
-            if (error) setError(null);
+            if (error) clearError();
           }}
           placeholder={t("settings.changePwdCurrentPlaceholder")}
           autoFocus
@@ -173,7 +151,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
           value={newPassword}
           onChange={(e) => {
             setNewPassword(e.target.value);
-            if (error) setError(null);
+            if (error) clearError();
           }}
           placeholder={t("settings.changePwdNewPlaceholder")}
           disabled={isSubmitting}
@@ -209,21 +187,14 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
           value={confirmPassword}
           onChange={(e) => {
             setConfirmPassword(e.target.value);
-            if (error) setError(null);
+            if (error) clearError();
           }}
           placeholder={t("settings.changePwdConfirmPlaceholder")}
           disabled={isSubmitting}
         />
 
         {/* Reserved Error Slot preventing modal height jump */}
-        <div
-          aria-live="polite"
-          className={`min-h-[18px] text-xs font-medium text-rose-500 dark:text-rose-400 transition-opacity duration-150 ${
-            error ? "opacity-100" : "opacity-0 select-none"
-          }`}
-        >
-          {error ?? "\u00A0"}
-        </div>
+        <FormErrorSlot error={error} />
 
         <div className="flex justify-end gap-2 pt-1">
           <Button
@@ -240,11 +211,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
             variant="primary"
             size="sm"
             isLoading={isSubmitting}
-            className={
-              isShaking
-                ? "animate-shake bg-rose-600 hover:bg-rose-500 text-white dark:bg-rose-600 dark:hover:bg-rose-500 dark:text-white shadow-rose-500/20"
-                : ""
-            }
+            shake={isShaking}
           >
             <KeyRound size={13} />
             <span>{t("settings.changePwdSubmit")}</span>

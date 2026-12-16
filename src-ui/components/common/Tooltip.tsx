@@ -113,8 +113,9 @@ export const Tooltip: React.FC<TooltipProps> = ({
   className = "",
   children,
 }) => {
+  const hoverSupported = supportsHover();
   const hasContent = content !== null && content !== undefined && content !== false && content !== "";
-  const isDisabled = disabled || !hasContent;
+  const isDisabled = disabled || !hasContent || !hoverSupported;
 
   const tooltipId = useId();
   const [isOpen, setIsOpen] = useState(false);
@@ -124,6 +125,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pointerDownAtRef = useRef<number>(-Infinity);
 
   const clearTimers = useCallback(() => {
     if (openTimerRef.current) {
@@ -269,8 +271,15 @@ export const Tooltip: React.FC<TooltipProps> = ({
       if (!supportsHover()) return;
       scheduleClose();
     },
+    onPointerDown: (e) => {
+      childProps.onPointerDown?.(e);
+      pointerDownAtRef.current = Date.now();
+      hideNow();
+    },
     onFocus: (e) => {
       childProps.onFocus?.(e);
+      if (!supportsHover()) return;
+      if (Date.now() - pointerDownAtRef.current < 500) return;
       triggerElRef.current = e.currentTarget;
       scheduleOpen(true);
     },
@@ -280,6 +289,11 @@ export const Tooltip: React.FC<TooltipProps> = ({
     },
     onMouseDown: (e) => {
       childProps.onMouseDown?.(e);
+      pointerDownAtRef.current = Date.now();
+      hideNow();
+    },
+    onClick: (e) => {
+      childProps.onClick?.(e);
       hideNow();
     },
   });
