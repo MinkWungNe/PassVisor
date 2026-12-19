@@ -5,9 +5,14 @@
 // ============================================================================
 
 import React from "react";
+import { createPortal } from "react-dom";
 import { Keyboard, Plus, QrCode } from "lucide-react";
 import { useI18n } from "../../i18n";
-import { getStaggeredFabPillMotion, useAnimatedPresence } from "../../hooks/useAnimatedPresence";
+import {
+  getFabExitDurationMs,
+  getStaggeredFabPillMotion,
+  useAnimatedPresence,
+} from "../../hooks/useAnimatedPresence";
 
 export interface TotpFabSpeedDialProps {
   isOpen: boolean;
@@ -40,23 +45,32 @@ export const TotpFabSpeedDial: React.FC<TotpFabSpeedDialProps> = ({
   ];
 
   const total = actions.length;
-  const exitDurationMs = 145 + Math.max(0, total - 1) * 30 + 60;
+  const exitDurationMs = getFabExitDurationMs(total);
   const { shouldRender } = useAnimatedPresence(isOpen, exitDurationMs);
 
-  return (
+  const fabLayer = (
     <>
       {shouldRender && (
         <div
           aria-hidden="true"
           data-testid="totp-fab-backdrop"
           onClick={() => onOpenChange(false)}
-          className={`fixed inset-0 z-20 bg-black/25 ${
+          style={
+            !isOpen
+              ? { animationDuration: `${Math.max(180, exitDurationMs - 40)}ms` }
+              : undefined
+          }
+          className={`fixed inset-0 z-[52] bg-black/35 ${
             isOpen ? "fab-backdrop-enter" : "fab-backdrop-exit"
           }`}
         />
       )}
 
-      <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 z-30 flex flex-col items-end gap-2.5">
+      <div
+        className={`fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 ${
+          shouldRender ? "z-[55]" : "z-30"
+        } flex flex-col items-end gap-2.5`}
+      >
         {shouldRender && (
           <div
             role="menu"
@@ -104,4 +118,8 @@ export const TotpFabSpeedDial: React.FC<TotpFabSpeedDialProps> = ({
       </div>
     </>
   );
+
+  return typeof document !== "undefined"
+    ? createPortal(fabLayer, document.body)
+    : fabLayer;
 };

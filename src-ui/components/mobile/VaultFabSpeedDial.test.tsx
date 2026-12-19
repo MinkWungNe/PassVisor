@@ -16,9 +16,9 @@ describe("VaultFabSpeedDial", () => {
     cleanup();
   });
 
-  it("shows 3 built-in pills when there are 0 custom categories and dispatches selection", () => {
+  it("shows 3 built-in pills when there are 0 custom categories, portals backdrop full-screen, and staggers close delays", () => {
     const onSelect = vi.fn();
-    render(
+    const { rerender } = render(
       <VaultFabSpeedDial
         customCategories={[]}
         isOpen={true}
@@ -28,6 +28,12 @@ describe("VaultFabSpeedDial", () => {
         onSelectCategory={onSelect}
       />
     );
+
+    // Backdrop is portaled to document.body above AppBar & BottomNav (z-50)
+    const backdrop = screen.getByTestId("vault-fab-backdrop");
+    expect(backdrop.parentElement).toBe(document.body);
+    expect(backdrop.className).toContain("fixed inset-0");
+    expect(backdrop.className).toContain("z-[52]");
 
     const items = screen.getAllByRole("menuitem");
     expect(items).toHaveLength(3);
@@ -39,6 +45,23 @@ describe("VaultFabSpeedDial", () => {
     expect(items[0].style.animationDelay).toBe("90ms");
     fireEvent.click(screen.getByRole("menuitem", { name: "Credit Cards" }));
     expect(onSelect).toHaveBeenCalledWith("card");
+
+    // On close, pills collapse top-to-bottom with wider 60ms stagger so each pill exits visibly one by one
+    rerender(
+      <VaultFabSpeedDial
+        customCategories={[]}
+        isOpen={false}
+        onOpenChange={vi.fn()}
+        isSheetOpen={false}
+        onSheetOpenChange={vi.fn()}
+        onSelectCategory={onSelect}
+      />
+    );
+    const closingItems = screen.getAllByRole("menuitem");
+    expect(closingItems[0].className).toContain("fab-pill-exit");
+    expect(closingItems[0].style.animationDelay).toBe("0ms");
+    expect(closingItems[1].style.animationDelay).toBe("60ms");
+    expect(closingItems[2].style.animationDelay).toBe("120ms");
   });
 
   it("shows 5 pills directly when there are 2 custom categories", () => {

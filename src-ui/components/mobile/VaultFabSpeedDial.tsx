@@ -6,10 +6,15 @@
 // ============================================================================
 
 import React, { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { CreditCard, FileText, KeyRound, Plus, Tag } from "lucide-react";
 import { CustomCategory } from "../../types";
 import { useI18n } from "../../i18n";
-import { getStaggeredFabPillMotion, useAnimatedPresence } from "../../hooks/useAnimatedPresence";
+import {
+  getFabExitDurationMs,
+  getStaggeredFabPillMotion,
+  useAnimatedPresence,
+} from "../../hooks/useAnimatedPresence";
 import { Modal } from "../common/Modal";
 import { SearchBar } from "../common/SearchBar";
 
@@ -43,8 +48,9 @@ export const VaultFabSpeedDial: React.FC<VaultFabSpeedDialProps> = ({
   const directCustomOptions = hasOverflowCustom ? [] : customCategories;
   const pillCount =
     (hasOverflowCustom ? 1 : directCustomOptions.length) + builtInOptions.length;
-  const exitDurationMs = 145 + Math.max(0, pillCount - 1) * 30 + 60;
+  const exitDurationMs = getFabExitDurationMs(pillCount);
   const { shouldRender } = useAnimatedPresence(isOpen, exitDurationMs);
+  const showDialOverlay = shouldRender && !isSheetOpen;
 
   const pillMotionClass = (indexOffset: number) =>
     getStaggeredFabPillMotion(isOpen, indexOffset, pillCount);
@@ -65,21 +71,30 @@ export const VaultFabSpeedDial: React.FC<VaultFabSpeedDialProps> = ({
   const directCustomOffset = hasOverflowCustom ? 1 : 0;
   const builtInOffset = hasOverflowCustom ? 1 : directCustomOptions.length;
 
-  return (
+  const fabLayer = (
     <>
-      {shouldRender && (
+      {showDialOverlay && (
         <div
           aria-hidden="true"
           data-testid="vault-fab-backdrop"
           onClick={() => onOpenChange(false)}
-          className={`fixed inset-0 z-20 bg-black/25 ${
+          style={
+            !isOpen
+              ? { animationDuration: `${Math.max(180, exitDurationMs - 40)}ms` }
+              : undefined
+          }
+          className={`fixed inset-0 z-[52] bg-black/35 ${
             isOpen ? "fab-backdrop-enter" : "fab-backdrop-exit"
           }`}
         />
       )}
 
-      <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 z-30 flex flex-col items-end gap-2.5">
-        {shouldRender && (
+      <div
+        className={`fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 ${
+          showDialOverlay ? "z-[55]" : "z-30"
+        } flex flex-col items-end gap-2.5`}
+      >
+        {showDialOverlay && (
           <div
             role="menu"
             aria-label={t("fab.chooseCategoryTitle")}
@@ -157,6 +172,12 @@ export const VaultFabSpeedDial: React.FC<VaultFabSpeedDialProps> = ({
           />
         </button>
       </div>
+    </>
+  );
+
+  return (
+    <>
+      {typeof document !== "undefined" ? createPortal(fabLayer, document.body) : fabLayer}
 
       <Modal
         isOpen={isSheetOpen}
