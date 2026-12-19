@@ -6,6 +6,7 @@ const OAUTH_ENV_KEYS: &[&str] = &[
     "PASSVISOR_GDRIVE_CLIENT_ID",
     "PASSVISOR_GDRIVE_CLIENT_SECRET",
     "PASSVISOR_GDRIVE_ANDROID_CLIENT_ID",
+    "PASSVISOR_GDRIVE_WEB_CLIENT_ID",
 ];
 
 fn parse_dotenv(path: &Path) -> HashMap<String, String> {

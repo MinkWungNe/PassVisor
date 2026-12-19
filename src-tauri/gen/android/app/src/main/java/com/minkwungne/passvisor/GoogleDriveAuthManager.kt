@@ -5,14 +5,28 @@ import android.accounts.AccountManager
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.util.Base64
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
 import androidx.annotation.Keep
+import androidx.core.content.ContextCompat
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CredentialManagerCallback
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetCredentialResponse
+import androidx.credentials.exceptions.ClearCredentialException
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -130,16 +144,91 @@ object GoogleDriveAuthManager {
 
   @JvmStatic
   fun clearCachedToken(context: Context, token: String?) {
-    val clean = token?.trim()?.takeIf { it.isNotEmpty() } ?: return
-    val clearLatch = CountDownLatch(1)
+    val clean = token?.trim()?.takeIf { it.isNotEmpty() }
+    if (clean != null) {
+      val clearLatch = CountDownLatch(1)
+      try {
+        val req = ClearTokenRequest.builder().setToken(clean).build()
+        Identity.getAuthorizationClient(context)
+          .clearToken(req)
+          .addOnCompleteListener { clearLatch.countDown() }
+        clearLatch.await(3L, TimeUnit.SECONDS)
+      } catch (_: Throwable) {
+        // Best-effort local cache cleanup; ignore errors while offline
+      }
+    }
+
+    val credLatch = CountDownLatch(1)
     try {
-      val req = ClearTokenRequest.builder().setToken(clean).build()
-      Identity.getAuthorizationClient(context)
-        .clearToken(req)
-        .addOnCompleteListener { clearLatch.countDown() }
-      clearLatch.await(3L, TimeUnit.SECONDS)
+      CredentialManager.create(context).clearCredentialStateAsync(
+        ClearCredentialStateRequest(),
+        null,
+        ContextCompat.getMainExecutor(context),
+        object : CredentialManagerCallback<Void?, ClearCredentialException> {
+          override fun onResult(result: Void?) {
+            credLatch.countDown()
+          }
+
+          override fun onError(e: ClearCredentialException) {
+            credLatch.countDown()
+          }
+        }
+      )
+      credLatch.await(2L, TimeUnit.SECONDS)
     } catch (_: Throwable) {
-      // Best-effort local cache cleanup; ignore errors while offline
+      // Best-effort Credential Manager local state clear
+    }
+  }
+
+  private fun extractEmailFromGoogleCredential(cred: GoogleIdTokenCredential): String? {
+    val idVal = cred.id.trim()
+    if (idVal.contains("@")) {
+      return idVal
+    }
+    return try {
+      val parts = cred.idToken.split(".")
+      if (parts.size < 2) return null
+      val decoded = Base64.decode(parts[1], Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+      val json = JSONObject(String(decoded, Charsets.UTF_8))
+      json.optString("email", "").trim().takeIf { it.contains("@") }
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private fun launchLegacyAccountPicker(
+    act: MainActivity,
+    latch: CountDownLatch,
+    startAuthorize: (Account?) -> Unit,
+    finishWith: (GoogleAuthResult) -> Unit
+  ) {
+    val pickerLauncher = accountPickerLauncherRef?.get()
+    if (pickerLauncher == null) {
+      finishWith(GoogleAuthResult("ERROR", null, "Android Account Picker launcher is unavailable."))
+      return
+    }
+    synchronized(pendingLock) {
+      if (pendingLatch === latch) {
+        pendingAccountCallback = { pickedAccount ->
+          startAuthorize(pickedAccount)
+        }
+      }
+    }
+    act.runOnUiThread {
+      try {
+        val intent = AccountManager.newChooseAccountIntent(
+          null,
+          null,
+          arrayOf("com.google"),
+          null,
+          null,
+          null,
+          null
+        )
+        pickerLauncher.launch(intent)
+      } catch (e: Throwable) {
+        finishWith(GoogleAuthResult("ERROR", null, e.message ?: "Unable to open Google account chooser."))
+      }
     }
   }
 
@@ -148,7 +237,8 @@ object GoogleDriveAuthManager {
     context: Context,
     interactive: Boolean,
     clearOldToken: String?,
-    accountEmail: String?
+    accountEmail: String?,
+    webClientId: String?
   ): GoogleAuthResult {
     val latch = CountDownLatch(1)
     synchronized(pendingLock) {
@@ -217,36 +307,62 @@ object GoogleDriveAuthManager {
     }
 
     val cleanEmail = accountEmail?.trim()?.takeIf { it.isNotEmpty() }
+    val cleanWebClientId = webClientId?.trim()?.takeIf { it.isNotEmpty() }
     val launchFlow = {
       if (interactive && cleanEmail == null) {
         val act = activityRef?.get()
-        val pickerLauncher = accountPickerLauncherRef?.get()
-        if (act == null || pickerLauncher == null) {
-          finishWith(GoogleAuthResult("ERROR", null, "Android Account Picker launcher is unavailable."))
-        } else {
-          synchronized(pendingLock) {
-            if (pendingLatch === latch) {
-              pendingAccountCallback = { pickedAccount ->
-                startAuthorize(pickedAccount)
+        if (act == null) {
+          finishWith(GoogleAuthResult("ERROR", null, "Android Activity is unavailable."))
+        } else if (cleanWebClientId != null) {
+          try {
+            val googleOption = GetSignInWithGoogleOption.Builder(cleanWebClientId).build()
+            val request = GetCredentialRequest.Builder()
+              .addCredentialOption(googleOption)
+              .build()
+            val credentialManager = CredentialManager.create(act)
+            val callback = object : CredentialManagerCallback<GetCredentialResponse, GetCredentialException> {
+              override fun onResult(result: GetCredentialResponse) {
+                val cred = result.credential
+                if (
+                  cred is CustomCredential &&
+                  cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                ) {
+                  try {
+                    val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+                    val email = extractEmailFromGoogleCredential(googleCred)
+                    if (!email.isNullOrBlank()) {
+                      startAuthorize(Account(email, "com.google"))
+                      return
+                    }
+                  } catch (_: Throwable) {
+                    // Fall through to legacy chooser if ID token parsing fails
+                  }
+                }
+                launchLegacyAccountPicker(act, latch, startAuthorize, finishWith)
+              }
+
+              override fun onError(e: GetCredentialException) {
+                if (e is GetCredentialCancellationException) {
+                  finishWith(GoogleAuthResult("CANCELLED", null, null))
+                } else {
+                  launchLegacyAccountPicker(act, latch, startAuthorize, finishWith)
+                }
               }
             }
-          }
-          act.runOnUiThread {
-            try {
-              val intent = AccountManager.newChooseAccountIntent(
+            act.runOnUiThread {
+              credentialManager.getCredentialAsync(
+                act,
+                request,
                 null,
-                null,
-                arrayOf("com.google"),
-                null,
-                null,
-                null,
-                null
+                ContextCompat.getMainExecutor(act),
+                callback
               )
-              pickerLauncher.launch(intent)
-            } catch (e: Throwable) {
-              finishWith(GoogleAuthResult("ERROR", null, e.message ?: "Unable to open Google account chooser."))
             }
+          } catch (_: Throwable) {
+            launchLegacyAccountPicker(act, latch, startAuthorize, finishWith)
           }
+        } else {
+          launchLegacyAccountPicker(act, latch, startAuthorize, finishWith)
         }
       } else {
         startAuthorize(cleanEmail?.let { Account(it, "com.google") })

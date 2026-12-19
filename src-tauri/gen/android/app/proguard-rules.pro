@@ -42,6 +42,9 @@
 -keep class com.minkwungne.passvisor.QrScannerActivity {
     *;
 }
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
 
 # Uncomment this to preserve the line number information for
 # debugging stack traces.

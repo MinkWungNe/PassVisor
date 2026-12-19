@@ -34,6 +34,11 @@ pub const DEFAULT_GDRIVE_CLIENT_SECRET: &str = match option_env!("PASSVISOR_GDRI
     None => "",
 };
 
+pub const DEFAULT_GDRIVE_WEB_CLIENT_ID: &str = match option_env!("PASSVISOR_GDRIVE_WEB_CLIENT_ID") {
+    Some(v) => v,
+    None => "",
+};
+
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct OAuthTokenBundle {
     pub access_token: String,
@@ -709,17 +714,26 @@ fn call_android_drive_auth(
             .into(),
         None => JObject::null(),
     };
+    let web_client_id = DEFAULT_GDRIVE_WEB_CLIENT_ID.trim();
+    let j_web_client_id = if web_client_id.is_empty() {
+        JObject::null()
+    } else {
+        env.new_string(web_client_id)
+            .map_err(|e| SyncError::Provider(e.to_string()))?
+            .into()
+    };
 
     let result_obj = env
         .call_static_method(
             &manager_cls,
             "authorize",
-            "(Landroid/content/Context;ZLjava/lang/String;Ljava/lang/String;)Lcom/minkwungne/passvisor/GoogleAuthResult;",
+            "(Landroid/content/Context;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcom/minkwungne/passvisor/GoogleAuthResult;",
             &[
                 JValue::Object(&local_context),
                 JValue::Bool(if interactive { 1 } else { 0 }),
                 JValue::Object(&j_clear),
                 JValue::Object(&j_email),
+                JValue::Object(&j_web_client_id),
             ],
         )
         .and_then(|v| v.l())
