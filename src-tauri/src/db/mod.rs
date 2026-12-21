@@ -26,7 +26,7 @@ pub use categories::{
     MAX_CATEGORY_NAME_LEN,
 };
 pub use entries::{
-    auto_purge_expired_trash, create_entry, delete_entry, empty_trash, get_entry_by_id,
+    auto_purge_expired_trash, create_entry, empty_trash, get_entry_by_id,
     link_totp_to_entry, list_entry_headers, list_totp_summaries, list_trashed_entries, purge_entry,
     restore_entry, search_entry_headers, search_entry_headers_deep, soft_delete_entry,
     toggle_favorite, update_entry, TotpItemSummary, MAX_PASSWORD_HISTORY_ITEMS,
@@ -43,7 +43,7 @@ pub use importers::{
     ParsedImportBatch, ThirdPartyFormat, ThirdPartyPreview,
 };
 pub use key_slots::{
-    delete_all_key_slots, delete_key_slot_by_type, get_valid_key_slot, has_valid_key_slot,
+    delete_key_slot_by_type, get_valid_key_slot, has_valid_key_slot,
     upsert_key_slot, KeySlotRecord,
 };
 pub use schema::{init_schema, SCHEMA_VERSION, VERIFIER_TOKEN_V1};
@@ -333,7 +333,7 @@ mod tests {
         };
 
         create_entry(&conn, &master_key, &entry).unwrap();
-        let deleted = delete_entry(&conn, "item-del-01").unwrap();
+        let deleted = purge_entry(&conn, "item-del-01").unwrap();
         assert!(deleted);
 
         let retrieved = get_entry_by_id(&conn, &master_key, "item-del-01").unwrap();
@@ -844,8 +844,8 @@ mod tests {
         let res_tampered = search_entry_headers_deep(&conn, &master_key, "backup seed", Some("login"));
         assert!(matches!(res_tampered, Err(DbError::CryptoError(_))));
 
-        // Deleting skip-title proves entry_body_match matches under category="login" even with corrupt card blob present
-        delete_entry(&conn, "skip-title").unwrap();
+        // Purging skip-title proves entry_body_match matches under category="login" even with corrupt card blob present
+        purge_entry(&conn, "skip-title").unwrap();
         let res_body = search_entry_headers_deep(&conn, &master_key, "backup seed", Some("login")).unwrap();
         assert_eq!(res_body.len(), 1);
         assert_eq!(res_body[0].id, "decrypt-hit");

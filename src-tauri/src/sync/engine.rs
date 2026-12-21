@@ -7,7 +7,6 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use zeroize::Zeroizing;
@@ -19,6 +18,10 @@ use crate::db::{
     list_all_categories, list_all_entries, list_dirty_categories, list_dirty_entries,
     mark_synced_revisions, record_sync_error, record_sync_success, save_sync_config,
     update_encrypted_sync_config, SyncConfig, VERIFIER_TOKEN_V1,
+};
+use crate::util::{
+    unix_now_millis as current_unix_millis, unix_now_secs as current_unix_secs,
+    uuid_v4 as generate_uuid_v4,
 };
 use super::encoding::base64_encode;
 use super::merge::{merge_sync_batch, MergeStats};
@@ -33,32 +36,73 @@ use super::{
 
 pub const COMPACTION_DELTA_THRESHOLD: usize = 20;
 
-fn current_unix_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
+fn prune_after_checkpoint(
+    provider: &dyn SyncStorageProvider,
+    new_ckpt_id: &str,
+    old_deltas: Vec<RemoteDeltaMeta>,
+    old_checkpoints: Vec<String>,
+) {
+    let new_ckpt_path = format!("checkpoints/{}", new_ckpt_id);
+    let mut to_prune: Vec<String> = old_deltas.into_iter().map(|d| d.path).collect();
+    for cp in old_checkpoints {
+        if cp != new_ckpt_path {
+            to_prune.push(cp);
+        }
+    }
+    if !to_prune.is_empty() {
+        let _ = provider.delete_old_blobs(&to_prune);
+    }
 }
 
-fn current_unix_millis() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-}
+fn download_matching_remote_state(
+    provider: &dyn SyncStorageProvider,
+    manifest: &RemoteVaultManifest,
+    key: &[u8; 32],
+) -> Result<(Option<SyncCheckpointPayload>, Vec<(String, SyncDeltaPayload)>, Vec<String>), SyncError> {
+    let ckpt_payload = if let Some(ref ckpt_id) = manifest.latest_checkpoint_id {
+        let raw_ckpt = provider.download_blob(&format!("checkpoints/{}", ckpt_id))?;
+        Some(open_checkpoint(
+            key,
+            &manifest.vault_id,
+            manifest.key_version,
+            &raw_ckpt,
+        )?)
+    } else {
+        None
+    };
 
-fn generate_uuid_v4() -> String {
-    let mut bytes: [u8; 16] = rand::random();
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0], bytes[1], bytes[2], bytes[3],
-        bytes[4], bytes[5],
-        bytes[6], bytes[7],
-        bytes[8], bytes[9],
-        bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
-    )
+    let mut remote_deltas = provider.list_deltas()?;
+    sort_deltas_deterministically(&mut remote_deltas);
+    let mut delta_payloads: Vec<(String, SyncDeltaPayload)> = Vec::new();
+    let mut applied_delta_names: Vec<String> = Vec::new();
+
+    for delta_meta in &remote_deltas {
+        let raw_delta = provider.download_blob(&delta_meta.path)?;
+        let header = peek_envelope_header(&raw_delta)?;
+        if header.vault_id != manifest.vault_id {
+            continue;
+        }
+        if header.key_version < manifest.key_version {
+            applied_delta_names.push(delta_meta.name.clone());
+            continue;
+        }
+        if header.key_version > manifest.key_version {
+            return Err(SyncError::MasterPasswordChangedRemotely(format!(
+                "Remote delta '{}' uses newer key_version {}",
+                delta_meta.name, header.key_version
+            )));
+        }
+        let opened = open_delta(
+            key,
+            &manifest.vault_id,
+            manifest.key_version,
+            &raw_delta,
+        )?;
+        applied_delta_names.push(delta_meta.name.clone());
+        delta_payloads.push((delta_meta.name.clone(), opened));
+    }
+
+    Ok((ckpt_payload, delta_payloads, applied_delta_names))
 }
 
 struct LocalSnapshotMeta {
@@ -254,17 +298,7 @@ fn run_sync_cycle_inner(
 
         let (ckpt_id, entry_revs, cat_revs, pushed_items) =
             upload_full_checkpoint(db, master_key, provider, &meta, next_seq)?;
-
-        let new_ckpt_path = format!("checkpoints/{}", ckpt_id);
-        let mut to_prune: Vec<String> = old_deltas.into_iter().map(|d| d.path).collect();
-        for cp in old_checkpoints {
-            if cp != new_ckpt_path {
-                to_prune.push(cp);
-            }
-        }
-        if !to_prune.is_empty() {
-            let _ = provider.delete_old_blobs(&to_prune);
-        }
+        prune_after_checkpoint(provider, &ckpt_id, old_deltas, old_checkpoints);
 
         let conn = db
             .lock()
@@ -455,17 +489,7 @@ fn run_sync_cycle_inner(
 
         let (new_ckpt_id, ckpt_entry_revs, ckpt_cat_revs, _) =
             upload_full_checkpoint(db, master_key, provider, &meta, next_ckpt_seq)?;
-
-        let new_ckpt_path = format!("checkpoints/{}", new_ckpt_id);
-        let mut to_delete: Vec<String> = existing_deltas.into_iter().map(|d| d.path).collect();
-        for cp in existing_checkpoints {
-            if cp != new_ckpt_path {
-                to_delete.push(cp);
-            }
-        }
-        if !to_delete.is_empty() {
-            let _ = provider.delete_old_blobs(&to_delete);
-        }
+        prune_after_checkpoint(provider, &new_ckpt_id, existing_deltas, existing_checkpoints);
 
         {
             let conn = db
@@ -553,48 +577,8 @@ fn join_or_replace_remote_vault(
     }
 
     // Download checkpoint & matching deltas before opening write transaction
-    let ckpt_payload = if let Some(ref ckpt_id) = manifest.latest_checkpoint_id {
-        let raw_ckpt = provider.download_blob(&format!("checkpoints/{}", ckpt_id))?;
-        Some(open_checkpoint(
-            &master_key,
-            &manifest.vault_id,
-            manifest.key_version,
-            &raw_ckpt,
-        )?)
-    } else {
-        None
-    };
-
-    let mut remote_deltas = provider.list_deltas()?;
-    sort_deltas_deterministically(&mut remote_deltas);
-    let mut delta_payloads: Vec<(String, SyncDeltaPayload)> = Vec::new();
-    let mut applied_delta_names: Vec<String> = Vec::new();
-
-    for delta_meta in &remote_deltas {
-        let raw_delta = provider.download_blob(&delta_meta.path)?;
-        let header = peek_envelope_header(&raw_delta)?;
-        if header.vault_id != manifest.vault_id {
-            continue;
-        }
-        if header.key_version < manifest.key_version {
-            applied_delta_names.push(delta_meta.name.clone());
-            continue;
-        }
-        if header.key_version > manifest.key_version {
-            return Err(SyncError::MasterPasswordChangedRemotely(format!(
-                "Remote delta '{}' uses newer key_version {}",
-                delta_meta.name, header.key_version
-            )));
-        }
-        let opened = open_delta(
-            &master_key,
-            &manifest.vault_id,
-            manifest.key_version,
-            &raw_delta,
-        )?;
-        applied_delta_names.push(delta_meta.name.clone());
-        delta_payloads.push((delta_meta.name.clone(), opened));
-    }
+    let (ckpt_payload, delta_payloads, applied_delta_names) =
+        download_matching_remote_state(provider, &manifest, &master_key)?;
 
     let effective_config = provider
         .take_updated_config()
@@ -734,48 +718,8 @@ pub fn reauth_remote_key_rotation(
     }
 
     // Download remote checkpoint and deltas encrypted under `new_key`
-    let ckpt_payload = if let Some(ref ckpt_id) = manifest.latest_checkpoint_id {
-        let raw_ckpt = provider.download_blob(&format!("checkpoints/{}", ckpt_id))?;
-        Some(open_checkpoint(
-            &new_key,
-            &manifest.vault_id,
-            manifest.key_version,
-            &raw_ckpt,
-        )?)
-    } else {
-        None
-    };
-
-    let mut remote_deltas = provider.list_deltas()?;
-    sort_deltas_deterministically(&mut remote_deltas);
-    let mut delta_payloads: Vec<(String, SyncDeltaPayload)> = Vec::new();
-    let mut applied_delta_names: Vec<String> = Vec::new();
-
-    for delta_meta in &remote_deltas {
-        let raw_delta = provider.download_blob(&delta_meta.path)?;
-        let header = peek_envelope_header(&raw_delta)?;
-        if header.vault_id != manifest.vault_id {
-            continue;
-        }
-        if header.key_version < manifest.key_version {
-            applied_delta_names.push(delta_meta.name.clone());
-            continue;
-        }
-        if header.key_version > manifest.key_version {
-            return Err(SyncError::MasterPasswordChangedRemotely(format!(
-                "Remote delta '{}' uses newer key_version {}",
-                delta_meta.name, header.key_version
-            )));
-        }
-        let opened = open_delta(
-            &new_key,
-            &manifest.vault_id,
-            manifest.key_version,
-            &raw_delta,
-        )?;
-        applied_delta_names.push(delta_meta.name.clone());
-        delta_payloads.push((delta_meta.name.clone(), opened));
-    }
+    let (ckpt_payload, delta_payloads, applied_delta_names) =
+        download_matching_remote_state(provider, &manifest, &new_key)?;
 
     // Atomically re-encrypt local entries & sync_state config from old_key -> new_key,
     // update vault_meta, revoke old key_slots, and merge remote state.
@@ -811,23 +755,7 @@ pub fn reauth_remote_key_rotation(
             )?;
         }
 
-        let sync_cfg_opt: Option<Option<Vec<u8>>> = tx
-            .query_row(
-                "SELECT encrypted_config FROM sync_state WHERE id = 1",
-                [],
-                |row| row.get(0),
-            )
-            .ok();
-        if let Some(Some(enc_cfg)) = sync_cfg_opt {
-            if !enc_cfg.is_empty() {
-                let plain_cfg = cipher::decrypt(old_key, &enc_cfg)?;
-                let reencrypted_cfg = cipher::encrypt(&new_key, &plain_cfg)?;
-                tx.execute(
-                    "UPDATE sync_state SET encrypted_config = ?1 WHERE id = 1",
-                    params![reencrypted_cfg],
-                )?;
-            }
-        }
+        db::vault::reencrypt_sync_config_in_tx(&tx, old_key, &new_key)?;
 
         let now = current_unix_secs();
         tx.execute(

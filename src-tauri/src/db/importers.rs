@@ -5,12 +5,11 @@
 // ============================================================================
 
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::models::{CustomCategory, CustomField, FieldType, VaultEntry};
-use super::backup::generate_uuid_v4;
+use crate::util::{unix_now_secs as current_unix_timestamp, uuid_v4 as generate_uuid_v4};
 use super::categories::validate_category_name;
 use super::error::DbError;
 
@@ -105,13 +104,6 @@ struct BitwardenCustomField {
     field_type: Option<u8>,
 }
 
-fn current_unix_timestamp() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
-}
-
 fn push_non_empty_field(
     fields: &mut Vec<CustomField>,
     label: &str,
@@ -152,23 +144,7 @@ fn register_folder_category(
 }
 
 fn hostname_from_url(raw_url: &str) -> Option<String> {
-    let without_scheme = raw_url
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(raw_url);
-    let host = without_scheme
-        .split(&['/', '?', '#'][..])
-        .next()
-        .unwrap_or("")
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .trim();
-    if host.is_empty() {
-        None
-    } else {
-        Some(host.to_string())
-    }
+    crate::autofill::parse_url_host_and_scheme(raw_url).map(|parsed| parsed.host)
 }
 
 /// Parses an unencrypted Bitwarden JSON export into categories and VaultEntry items.

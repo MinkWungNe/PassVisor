@@ -4,20 +4,13 @@
 //              AEAD verifier validation for PassVisor local SQLite storage.
 // ============================================================================
 
-use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use zeroize::Zeroizing;
 
 use crate::crypto::{cipher, CryptoError, KdfParams};
+use crate::util::{unix_now_secs as current_unix_timestamp, uuid_v4};
 use super::error::DbError;
 use super::schema::{SCHEMA_VERSION, VERIFIER_TOKEN_V1};
-
-fn current_unix_timestamp() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
-}
 
 /// Checks whether a Master Password has already been set up in the database.
 pub fn is_vault_initialized(conn: &Connection) -> Result<bool, DbError> {
@@ -37,7 +30,7 @@ pub fn initialize_vault(
         return Err(DbError::VaultAlreadyInitialized);
     }
 
-    let vault_id = super::backup::generate_uuid_v4();
+    let vault_id = uuid_v4();
     let verifier = cipher::encrypt(master_key, VERIFIER_TOKEN_V1)?;
     let now = current_unix_timestamp();
     conn.execute(
@@ -125,8 +118,9 @@ pub fn get_vault_key_version(conn: &Connection) -> Result<i64, DbError> {
 
 /// Retrieves the 16-byte KDF salt from vault metadata.
 pub fn get_vault_salt(conn: &Connection) -> Result<[u8; 16], DbError> {
-    let mut stmt = conn.prepare("SELECT salt FROM vault_meta WHERE id = 1")?;
-    let salt_vec: Option<Vec<u8>> = stmt.query_row([], |row| row.get(0)).optional()?;
+    let salt_vec: Option<Vec<u8>> = conn
+        .query_row("SELECT salt FROM vault_meta WHERE id = 1", [], |row| row.get(0))
+        .optional()?;
 
     match salt_vec {
         Some(bytes) if bytes.len() == 16 => {
@@ -141,17 +135,18 @@ pub fn get_vault_salt(conn: &Connection) -> Result<[u8; 16], DbError> {
 
 /// Retrieves the Argon2id KDF parameters stored with this vault.
 pub fn get_vault_kdf_params(conn: &Connection) -> Result<KdfParams, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT kdf_memory, kdf_iterations, kdf_parallelism FROM vault_meta WHERE id = 1",
-    )?;
-    let params_opt = stmt
-        .query_row([], |row| {
-            Ok(KdfParams {
-                memory_kib: row.get(0)?,
-                iterations: row.get(1)?,
-                parallelism: row.get(2)?,
-            })
-        })
+    let params_opt = conn
+        .query_row(
+            "SELECT kdf_memory, kdf_iterations, kdf_parallelism FROM vault_meta WHERE id = 1",
+            [],
+            |row| {
+                Ok(KdfParams {
+                    memory_kib: row.get(0)?,
+                    iterations: row.get(1)?,
+                    parallelism: row.get(2)?,
+                })
+            },
+        )
         .optional()?;
 
     match params_opt {
@@ -162,8 +157,9 @@ pub fn get_vault_kdf_params(conn: &Connection) -> Result<KdfParams, DbError> {
 
 /// Validates a candidate master key by decrypting the stored verifier envelope.
 pub fn verify_master_key(conn: &Connection, candidate_key: &[u8; 32]) -> Result<bool, DbError> {
-    let mut stmt = conn.prepare("SELECT verifier FROM vault_meta WHERE id = 1")?;
-    let verifier_opt: Option<Vec<u8>> = stmt.query_row([], |row| row.get(0)).optional()?;
+    let verifier_opt: Option<Vec<u8>> = conn
+        .query_row("SELECT verifier FROM vault_meta WHERE id = 1", [], |row| row.get(0))
+        .optional()?;
 
     let verifier_bytes = match verifier_opt {
         Some(v) => v,
@@ -242,6 +238,18 @@ pub fn rotate_master_key(
     )?;
 
     // Re-encrypt stored BYOS sync credentials atomically so sync survives password rotation
+    reencrypt_sync_config_in_tx(&tx, old_key, new_key)?;
+
+    tx.commit()?;
+    Ok(())
+}
+
+/// Re-encrypts `sync_state.encrypted_config` from `old_key` to `new_key` inside an active transaction.
+pub(crate) fn reencrypt_sync_config_in_tx(
+    tx: &Transaction<'_>,
+    old_key: &[u8; 32],
+    new_key: &[u8; 32],
+) -> Result<(), DbError> {
     let sync_cfg_opt: Option<Option<Vec<u8>>> = tx
         .query_row(
             "SELECT encrypted_config FROM sync_state WHERE id = 1",
@@ -259,7 +267,5 @@ pub fn rotate_master_key(
             )?;
         }
     }
-
-    tx.commit()?;
     Ok(())
 }

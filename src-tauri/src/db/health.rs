@@ -5,7 +5,7 @@
 // ============================================================================
 
 use std::collections::{BTreeMap, HashMap};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ use crate::crypto::{
     EphemeralReuseHasher, WEAK_PASSWORD_ENTROPY_THRESHOLD,
 };
 use crate::models::{FieldType, VaultItemPayload};
+use crate::util::unix_now_secs as current_unix_timestamp;
 use super::error::DbError;
 
 pub const STALE_PASSWORD_THRESHOLD_SECS: i64 = 180 * 24 * 60 * 60;
@@ -72,13 +73,6 @@ struct BreachCandidate {
     #[zeroize(skip)]
     field_label: String,
     suffix35: String,
-}
-
-fn current_unix_timestamp() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
 }
 
 fn base_health_item(

@@ -5,8 +5,8 @@
 //              AndroidKeyStore AES-256-GCM + BiometricPrompt CryptoObject.
 // ============================================================================
 
-use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
-use jni::{JNIEnv, JavaVM};
+use jni::objects::{JByteArray, JClass, JObject, JValue};
+use jni::JNIEnv;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
@@ -29,77 +29,33 @@ fn with_android_bridge<F, T>(f: F) -> Result<T, BiometricError>
 where
     F: FnOnce(&mut JNIEnv<'_>, &JObject<'_>, &JClass<'_>) -> Result<T, BiometricError>,
 {
-    let android_ctx = ndk_context::android_context();
-    let vm_ptr = android_ctx.vm();
-    let ctx_ptr = android_ctx.context();
-    if vm_ptr.is_null() || ctx_ptr.is_null() {
-        return Err(BiometricError::Unavailable(
-            "Android runtime context is not initialized".to_string(),
-        ));
+    let mut inner_err: Option<BiometricError> = None;
+    let res = crate::android_jni::with_android_class(MANAGER_CLASS, |env, ctx, cls| {
+        f(env, ctx, cls).map_err(|e| {
+            inner_err = Some(e);
+            String::new()
+        })
+    });
+    match res {
+        Ok(v) => Ok(v),
+        Err(_) if inner_err.is_some() => Err(inner_err.unwrap()),
+        Err(msg) if msg.contains("context is not initialized") => {
+            Err(BiometricError::Unavailable(msg))
+        }
+        Err(msg) => Err(BiometricError::Failed(msg)),
     }
-
-    let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }
-        .map_err(|e| BiometricError::Failed(format!("Failed to access JavaVM: {}", e)))?;
-    let mut env = vm
-        .attach_current_thread()
-        .map_err(|e| BiometricError::Failed(format!("Failed to attach JNI thread: {}", e)))?;
-
-    let context_obj = unsafe { JObject::from_raw(ctx_ptr.cast()) };
-    // Never leak/destroy the global context jobject wrapped via from_raw; clone a local ref or pass carefully.
-    let local_context = env
-        .new_local_ref(&context_obj)
-        .map_err(|e| BiometricError::Failed(format!("Failed to retain Android context: {}", e)))?;
-    std::mem::forget(context_obj);
-
-    let class_loader = env
-        .call_method(&local_context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
-        .and_then(|v| v.l())
-        .map_err(|e| BiometricError::Failed(format!("Failed to obtain ClassLoader: {}", e)))?;
-
-    let class_name = env
-        .new_string(MANAGER_CLASS)
-        .map_err(|e| BiometricError::Failed(format!("Failed to allocate class name: {}", e)))?;
-
-    let loaded_cls_obj = env
-        .call_method(
-            &class_loader,
-            "loadClass",
-            "(Ljava/lang/String;)Ljava/lang/Class;",
-            &[JValue::Object(&class_name)],
-        )
-        .and_then(|v| v.l())
-        .map_err(|e| BiometricError::Failed(format!("Failed to load {}: {}", MANAGER_CLASS, e)))?;
-
-    let manager_class = JClass::from(loaded_cls_obj);
-    f(&mut env, &local_context, &manager_class)
 }
 
 fn read_biometric_result(
     env: &mut JNIEnv<'_>,
     result_obj: JObject<'_>,
 ) -> Result<(String, Option<Vec<u8>>, Option<String>), BiometricError> {
-    let status_obj = env
-        .call_method(&result_obj, "getStatus", "()Ljava/lang/String;", &[])
-        .and_then(|v| v.l())
-        .map_err(|e| BiometricError::Failed(format!("Failed to read status: {}", e)))?;
-    let status: String = env
-        .get_string(&JString::from(status_obj))
-        .map_err(|e| BiometricError::Failed(format!("Failed to decode status string: {}", e)))?
-        .into();
-
-    let err_obj = env
-        .call_method(&result_obj, "getErrorMessage", "()Ljava/lang/String;", &[])
-        .and_then(|v| v.l())
-        .map_err(|e| BiometricError::Failed(format!("Failed to read errorMessage: {}", e)))?;
-    let error_msg = if err_obj.is_null() {
-        None
-    } else {
-        Some(
-            env.get_string(&JString::from(err_obj))
-                .map_err(|e| BiometricError::Failed(format!("Failed to decode errorMessage: {}", e)))?
-                .into(),
-        )
-    };
+    let status = crate::android_jni::call_opt_string_getter(env, &result_obj, "getStatus")
+        .map_err(BiometricError::Failed)?
+        .unwrap_or_default();
+    let error_msg =
+        crate::android_jni::call_opt_string_getter(env, &result_obj, "getErrorMessage")
+            .map_err(BiometricError::Failed)?;
 
     let data_obj = env
         .call_method(&result_obj, "getData", "()[B", &[])

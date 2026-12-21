@@ -57,7 +57,7 @@ pub fn get_or_create_local_device_id(conn: &Connection) -> Result<String, DbErro
         }
     }
 
-    let device_id = super::backup::generate_uuid_v4();
+    let device_id = crate::util::uuid_v4();
     conn.execute(
         "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",

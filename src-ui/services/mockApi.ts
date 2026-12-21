@@ -387,10 +387,6 @@ class MockVaultService {
     this.persist();
   }
 
-  async deleteEntry(id: string): Promise<boolean> {
-    return this.purgeEntry(id);
-  }
-
   async softDeleteEntry(id: string): Promise<boolean> {
     const entry = this.entries.find((e) => e.id === id && e.deleted_at == null);
     if (!entry) return false;

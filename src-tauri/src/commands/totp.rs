@@ -113,106 +113,45 @@ pub struct QrScanResponse {
 
 #[cfg(target_os = "android")]
 fn call_android_qr_scanner(title: Option<String>, hint: Option<String>) -> QrScanResponse {
-    use jni::objects::{JClass, JObject, JString, JValue};
-    use jni::JavaVM;
+    use jni::objects::{JObject, JValue};
 
-    let run = || -> Result<QrScanResponse, String> {
-        let android_ctx = ndk_context::android_context();
-        let vm_ptr = android_ctx.vm();
-        let ctx_ptr = android_ctx.context();
-        if vm_ptr.is_null() || ctx_ptr.is_null() {
-            return Err("Android runtime context unavailable".to_string());
-        }
+    let run = crate::android_jni::with_android_class(
+        "com.minkwungne.passvisor.QrScannerManager",
+        |env, _, manager_cls| {
+            let j_title: JObject<'_> = match title.as_deref().filter(|s| !s.trim().is_empty()) {
+                Some(s) => env.new_string(s).map_err(|e| e.to_string())?.into(),
+                None => JObject::null(),
+            };
+            let j_hint: JObject<'_> = match hint.as_deref().filter(|s| !s.trim().is_empty()) {
+                Some(s) => env.new_string(s).map_err(|e| e.to_string())?.into(),
+                None => JObject::null(),
+            };
 
-        let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.map_err(|e| e.to_string())?;
-        let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+            let res_obj = env
+                .call_static_method(
+                    manager_cls,
+                    "scanQrCode",
+                    "(Ljava/lang/String;Ljava/lang/String;)Lcom/minkwungne/passvisor/QrScanResult;",
+                    &[JValue::Object(&j_title), JValue::Object(&j_hint)],
+                )
+                .and_then(|v| v.l())
+                .map_err(|e| e.to_string())?;
 
-        let context_obj = unsafe { JObject::from_raw(ctx_ptr.cast()) };
-        let local_context = env.new_local_ref(&context_obj).map_err(|e| e.to_string())?;
-        std::mem::forget(context_obj);
+            let status = crate::android_jni::call_opt_string_getter(env, &res_obj, "getStatus")?
+                .unwrap_or_default();
+            let content = crate::android_jni::call_opt_string_getter(env, &res_obj, "getContent")?;
+            let error_message =
+                crate::android_jni::call_opt_string_getter(env, &res_obj, "getErrorMessage")?;
 
-        let class_loader = env
-            .call_method(&local_context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
-            .and_then(|v| v.l())
-            .map_err(|e| e.to_string())?;
-        let class_name = env
-            .new_string("com.minkwungne.passvisor.QrScannerManager")
-            .map_err(|e| e.to_string())?;
-        let cls_obj = env
-            .call_method(
-                &class_loader,
-                "loadClass",
-                "(Ljava/lang/String;)Ljava/lang/Class;",
-                &[JValue::Object(&class_name)],
-            )
-            .and_then(|v| v.l())
-            .map_err(|e| e.to_string())?;
-        let manager_cls = JClass::from(cls_obj);
+            Ok(QrScanResponse {
+                status,
+                content,
+                error_message,
+            })
+        },
+    );
 
-        let j_title: JObject<'_> = match title.as_deref().filter(|s| !s.trim().is_empty()) {
-            Some(s) => env.new_string(s).map_err(|e| e.to_string())?.into(),
-            None => JObject::null(),
-        };
-        let j_hint: JObject<'_> = match hint.as_deref().filter(|s| !s.trim().is_empty()) {
-            Some(s) => env.new_string(s).map_err(|e| e.to_string())?.into(),
-            None => JObject::null(),
-        };
-
-        let res_obj = env
-            .call_static_method(
-                &manager_cls,
-                "scanQrCode",
-                "(Ljava/lang/String;Ljava/lang/String;)Lcom/minkwungne/passvisor/QrScanResult;",
-                &[JValue::Object(&j_title), JValue::Object(&j_hint)],
-            )
-            .and_then(|v| v.l())
-            .map_err(|e| e.to_string())?;
-
-        let status_obj = env
-            .call_method(&res_obj, "getStatus", "()Ljava/lang/String;", &[])
-            .and_then(|v| v.l())
-            .map_err(|e| e.to_string())?;
-        let status: String = env
-            .get_string(&JString::from(status_obj))
-            .map_err(|e| e.to_string())?
-            .into();
-
-        let content_obj = env
-            .call_method(&res_obj, "getContent", "()Ljava/lang/String;", &[])
-            .and_then(|v| v.l())
-            .map_err(|e| e.to_string())?;
-        let content: Option<String> = if content_obj.is_null() {
-            None
-        } else {
-            Some(
-                env.get_string(&JString::from(content_obj))
-                    .map_err(|e| e.to_string())?
-                    .into(),
-            )
-        };
-
-        let err_obj = env
-            .call_method(&res_obj, "getErrorMessage", "()Ljava/lang/String;", &[])
-            .and_then(|v| v.l())
-            .map_err(|e| e.to_string())?;
-        let error_message: Option<String> = if err_obj.is_null() {
-            None
-        } else {
-            Some(
-                env.get_string(&JString::from(err_obj))
-                    .map_err(|e| e.to_string())?
-                    .into(),
-            )
-        };
-
-        Ok(QrScanResponse {
-            status,
-            content,
-            error_message,
-        })
-    };
-
-    run().unwrap_or_else(|err| QrScanResponse {
+    run.unwrap_or_else(|err| QrScanResponse {
         status: "ERROR".to_string(),
         content: None,
         error_message: Some(err),

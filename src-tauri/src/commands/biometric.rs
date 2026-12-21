@@ -24,6 +24,20 @@ pub struct BiometricStatus {
     pub reason: Option<String>,
 }
 
+/// Reads active OS biometric key metadata before a rotation/replace wipes `key_slots`.
+pub(crate) fn read_os_bio_cleanup_info(
+    conn: &rusqlite::Connection,
+    backend: &dyn BiometricBackend,
+) -> Option<(BiometricContext, String)> {
+    let slot_meta = db::get_valid_key_slot(conn, backend.slot_type())
+        .ok()
+        .flatten()
+        .map(|s| s.metadata)?;
+    let vault_id = db::get_vault_id(conn).ok()?;
+    let device_id = db::get_or_create_local_device_id(conn).ok()?;
+    Some((build_context(vault_id, device_id, None, None, None, None), slot_meta))
+}
+
 fn build_context(
     vault_id: String,
     device_id: String,

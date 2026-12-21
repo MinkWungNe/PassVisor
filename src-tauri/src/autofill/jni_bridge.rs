@@ -6,7 +6,7 @@
 
 use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jstring};
-use jni::{JNIEnv, JavaVM};
+use jni::JNIEnv;
 use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -77,37 +77,7 @@ fn with_settings_helper<F, T>(f: F) -> Result<T, String>
 where
     F: FnOnce(&mut JNIEnv<'_>, &JObject<'_>, &JClass<'_>) -> Result<T, String>,
 {
-    let android_ctx = ndk_context::android_context();
-    let vm_ptr = android_ctx.vm();
-    let ctx_ptr = android_ctx.context();
-    if vm_ptr.is_null() || ctx_ptr.is_null() {
-        return Err("Android runtime context unavailable".to_string());
-    }
-
-    let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.map_err(|e| e.to_string())?;
-    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
-
-    let context_obj = unsafe { JObject::from_raw(ctx_ptr.cast()) };
-    let local_context = env.new_local_ref(&context_obj).map_err(|e| e.to_string())?;
-    std::mem::forget(context_obj);
-
-    let class_loader = env
-        .call_method(&local_context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
-        .and_then(|v| v.l())
-        .map_err(|e| e.to_string())?;
-    let class_name = env.new_string(SETTINGS_HELPER_CLASS).map_err(|e| e.to_string())?;
-    let loaded_cls_obj = env
-        .call_method(
-            &class_loader,
-            "loadClass",
-            "(Ljava/lang/String;)Ljava/lang/Class;",
-            &[JValue::Object(&class_name)],
-        )
-        .and_then(|v| v.l())
-        .map_err(|e| e.to_string())?;
-
-    let helper_class = JClass::from(loaded_cls_obj);
-    f(&mut env, &local_context, &helper_class)
+    crate::android_jni::with_android_class(SETTINGS_HELPER_CLASS, f)
 }
 
 pub fn is_android_autofill_enabled() -> bool {

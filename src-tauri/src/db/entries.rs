@@ -5,7 +5,6 @@
 // ============================================================================
 
 use std::collections::HashSet;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -16,7 +15,7 @@ use crate::models::{
     CustomField, FieldType, PasswordHistoryItem, VaultEntry, VaultEntryHeader, VaultItemPayload,
     PAYLOAD_VERSION_V1,
 };
-use super::backup::generate_uuid_v4;
+use crate::util::{unix_now_secs as current_unix_timestamp, uuid_v4 as generate_uuid_v4};
 use super::error::DbError;
 use super::settings::get_or_create_local_device_id;
 
@@ -415,8 +414,7 @@ pub fn restore_entry(conn: &Connection, id: &str) -> Result<bool, DbError> {
     Ok(rows_affected > 0)
 }
 
-/// Permanently scrubs all entries currently in Trash into purged sync tombstones.
-pub fn empty_trash(conn: &Connection) -> Result<usize, DbError> {
+fn purge_trash_before(conn: &Connection, cutoff: Option<i64>) -> Result<usize, DbError> {
     let now = current_unix_timestamp();
     let device_id = get_or_create_local_device_id(conn)?;
     let rows_affected = conn.execute(
@@ -429,31 +427,21 @@ pub fn empty_trash(conn: &Connection) -> Result<usize, DbError> {
              revision = revision + 1,
              updated_by = ?2,
              sync_dirty = 1
-         WHERE deleted_at IS NOT NULL AND purged_at IS NULL",
-        params![now, device_id],
+         WHERE deleted_at IS NOT NULL AND purged_at IS NULL AND (?3 IS NULL OR deleted_at <= ?3)",
+        params![now, device_id, cutoff],
     )?;
     Ok(rows_affected)
 }
 
+/// Permanently scrubs all entries currently in Trash into purged sync tombstones.
+pub fn empty_trash(conn: &Connection) -> Result<usize, DbError> {
+    purge_trash_before(conn, None)
+}
+
 /// Automatically scrubs trashed entries older than `retention_secs` into purged sync tombstones.
 pub fn auto_purge_expired_trash(conn: &Connection, retention_secs: i64) -> Result<usize, DbError> {
-    let now = current_unix_timestamp();
-    let cutoff = now.saturating_sub(retention_secs.max(0));
-    let device_id = get_or_create_local_device_id(conn)?;
-    let rows_affected = conn.execute(
-        "UPDATE entries
-         SET title = '',
-             is_favorite = 0,
-             encrypted_data = X'',
-             purged_at = ?1,
-             updated_at = ?1,
-             revision = revision + 1,
-             updated_by = ?2,
-             sync_dirty = 1
-         WHERE deleted_at IS NOT NULL AND purged_at IS NULL AND deleted_at <= ?3",
-        params![now, device_id, cutoff],
-    )?;
-    Ok(rows_affected)
+    let cutoff = current_unix_timestamp().saturating_sub(retention_secs.max(0));
+    purge_trash_before(conn, Some(cutoff))
 }
 
 /// Permanently scrubs an entry's title and encrypted payload while preserving a purged tombstone
@@ -476,11 +464,6 @@ pub fn purge_entry(conn: &Connection, id: &str) -> Result<bool, DbError> {
         params![now, device_id, id],
     )?;
     Ok(rows_affected > 0)
-}
-
-/// Permanently removes/scrubs an entry by its ID (delegates to scrubbed tombstone purge).
-pub fn delete_entry(conn: &Connection, id: &str) -> Result<bool, DbError> {
-    purge_entry(conn, id)
 }
 
 /// Toggles the favorite status of an active vault entry and records sync metadata.
@@ -590,13 +573,6 @@ pub struct TotpItemSummary {
     pub period: u64,
     pub remaining_seconds: u64,
     pub is_invalid: bool,
-}
-
-fn current_unix_timestamp() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
 }
 
 fn extract_account_hint(payload: &VaultItemPayload, is_standalone: bool) -> Option<String> {

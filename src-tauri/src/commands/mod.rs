@@ -36,7 +36,7 @@ pub use categories::{
     exec_list_categories, list_categories,
 };
 pub use entries::{
-    create_entry, delete_entry, empty_trash, exec_create_entry, exec_delete_entry,
+    create_entry, empty_trash, exec_create_entry,
     exec_empty_trash, exec_get_entry, exec_list_entry_headers, exec_list_trashed_entries,
     exec_purge_entry, exec_restore_entry, exec_search_entry_headers, exec_soft_delete_entry,
     exec_toggle_favorite, exec_update_entry, get_entry, list_entry_headers, list_trashed_entries,
@@ -203,8 +203,8 @@ mod tests {
             assert_eq!(search_res.len(), 1);
             assert_eq!(search_res[0].id, "cmd-1");
 
-            // Delete entry
-            let deleted = exec_delete_entry(&state, "cmd-1".to_string()).await.unwrap();
+            // Purge entry
+            let deleted = exec_purge_entry(&state, "cmd-1".to_string()).await.unwrap();
             assert!(deleted);
 
             let headers_after = exec_list_entry_headers(&state).await.unwrap();

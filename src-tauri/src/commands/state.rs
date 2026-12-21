@@ -86,27 +86,19 @@ impl VaultSession {
     }
 }
 
-/// RAII guard releasing the in-flight KDF lock when key derivation finishes or errors.
-pub struct KdfFlightGuard<'a> {
+/// Unified RAII guard releasing an atomic in-flight lock on drop.
+pub struct FlightGuard<'a> {
     flag: &'a AtomicBool,
 }
 
-impl Drop for KdfFlightGuard<'_> {
+impl Drop for FlightGuard<'_> {
     fn drop(&mut self) {
         self.flag.store(false, Ordering::Release);
     }
 }
 
-/// RAII guard releasing the in-flight sync lock when a sync operation completes or errors.
-pub struct SyncFlightGuard<'a> {
-    flag: &'a AtomicBool,
-}
-
-impl Drop for SyncFlightGuard<'_> {
-    fn drop(&mut self) {
-        self.flag.store(false, Ordering::Release);
-    }
-}
+pub type KdfFlightGuard<'a> = FlightGuard<'a>;
+pub type SyncFlightGuard<'a> = FlightGuard<'a>;
 
 /// Shared application state managed by Tauri across IPC threads.
 pub struct AppState {
@@ -181,7 +173,7 @@ impl AppState {
     pub fn acquire_kdf_guard(&self) -> Result<KdfFlightGuard<'_>, CommandError> {
         self.kdf_in_flight
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map(|_| KdfFlightGuard {
+            .map(|_| FlightGuard {
                 flag: &self.kdf_in_flight,
             })
             .map_err(|_| CommandError::OperationInProgress)
@@ -191,7 +183,7 @@ impl AppState {
     pub fn acquire_sync_guard(&self) -> Result<SyncFlightGuard<'_>, CommandError> {
         self.sync_in_flight
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map(|_| SyncFlightGuard {
+            .map(|_| FlightGuard {
                 flag: &self.sync_in_flight,
             })
             .map_err(|_| CommandError::SyncInProgress)

@@ -274,8 +274,8 @@ pub async fn reset_activity(state: State<'_, AppState>) -> Result<(), CommandErr
 // - Returns the configured inactivity auto-lock timeout in seconds.
 // ----------------------------------------------------------------------------
 pub async fn exec_get_auto_lock_timeout(state: &AppState) -> Result<u64, CommandError> {
-    let _key = state.get_active_session_key()?;
-    let session = state.write_session()?;
+    let mut session = state.write_session()?;
+    let _key = session.get_key_if_active()?;
     Ok(session.auto_lock_secs())
 }
 
@@ -383,22 +383,13 @@ pub async fn exec_change_master_password(
 
     let _still_unlocked = state.get_active_session_key()?;
 
-    let (vault_id, device_id, bio_slot_meta) = {
+    let bio_backend = crate::biometric::default_backend();
+    let old_bio_cleanup = {
         let conn = state
             .db
             .lock()
             .map_err(|e| CommandError::InternalError(e.to_string()))?;
-        let bio_backend = crate::biometric::default_backend();
-        let meta = db::get_valid_key_slot(&conn, bio_backend.slot_type())
-            .ok()
-            .flatten()
-            .map(|s| s.metadata)
-            .unwrap_or_else(|| "{}".to_string());
-        (
-            db::get_vault_id(&conn)?,
-            db::get_or_create_local_device_id(&conn)?,
-            meta,
-        )
+        super::biometric::read_os_bio_cleanup_info(&conn, bio_backend.as_ref())
     };
 
     let db = Arc::clone(&state.db);
@@ -419,18 +410,9 @@ pub async fn exec_change_master_password(
     .map_err(|e| CommandError::InternalError(e.to_string()))??;
 
     // Best-effort cleanup of any OS-managed hardware biometric key after rotation revokes key_slots
-    let bio_backend = crate::biometric::default_backend();
-    let _ = bio_backend.delete_os_key(
-        &crate::biometric::BiometricContext {
-            vault_id,
-            device_id,
-            prompt_title: String::new(),
-            prompt_subtitle: String::new(),
-            prompt_cancel: String::new(),
-            window_handle: None,
-        },
-        &bio_slot_meta,
-    );
+    if let Some((ctx, meta)) = old_bio_cleanup {
+        let _ = bio_backend.delete_os_key(&ctx, &meta);
+    }
 
     let mut session = state.write_session()?;
     session.unlock(new_key);

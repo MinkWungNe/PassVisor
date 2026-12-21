@@ -5,13 +5,14 @@
 //              Google Account Picker via Play Services AuthorizationClient JNI).
 // ============================================================================
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use rand::RngCore;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+use crate::util::unix_now_secs as current_unix_secs;
 use super::encoding::{base64url_encode, url_decode, url_encode};
 use super::SyncError;
 
@@ -71,13 +72,6 @@ struct DriveAboutResponse {
 struct DriveUser {
     #[serde(rename = "emailAddress")]
     email_address: Option<String>,
-}
-
-fn current_unix_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
 }
 
 pub fn resolve_client_credentials(
@@ -658,123 +652,56 @@ fn call_android_drive_auth(
     clear_old_token: Option<&str>,
     account_email: Option<&str>,
 ) -> Result<Zeroizing<String>, SyncError> {
-    use jni::objects::{JClass, JObject, JString, JValue};
-    use jni::JavaVM;
+    use jni::objects::{JObject, JValue};
 
-    let android_ctx = ndk_context::android_context();
-    let vm_ptr = android_ctx.vm();
-    let ctx_ptr = android_ctx.context();
-    if vm_ptr.is_null() || ctx_ptr.is_null() {
-        return Err(SyncError::Provider(
-            "Android runtime context unavailable".to_string(),
-        ));
-    }
+    let (status, error_msg, access_token) = crate::android_jni::with_android_class(
+        "com.minkwungne.passvisor.GoogleDriveAuthManager",
+        |env, local_context, manager_cls| {
+            let j_clear = match clear_old_token.filter(|s| !s.is_empty()) {
+                Some(t) => env.new_string(t).map_err(|e| e.to_string())?.into(),
+                None => JObject::null(),
+            };
+            let j_email = match account_email.filter(|s| !s.is_empty()) {
+                Some(em) => env.new_string(em).map_err(|e| e.to_string())?.into(),
+                None => JObject::null(),
+            };
+            let web_client_id = DEFAULT_GDRIVE_WEB_CLIENT_ID.trim();
+            let j_web_client_id = if web_client_id.is_empty() {
+                JObject::null()
+            } else {
+                env.new_string(web_client_id)
+                    .map_err(|e| e.to_string())?
+                    .into()
+            };
 
-    let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }
-        .map_err(|e| SyncError::Provider(format!("JavaVM error: {}", e)))?;
-    let mut env = vm
-        .attach_current_thread()
-        .map_err(|e| SyncError::Provider(format!("JNI attach error: {}", e)))?;
+            let result_obj = env
+                .call_static_method(
+                    manager_cls,
+                    "authorize",
+                    "(Landroid/content/Context;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcom/minkwungne/passvisor/GoogleAuthResult;",
+                    &[
+                        JValue::Object(local_context),
+                        JValue::Bool(if interactive { 1 } else { 0 }),
+                        JValue::Object(&j_clear),
+                        JValue::Object(&j_email),
+                        JValue::Object(&j_web_client_id),
+                    ],
+                )
+                .and_then(|v| v.l())
+                .map_err(|e| format!("GoogleDriveAuthManager.authorize failed: {}", e))?;
 
-    let context_obj = unsafe { JObject::from_raw(ctx_ptr.cast()) };
-    let local_context = env
-        .new_local_ref(&context_obj)
-        .map_err(|e| SyncError::Provider(format!("Context ref error: {}", e)))?;
-    std::mem::forget(context_obj);
+            let status = crate::android_jni::call_opt_string_getter(env, &result_obj, "getStatus")?
+                .unwrap_or_default();
+            let error_msg =
+                crate::android_jni::call_opt_string_getter(env, &result_obj, "getErrorMessage")?;
+            let access_token =
+                crate::android_jni::call_opt_string_getter(env, &result_obj, "getAccessToken")?
+                    .map(Zeroizing::new);
 
-    let class_loader = env
-        .call_method(&local_context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
-        .and_then(|v| v.l())
-        .map_err(|e| SyncError::Provider(format!("ClassLoader error: {}", e)))?;
-    let manager_name = env
-        .new_string("com.minkwungne.passvisor.GoogleDriveAuthManager")
-        .map_err(|e| SyncError::Provider(e.to_string()))?;
-    let cls_obj = env
-        .call_method(
-            &class_loader,
-            "loadClass",
-            "(Ljava/lang/String;)Ljava/lang/Class;",
-            &[JValue::Object(&manager_name)],
-        )
-        .and_then(|v| v.l())
-        .map_err(|e| SyncError::Provider(format!("Failed to load GoogleDriveAuthManager: {}", e)))?;
-    let manager_cls = JClass::from(cls_obj);
-
-    let j_clear = match clear_old_token.filter(|s| !s.is_empty()) {
-        Some(t) => env
-            .new_string(t)
-            .map_err(|e| SyncError::Provider(e.to_string()))?
-            .into(),
-        None => JObject::null(),
-    };
-    let j_email = match account_email.filter(|s| !s.is_empty()) {
-        Some(em) => env
-            .new_string(em)
-            .map_err(|e| SyncError::Provider(e.to_string()))?
-            .into(),
-        None => JObject::null(),
-    };
-    let web_client_id = DEFAULT_GDRIVE_WEB_CLIENT_ID.trim();
-    let j_web_client_id = if web_client_id.is_empty() {
-        JObject::null()
-    } else {
-        env.new_string(web_client_id)
-            .map_err(|e| SyncError::Provider(e.to_string()))?
-            .into()
-    };
-
-    let result_obj = env
-        .call_static_method(
-            &manager_cls,
-            "authorize",
-            "(Landroid/content/Context;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcom/minkwungne/passvisor/GoogleAuthResult;",
-            &[
-                JValue::Object(&local_context),
-                JValue::Bool(if interactive { 1 } else { 0 }),
-                JValue::Object(&j_clear),
-                JValue::Object(&j_email),
-                JValue::Object(&j_web_client_id),
-            ],
-        )
-        .and_then(|v| v.l())
-        .map_err(|e| SyncError::Provider(format!("GoogleDriveAuthManager.authorize failed: {}", e)))?;
-
-    let status_obj = env
-        .call_method(&result_obj, "getStatus", "()Ljava/lang/String;", &[])
-        .and_then(|v| v.l())
-        .map_err(|e| SyncError::Provider(format!("Failed to read auth status: {}", e)))?;
-    let status: String = env
-        .get_string(&JString::from(status_obj))
-        .map_err(|e| SyncError::Provider(format!("Failed to decode auth status: {}", e)))?
-        .into();
-
-    let err_obj = env
-        .call_method(&result_obj, "getErrorMessage", "()Ljava/lang/String;", &[])
-        .and_then(|v| v.l())
-        .map_err(|e| SyncError::Provider(format!("Failed to read auth error: {}", e)))?;
-    let error_msg: Option<String> = if err_obj.is_null() {
-        None
-    } else {
-        Some(
-            env.get_string(&JString::from(err_obj))
-                .map_err(|e| SyncError::Provider(format!("Failed to decode auth error: {}", e)))?
-                .into(),
-        )
-    };
-
-    let token_obj = env
-        .call_method(&result_obj, "getAccessToken", "()Ljava/lang/String;", &[])
-        .and_then(|v| v.l())
-        .map_err(|e| SyncError::Provider(format!("Failed to read accessToken: {}", e)))?;
-    let access_token: Option<Zeroizing<String>> = if token_obj.is_null() {
-        None
-    } else {
-        let s: String = env
-            .get_string(&JString::from(token_obj))
-            .map_err(|e| SyncError::Provider(format!("Failed to decode accessToken: {}", e)))?
-            .into();
-        Some(Zeroizing::new(s))
-    };
+            Ok((status, error_msg, access_token))
+        },
+    )
+    .map_err(SyncError::Provider)?;
 
     match status.as_str() {
         "OK" => access_token
@@ -792,68 +719,25 @@ fn call_android_drive_auth(
 
 #[cfg(target_os = "android")]
 pub fn clear_android_cached_token(token: &str) {
-    use jni::objects::{JClass, JObject, JValue};
-    use jni::JavaVM;
+    use jni::objects::{JObject, JValue};
 
     let clean = token.trim();
     if clean.is_empty() {
         return;
     }
 
-    let android_ctx = ndk_context::android_context();
-    let vm_ptr = android_ctx.vm();
-    let ctx_ptr = android_ctx.context();
-    if vm_ptr.is_null() || ctx_ptr.is_null() {
-        return;
-    }
-
-    let Ok(vm) = (unsafe { JavaVM::from_raw(vm_ptr.cast()) }) else {
-        return;
-    };
-    let Ok(mut env) = vm.attach_current_thread() else {
-        return;
-    };
-
-    let context_obj = unsafe { JObject::from_raw(ctx_ptr.cast()) };
-    let local_context = env.new_local_ref(&context_obj);
-    std::mem::forget(context_obj);
-    let Ok(local_context) = local_context else {
-        return;
-    };
-
-    let Ok(class_loader_val) =
-        env.call_method(&local_context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
-    else {
-        return;
-    };
-    let Ok(class_loader) = class_loader_val.l() else {
-        return;
-    };
-    let Ok(manager_name) = env.new_string("com.minkwungne.passvisor.GoogleDriveAuthManager") else {
-        return;
-    };
-    let Ok(cls_val) = env.call_method(
-        &class_loader,
-        "loadClass",
-        "(Ljava/lang/String;)Ljava/lang/Class;",
-        &[JValue::Object(&manager_name)],
-    ) else {
-        return;
-    };
-    let Ok(cls_obj) = cls_val.l() else {
-        return;
-    };
-    let manager_cls = JClass::from(cls_obj);
-
-    let Ok(j_token) = env.new_string(clean) else {
-        return;
-    };
-    let j_token_obj: JObject = j_token.into();
-    let _ = env.call_static_method(
-        &manager_cls,
-        "clearCachedToken",
-        "(Landroid/content/Context;Ljava/lang/String;)V",
-        &[JValue::Object(&local_context), JValue::Object(&j_token_obj)],
+    let _ = crate::android_jni::with_android_class(
+        "com.minkwungne.passvisor.GoogleDriveAuthManager",
+        |env, local_context, manager_cls| {
+            let j_token: JObject = env.new_string(clean).map_err(|e| e.to_string())?.into();
+            let _ = env.call_static_method(
+                manager_cls,
+                "clearCachedToken",
+                "(Landroid/content/Context;Ljava/lang/String;)V",
+                &[JValue::Object(local_context), JValue::Object(&j_token)],
+            );
+            Ok(())
+        },
     );
 }
 

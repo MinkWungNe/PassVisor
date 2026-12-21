@@ -41,8 +41,9 @@ pub use health::{
     WEAK_PASSWORD_ENTROPY_THRESHOLD,
 };
 pub use kdf::{
-    derive_key, derive_key_with_params, generate_salt, KdfParams, 
+    derive_key, derive_key_with_params, generate_salt, KdfParams,
     ARGON2_ITERATIONS, ARGON2_MEMORY_KIB, ARGON2_PARALLELISM, KEY_LENGTH,
+    MAX_KDF_ITERATIONS, MAX_KDF_MEMORY_KIB, MAX_KDF_PARALLELISM,
 };
 pub use totp::{
     decode_base32, generate_totp_at, generate_totp_now, parse_totp_input, ParsedTotpUri,

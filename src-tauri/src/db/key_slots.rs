@@ -5,10 +5,9 @@
 //              and future key_version revocation.
 // ============================================================================
 
-use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
-use super::backup::generate_uuid_v4;
+use crate::util::{unix_now_secs, uuid_v4};
 use super::error::DbError;
 use super::vault::get_vault_key_version;
 
@@ -22,13 +21,6 @@ pub struct KeySlotRecord {
     pub key_version: i64,
     pub created_at: i64,
     pub updated_at: i64,
-}
-
-fn current_unix_timestamp() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
 }
 
 // ----------------------------------------------------------------------------
@@ -71,8 +63,8 @@ pub fn upsert_key_slot(
         params![slot_type],
     )?;
 
-    let id = generate_uuid_v4();
-    let now = current_unix_timestamp();
+    let id = uuid_v4();
+    let now = unix_now_secs();
     tx.execute(
         "INSERT INTO key_slots (
              id, slot_type, wrapped_key, metadata, key_version, created_at, updated_at
@@ -179,19 +171,4 @@ pub fn delete_key_slot_by_type(conn: &Connection, slot_type: &str) -> Result<boo
         params![slot_type],
     )?;
     Ok(affected > 0)
-}
-
-// ----------------------------------------------------------------------------
-// 5. delete_all_key_slots
-// - Removes every wrapped key slot from the vault database.
-//
-// Args:
-//   - conn: Active SQLite connection.
-//
-// Return:
-//   - Result<usize, DbError>: Number of deleted key slot rows.
-// ----------------------------------------------------------------------------
-pub fn delete_all_key_slots(conn: &Connection) -> Result<usize, DbError> {
-    let affected = conn.execute("DELETE FROM key_slots", [])?;
-    Ok(affected)
 }

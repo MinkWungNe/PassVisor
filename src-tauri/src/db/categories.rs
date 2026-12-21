@@ -4,21 +4,14 @@
 //              reassignment on deletion.
 // ============================================================================
 
-use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::models::CustomCategory;
+use crate::util::{unix_now_secs as current_unix_timestamp, uuid_v4};
 use super::error::DbError;
 
 pub const MAX_CATEGORY_NAME_LEN: usize = 32;
 const RESERVED_CATEGORIES: &[&str] = &["all", "favorites", "login", "card", "note", "totp", "trash"];
-
-fn current_unix_timestamp() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
-}
 
 /// Sanitizes and enforces whitelist + reserved-name checks for custom categories.
 pub fn validate_category_name(raw: &str) -> Result<(String, String), DbError> {
@@ -101,7 +94,7 @@ pub fn create_category(conn: &Connection, raw_name: &str) -> Result<CustomCatego
         }
     }
 
-    let id = super::backup::generate_uuid_v4();
+    let id = uuid_v4();
     let now = current_unix_timestamp();
     let device_id = super::settings::get_or_create_local_device_id(conn)?;
     conn.execute(

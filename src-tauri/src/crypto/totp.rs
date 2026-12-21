@@ -64,12 +64,16 @@ pub struct TotpCodeResult {
     pub account: Option<String>,
 }
 
+fn normalize_base32(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '\t' | '\r' | '\n'))
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
 /// Decodes an RFC 4648 Base32 string (case-insensitive, ignoring spaces/hyphens and optional '=' padding).
 pub fn decode_base32(raw: &str) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-    let cleaned: String = raw
-        .chars()
-        .filter(|c| !matches!(c, ' ' | '-' | '\t' | '\r' | '\n'))
-        .collect();
+    let cleaned = normalize_base32(raw);
     let trimmed = cleaned.trim_end_matches('=');
 
     if trimmed.is_empty() {
@@ -148,13 +152,8 @@ pub fn parse_totp_input(raw_input: &str) -> Result<TotpConfig, CryptoError> {
     if !trimmed.to_ascii_lowercase().starts_with("otpauth://") {
         // Validate raw Base32 secret directly
         let _decoded = decode_base32(trimmed)?;
-        let normalized_secret: String = trimmed
-            .chars()
-            .filter(|c| !matches!(c, ' ' | '-' | '\t' | '\r' | '\n'))
-            .map(|c| c.to_ascii_uppercase())
-            .collect();
         return Ok(TotpConfig {
-            secret_base32: normalized_secret,
+            secret_base32: normalize_base32(trimmed),
             issuer: None,
             account: None,
             algorithm: TotpAlgorithm::SHA1,
@@ -214,13 +213,7 @@ pub fn parse_totp_input(raw_input: &str) -> Result<TotpConfig, CryptoError> {
         match k.as_str() {
             "secret" => {
                 let _ = decode_base32(&value)?;
-                secret = Some(
-                    value
-                        .chars()
-                        .filter(|c| !matches!(c, ' ' | '-' | '\t' | '\r' | '\n'))
-                        .map(|c| c.to_ascii_uppercase())
-                        .collect(),
-                );
+                secret = Some(normalize_base32(&value));
             }
             "issuer" => {
                 let clean = value.trim();

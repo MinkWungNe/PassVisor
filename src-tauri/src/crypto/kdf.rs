@@ -13,6 +13,9 @@ pub const ARGON2_MEMORY_KIB: u32 = 64 * 1024; // 64 MiB memory cost (RFC 9106 re
 pub const ARGON2_ITERATIONS: u32 = 3;         // 3 iterations (time cost)
 pub const ARGON2_PARALLELISM: u32 = 2;        // 2 degrees of parallelism (balanced for mobile multi-core responsiveness)
 pub const KEY_LENGTH: usize = 32;             // 256-bit symmetric key length in bytes
+pub const MAX_KDF_MEMORY_KIB: u32 = 512 * 1024; // 512 MiB anti-DoS cap for remote/imported envelopes
+pub const MAX_KDF_ITERATIONS: u32 = 20;
+pub const MAX_KDF_PARALLELISM: u32 = 16;
 
 /// Tunable parameters for Argon2id key derivation, stored per-vault for long-term compatibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

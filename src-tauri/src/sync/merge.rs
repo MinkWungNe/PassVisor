@@ -6,7 +6,6 @@
 // ============================================================================
 
 use std::collections::{HashMap, HashSet};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Transaction};
 use zeroize::Zeroizing;
@@ -16,6 +15,7 @@ use crate::db::{
     list_all_categories, list_all_entries, RawCategoryRow, RawEntryRow, MAX_PASSWORD_HISTORY_ITEMS,
 };
 use crate::models::{FieldType, PasswordHistoryItem, VaultItemPayload};
+use crate::util::unix_now_secs as current_unix_timestamp;
 use super::wire::{SyncCategoryRecord, SyncEntryRecord};
 use super::SyncError;
 
@@ -24,13 +24,6 @@ pub struct MergeStats {
     pub applied_entries: usize,
     pub applied_categories: usize,
     pub conflicts_preserved: usize,
-}
-
-fn current_unix_timestamp() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
 }
 
 fn is_builtin_category(cat: &str) -> bool {

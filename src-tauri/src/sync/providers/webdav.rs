@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 use std::io::Read;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -27,6 +28,8 @@ pub struct WebDavProvider {
     auth_header: String,
     #[zeroize(skip)]
     agent: ureq::Agent,
+    #[zeroize(skip)]
+    prefix_cache: Mutex<Option<String>>,
 }
 
 impl WebDavProvider {
@@ -60,6 +63,7 @@ impl WebDavProvider {
             vault_id,
             auth_header,
             agent,
+            prefix_cache: Mutex::new(None),
         })
     }
 
@@ -180,38 +184,49 @@ impl WebDavProvider {
     }
 
     fn resolve_vault_rel_prefix(&self) -> Result<String, SyncError> {
-        if self
+        if let Ok(cache) = self.prefix_cache.lock() {
+            if let Some(ref prefix) = *cache {
+                return Ok(prefix.clone());
+            }
+        }
+
+        let resolved = if self
             .get_bytes_optional(&self.join_url("manifest.json"))?
             .is_some()
         {
-            return Ok(String::new());
-        }
-        if let Some(ref vid) = self.vault_id {
-            return Ok(format!("PassVisorSync/{}", vid));
-        }
-
-        // Discovery mode (Device B): scan PassVisorSync/<vault_id>/manifest.json
-        let hrefs = self.propfind_depth1(&self.join_url("PassVisorSync"))?;
-        let mut best: Option<(i64, String)> = None;
-        for href in hrefs {
-            let trimmed = href.trim_end_matches('/');
-            let Some(seg) = trimmed.rsplit('/').next() else {
-                continue;
-            };
-            if seg.is_empty() || seg.eq_ignore_ascii_case("PassVisorSync") {
-                continue;
-            }
-            let prefix = format!("PassVisorSync/{}", seg);
-            if let Some(bytes) = self.get_bytes_optional(&self.join_url(&format!("{}/manifest.json", prefix)))? {
-                if let Ok(m) = serde_json::from_slice::<RemoteVaultManifest>(&bytes) {
-                    if best.as_ref().map(|b| m.updated_at > b.0).unwrap_or(true) {
-                        best = Some((m.updated_at, prefix));
+            String::new()
+        } else if let Some(ref vid) = self.vault_id {
+            format!("PassVisorSync/{}", vid)
+        } else {
+            // Discovery mode (Device B): scan PassVisorSync/<vault_id>/manifest.json
+            let hrefs = self.propfind_depth1(&self.join_url("PassVisorSync"))?;
+            let mut best: Option<(i64, String)> = None;
+            for href in hrefs {
+                let trimmed = href.trim_end_matches('/');
+                let Some(seg) = trimmed.rsplit('/').next() else {
+                    continue;
+                };
+                if seg.is_empty() || seg.eq_ignore_ascii_case("PassVisorSync") {
+                    continue;
+                }
+                let prefix = format!("PassVisorSync/{}", seg);
+                if let Some(bytes) =
+                    self.get_bytes_optional(&self.join_url(&format!("{}/manifest.json", prefix)))?
+                {
+                    if let Ok(m) = serde_json::from_slice::<RemoteVaultManifest>(&bytes) {
+                        if best.as_ref().map(|b| m.updated_at > b.0).unwrap_or(true) {
+                            best = Some((m.updated_at, prefix));
+                        }
                     }
                 }
             }
-        }
+            best.map(|(_, p)| p).ok_or(SyncError::RemoteNotFound)?
+        };
 
-        best.map(|(_, p)| p).ok_or(SyncError::RemoteNotFound)
+        if let Ok(mut cache) = self.prefix_cache.lock() {
+            *cache = Some(resolved.clone());
+        }
+        Ok(resolved)
     }
 
     fn manifest_url_for_prefix(&self, prefix: &str) -> String {
@@ -374,7 +389,11 @@ impl SyncStorageProvider for WebDavProvider {
         };
         let bytes = serde_json::to_vec_pretty(manifest)
             .map_err(|e| SyncError::Provider(format!("Failed to serialize manifest: {}", e)))?;
-        self.put_bytes(&self.manifest_url_for_prefix(&prefix), &bytes, "application/json")
+        self.put_bytes(&self.manifest_url_for_prefix(&prefix), &bytes, "application/json")?;
+        if let Ok(mut cache) = self.prefix_cache.lock() {
+            *cache = Some(prefix);
+        }
+        Ok(())
     }
 
     fn list_deltas(&self) -> Result<Vec<RemoteDeltaMeta>, SyncError> {

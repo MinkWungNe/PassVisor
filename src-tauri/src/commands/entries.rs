@@ -163,44 +163,6 @@ pub async fn update_entry(state: State<'_, AppState>, entry: VaultEntry) -> Resu
 }
 
 // ----------------------------------------------------------------------------
-// 9. exec_delete_entry
-// - Deletes an entry from SQLite by its unique ID.
-//
-// Args:
-//   - state: Shared AppState reference.
-//   - id: Unique entry identifier string.
-//
-// Return:
-//   - Result<bool, CommandError>: True if entry was deleted, false if not found.
-// ----------------------------------------------------------------------------
-pub async fn exec_delete_entry(state: &AppState, id: String) -> Result<bool, CommandError> {
-    // Step 1. Guard session
-    let _key = state.get_active_session_key()?;
-
-    // Step 2. Delete entry row in SQLite
-    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
-    let deleted = db::delete_entry(&conn, &id)?;
-
-    Ok(deleted)
-}
-
-// ----------------------------------------------------------------------------
-// 10. delete_entry
-// - Tauri IPC command wrapper for deleting a vault entry.
-//
-// Args:
-//   - state: Managed Tauri AppState injection.
-//   - id: Unique entry identifier string.
-//
-// Return:
-//   - Result<bool, CommandError>: True if entry was deleted, false if not found.
-// ----------------------------------------------------------------------------
-#[tauri::command]
-pub async fn delete_entry(state: State<'_, AppState>, id: String) -> Result<bool, CommandError> {
-    exec_delete_entry(&state, id).await
-}
-
-// ----------------------------------------------------------------------------
 // 11. exec_toggle_favorite
 // - Toggles the favorite status of a vault entry.
 //

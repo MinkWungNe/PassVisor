@@ -114,13 +114,6 @@ export async function updateEntry(entry: VaultEntry): Promise<void> {
   await invoke<void>("update_entry", { entry });
 }
 
-export async function deleteEntry(id: string): Promise<boolean> {
-  if (!isTauri()) {
-    return await (await getMockVaultService()).deleteEntry(id);
-  }
-  return await invoke<boolean>("delete_entry", { id });
-}
-
 export async function softDeleteEntry(id: string): Promise<boolean> {
   if (!isTauri()) {
     return await (await getMockVaultService()).softDeleteEntry(id);

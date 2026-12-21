@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use zeroize::Zeroizing;
 
-use crate::biometric::{self, BiometricContext};
+use crate::biometric;
 use crate::db::{self, SyncConfig, SyncProviderType};
 use crate::sync::{
     self, oauth, JoinSyncResult, RemoteVaultInspectResult, SyncCycleReport, SyncError,
@@ -145,6 +145,7 @@ pub async fn exec_configure_sync_local_folder(
     folder_path: String,
 ) -> Result<SyncStatus, CommandError> {
     let key = state.get_active_session_key()?;
+    let _sync_guard = state.acquire_sync_guard()?;
     let trimmed = folder_path.trim().to_string();
     if trimmed.is_empty() {
         return Err(CommandError::InvalidInput(
@@ -181,6 +182,7 @@ pub async fn exec_configure_sync_webdav(
     password: Zeroizing<String>,
 ) -> Result<SyncStatus, CommandError> {
     let key = state.get_active_session_key()?;
+    let _sync_guard = state.acquire_sync_guard()?;
     let clean_url = url.trim().to_string();
     let clean_user = username.trim().to_string();
     if clean_url.is_empty() || clean_user.is_empty() || password.is_empty() {
@@ -241,14 +243,11 @@ fn open_system_browser(_app: &AppHandle, auth_url: &str) -> Result<(), SyncError
     Ok(())
 }
 
-#[tauri::command]
-pub async fn start_gdrive_oauth(
-    app: AppHandle,
-    state: State<'_, AppState>,
+async fn run_gdrive_pkce_on_desktop(
+    app: &AppHandle,
     custom_client_id: Option<String>,
     custom_client_secret: Option<String>,
-) -> Result<SyncStatus, CommandError> {
-    let _key = state.get_active_session_key()?;
+) -> Result<Zeroizing<SyncConfig>, CommandError> {
     let (client_id, client_secret) = oauth::resolve_client_credentials(
         custom_client_id.as_deref(),
         custom_client_secret.as_deref(),
@@ -263,11 +262,32 @@ pub async fn start_gdrive_oauth(
         })
     })
     .await;
-    focus_main_window(&app);
+    focus_main_window(app);
     let bundle = flow_res.map_err(|e| CommandError::InternalError(e.to_string()))??;
 
-    // Ensure session is still active after user returns from browser
+    Ok(Zeroizing::new(SyncConfig::GDrive {
+        access_token: bundle.access_token.clone(),
+        refresh_token: bundle.refresh_token.clone(),
+        expires_at: bundle.expires_at,
+        client_id,
+        client_secret,
+        account_email: bundle.account_email.clone(),
+    }))
+}
+
+#[tauri::command]
+pub async fn start_gdrive_oauth(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    custom_client_id: Option<String>,
+    custom_client_secret: Option<String>,
+) -> Result<SyncStatus, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let cfg = run_gdrive_pkce_on_desktop(&app, custom_client_id, custom_client_secret).await?;
+
+    // Ensure session is still active after user returns from browser and serialize with active sync
     let active_key = state.get_active_session_key()?;
+    let _sync_guard = state.acquire_sync_guard()?;
     let vault_id = {
         let conn = state
             .db
@@ -275,14 +295,6 @@ pub async fn start_gdrive_oauth(
             .map_err(|e| CommandError::InternalError(e.to_string()))?;
         db::get_vault_id(&conn)?
     };
-    let cfg = Zeroizing::new(SyncConfig::GDrive {
-        access_token: bundle.access_token.clone(),
-        refresh_token: bundle.refresh_token.clone(),
-        expires_at: bundle.expires_at,
-        client_id,
-        client_secret,
-        account_email: bundle.account_email.clone(),
-    });
 
     check_and_save_sync_config(&state, &active_key, vault_id, cfg).await
 }
@@ -304,31 +316,7 @@ pub async fn start_gdrive_oauth_for_join(
         }
     }
 
-    let (client_id, client_secret) = oauth::resolve_client_credentials(
-        custom_client_id.as_deref(),
-        custom_client_secret.as_deref(),
-    )?;
-
-    let app_handle = app.clone();
-    let cid = client_id.clone();
-    let csec = client_secret.clone();
-    let flow_res = tauri::async_runtime::spawn_blocking(move || {
-        oauth::run_pkce_oauth_flow(&cid, csec.as_deref(), |auth_url| {
-            open_system_browser(&app_handle, auth_url)
-        })
-    })
-    .await;
-    focus_main_window(&app);
-    let bundle = flow_res.map_err(|e| CommandError::InternalError(e.to_string()))??;
-
-    let cfg = Zeroizing::new(SyncConfig::GDrive {
-        access_token: bundle.access_token.clone(),
-        refresh_token: bundle.refresh_token.clone(),
-        expires_at: bundle.expires_at,
-        client_id,
-        client_secret,
-        account_email: bundle.account_email.clone(),
-    });
+    let cfg = run_gdrive_pkce_on_desktop(&app, custom_client_id, custom_client_secret).await?;
 
     let cfg_inspect = cfg.clone();
     let inspect_res = tauri::async_runtime::spawn_blocking(move || {
@@ -566,7 +554,8 @@ pub async fn exec_reauth_sync_master_password(
     let _sync_guard = state.acquire_sync_guard()?;
     let old_key = state.get_active_session_key()?;
 
-    let (vault_id, sync_config) = {
+    let bio_backend = biometric::default_backend();
+    let (vault_id, sync_config, old_bio_cleanup) = {
         let conn = state
             .db
             .lock()
@@ -574,7 +563,8 @@ pub async fn exec_reauth_sync_master_password(
         let vid = db::get_vault_id(&conn)?;
         let cfg = db::get_decrypted_sync_config(&conn, &old_key)?
             .ok_or(CommandError::SyncNotConfigured)?;
-        (vid, cfg)
+        let bio_cleanup = super::biometric::read_os_bio_cleanup_info(&conn, bio_backend.as_ref());
+        (vid, cfg, bio_cleanup)
     };
 
     let db = Arc::clone(&state.db);
@@ -584,6 +574,10 @@ pub async fn exec_reauth_sync_master_password(
     })
     .await
     .map_err(|e| CommandError::InternalError(e.to_string()))??;
+
+    if let Some((ctx, meta)) = old_bio_cleanup {
+        let _ = bio_backend.delete_os_key(&ctx, &meta);
+    }
 
     let mut session = state.write_session()?;
     session.unlock(new_key);
@@ -623,26 +617,7 @@ pub async fn exec_replace_local_vault_with_pending_sync(
             .db
             .lock()
             .map_err(|e| CommandError::InternalError(e.to_string()))?;
-        let slot_meta = db::get_valid_key_slot(&conn, bio_backend.slot_type())?
-            .map(|s| s.metadata);
-        match slot_meta {
-            Some(meta) => {
-                let vault_id = db::get_vault_id(&conn)?;
-                let device_id = db::get_or_create_local_device_id(&conn)?;
-                Some((
-                    BiometricContext {
-                        vault_id,
-                        device_id,
-                        prompt_title: "PassVisor".to_string(),
-                        prompt_subtitle: String::new(),
-                        prompt_cancel: "Cancel".to_string(),
-                        window_handle: None,
-                    },
-                    meta,
-                ))
-            }
-            None => None,
-        }
+        super::biometric::read_os_bio_cleanup_info(&conn, bio_backend.as_ref())
     };
 
     let db = Arc::clone(&state.db);

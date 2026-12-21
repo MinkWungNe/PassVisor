@@ -4,6 +4,8 @@
 //              initialization, managed AppState registration, and IPC handlers.
 // ============================================================================
 
+#[cfg(target_os = "android")]
+pub(crate) mod android_jni;
 pub mod autofill;
 pub mod biometric;
 pub mod commands;
@@ -12,6 +14,7 @@ pub mod db;
 pub mod models;
 pub mod storage;
 pub mod sync;
+pub(crate) mod util;
 
 use std::time::Duration;
 use rusqlite::Connection;
@@ -112,7 +115,6 @@ pub fn run() {
             commands::entries::get_entry,
             commands::entries::create_entry,
             commands::entries::update_entry,
-            commands::entries::delete_entry,
             commands::entries::toggle_favorite,
             commands::entries::search_entry_headers,
             commands::entries::soft_delete_entry,

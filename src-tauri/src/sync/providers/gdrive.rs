@@ -7,12 +7,13 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::Deserialize;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::db::SyncConfig;
+use crate::util::unix_now_secs;
 use super::super::encoding::url_encode;
 use super::super::oauth::{
     refresh_access_token_with_endpoint, ANDROID_PLAY_SERVICES_REFRESH_SENTINEL, GOOGLE_TOKEN_URL,
@@ -54,17 +55,11 @@ struct GDriveAuthState {
 pub struct GDriveProvider {
     auth: Mutex<GDriveAuthState>,
     updated_config: Mutex<Option<SyncConfig>>,
+    files_cache: Mutex<Option<HashMap<String, String>>>,
     api_base_url: String,
     upload_base_url: String,
     token_url: String,
     agent: ureq::Agent,
-}
-
-fn current_unix_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
 }
 
 impl GDriveProvider {
@@ -127,6 +122,7 @@ impl GDriveProvider {
                 account_email,
             }),
             updated_config: Mutex::new(None),
+            files_cache: Mutex::new(None),
             api_base_url: api_base_url.trim_end_matches('/').to_string(),
             upload_base_url: upload_base_url.trim_end_matches('/').to_string(),
             token_url: token_url.to_string(),
@@ -139,7 +135,7 @@ impl GDriveProvider {
             .auth
             .lock()
             .map_err(|e| SyncError::Provider(format!("Auth mutex poisoned: {}", e)))?;
-        let now = current_unix_secs();
+        let now = unix_now_secs();
 
         if !force_refresh && !guard.access_token.is_empty() && now + 60 < guard.expires_at {
             return Ok(Zeroizing::new(guard.access_token.clone()));
@@ -222,7 +218,19 @@ impl GDriveProvider {
         }
     }
 
+    fn invalidate_files_cache(&self) {
+        if let Ok(mut cache) = self.files_cache.lock() {
+            *cache = None;
+        }
+    }
+
     fn list_appdata_files(&self) -> Result<HashMap<String, String>, SyncError> {
+        if let Ok(cache) = self.files_cache.lock() {
+            if let Some(ref map) = *cache {
+                return Ok(map.clone());
+            }
+        }
+
         let mut map = HashMap::new();
         let mut page_token: Option<String> = None;
 
@@ -262,6 +270,9 @@ impl GDriveProvider {
             }
         }
 
+        if let Ok(mut cache) = self.files_cache.lock() {
+            *cache = Some(map.clone());
+        }
         Ok(map)
     }
 
@@ -386,7 +397,9 @@ impl SyncStorageProvider for GDriveProvider {
         if let Some(existing_id) = files.get("manifest.json") {
             self.upload_media_patch(existing_id, &bytes, "application/json")
         } else {
-            self.upload_multipart_create("manifest.json", &bytes, "application/json")
+            self.upload_multipart_create("manifest.json", &bytes, "application/json")?;
+            self.invalidate_files_cache();
+            Ok(())
         }
     }
 
@@ -430,7 +443,9 @@ impl SyncStorageProvider for GDriveProvider {
     }
 
     fn upload_blob_immutable(&self, remote_path: &str, bytes: &[u8]) -> Result<(), SyncError> {
-        self.upload_multipart_create(remote_path, bytes, "application/octet-stream")
+        self.upload_multipart_create(remote_path, bytes, "application/octet-stream")?;
+        self.invalidate_files_cache();
+        Ok(())
     }
 
     fn delete_old_blobs(&self, paths: &[String]) -> Result<(), SyncError> {
@@ -455,6 +470,7 @@ impl SyncStorageProvider for GDriveProvider {
                 });
             }
         }
+        self.invalidate_files_cache();
         Ok(())
     }
 

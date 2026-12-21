@@ -7,7 +7,9 @@
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-use crate::crypto::{cipher, CryptoError, KdfParams};
+use crate::crypto::{
+    cipher, CryptoError, KdfParams, MAX_KDF_ITERATIONS, MAX_KDF_MEMORY_KIB, MAX_KDF_PARALLELISM,
+};
 use crate::db::{RawCategoryRow, RawEntryRow};
 use super::encoding::{base64_decode, base64_encode};
 use super::SyncError;
@@ -15,10 +17,6 @@ use super::SyncError;
 pub const SYNC_FORMAT_VERSION: u32 = 1;
 pub const PVSYNC_FORMAT_ID: &str = "passvisor-pvsync";
 pub const PVDELTA_FORMAT_ID: &str = "passvisor-pvdelta";
-
-const MAX_SYNC_KDF_MEMORY_KIB: u32 = 512 * 1024; // 512 MiB anti-DoS cap
-const MAX_SYNC_KDF_ITERATIONS: u32 = 20;
-const MAX_SYNC_KDF_PARALLELISM: u32 = 16;
 
 /// Non-secret remote vault header stored in `manifest.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -51,11 +49,11 @@ impl RemoteVaultManifest {
             ));
         }
         if self.kdf_memory == 0
-            || self.kdf_memory > MAX_SYNC_KDF_MEMORY_KIB
+            || self.kdf_memory > MAX_KDF_MEMORY_KIB
             || self.kdf_iterations == 0
-            || self.kdf_iterations > MAX_SYNC_KDF_ITERATIONS
+            || self.kdf_iterations > MAX_KDF_ITERATIONS
             || self.kdf_parallelism == 0
-            || self.kdf_parallelism > MAX_SYNC_KDF_PARALLELISM
+            || self.kdf_parallelism > MAX_KDF_PARALLELISM
         {
             return Err(SyncError::InvalidFormat(
                 "Remote manifest KDF parameters exceed safety bounds".to_string(),

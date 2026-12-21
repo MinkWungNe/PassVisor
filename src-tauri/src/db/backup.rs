@@ -5,14 +5,17 @@
 // ============================================================================
 
 use std::collections::{HashMap, HashSet};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing, ZeroizeOnDrop};
 
-use crate::crypto::{cipher, kdf, CryptoError, KdfParams};
+use crate::crypto::{
+    cipher, kdf, CryptoError, KdfParams, MAX_KDF_ITERATIONS, MAX_KDF_MEMORY_KIB,
+    MAX_KDF_PARALLELISM,
+};
 use crate::models::{CustomCategory, VaultEntry};
+use crate::util::{unix_now_secs as current_unix_timestamp, uuid_v4 as generate_uuid_v4};
 use super::categories::validate_category_name;
 use super::entries::{create_entry, get_entry_by_id, list_entry_headers, update_entry};
 use super::error::DbError;
@@ -21,9 +24,6 @@ use super::vault::{get_vault_kdf_params, get_vault_salt};
 
 pub const BACKUP_FORMAT_ID: &str = "passvisor-backup";
 pub const BACKUP_FORMAT_VERSION: u32 = 1;
-const MAX_IMPORT_KDF_MEMORY_KIB: u32 = 512 * 1024; // 512 MiB anti-DoS cap
-const MAX_IMPORT_KDF_ITERATIONS: u32 = 20;
-const MAX_IMPORT_KDF_PARALLELISM: u32 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -68,27 +68,6 @@ pub struct ImportResult {
     pub overwritten: usize,
     pub skipped: usize,
     pub categories_added: usize,
-}
-
-fn current_unix_timestamp() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
-}
-
-pub(crate) fn generate_uuid_v4() -> String {
-    let mut bytes: [u8; 16] = rand::random();
-    bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
-    bytes[8] = (bytes[8] & 0x3f) | 0x80; // variant RFC 4122
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0], bytes[1], bytes[2], bytes[3],
-        bytes[4], bytes[5],
-        bytes[6], bytes[7],
-        bytes[8], bytes[9],
-        bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
-    )
 }
 
 pub(crate) fn normalize_entry_key(title: &str, category: &str) -> (String, String) {
@@ -156,11 +135,11 @@ pub fn parse_backup_envelope(raw: &[u8]) -> Result<BackupEnvelope, DbError> {
         )));
     }
     if envelope.kdf_memory_kib == 0
-        || envelope.kdf_memory_kib > MAX_IMPORT_KDF_MEMORY_KIB
+        || envelope.kdf_memory_kib > MAX_KDF_MEMORY_KIB
         || envelope.kdf_iterations == 0
-        || envelope.kdf_iterations > MAX_IMPORT_KDF_ITERATIONS
+        || envelope.kdf_iterations > MAX_KDF_ITERATIONS
         || envelope.kdf_parallelism == 0
-        || envelope.kdf_parallelism > MAX_IMPORT_KDF_PARALLELISM
+        || envelope.kdf_parallelism > MAX_KDF_PARALLELISM
     {
         return Err(DbError::InvalidBackupFormat(
             "Backup KDF parameters exceed safety bounds.".to_string(),

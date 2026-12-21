@@ -71,22 +71,12 @@ impl Drop for ComGuard {
     }
 }
 
-struct NCryptProvGuard(NCRYPT_PROV_HANDLE);
+struct NCryptHandleGuard(NCRYPT_HANDLE);
 
-impl Drop for NCryptProvGuard {
+impl Drop for NCryptHandleGuard {
     fn drop(&mut self) {
         if self.0 .0 != 0 {
-            let _ = unsafe { NCryptFreeObject(NCRYPT_HANDLE(self.0 .0)) };
-        }
-    }
-}
-
-struct NCryptKeyGuard(NCRYPT_KEY_HANDLE);
-
-impl Drop for NCryptKeyGuard {
-    fn drop(&mut self) {
-        if self.0 .0 != 0 {
-            let _ = unsafe { NCryptFreeObject(NCRYPT_HANDLE(self.0 .0)) };
+            let _ = unsafe { NCryptFreeObject(self.0) };
         }
     }
 }
@@ -172,7 +162,7 @@ fn tpm_wrap_key(key_name: &str, master_key: &[u8; 32]) -> Result<Vec<u8>, String
         let mut prov = NCRYPT_PROV_HANDLE::default();
         NCryptOpenStorageProvider(&mut prov, MS_PLATFORM_CRYPTO_PROVIDER, 0)
             .map_err(|e| format!("TPM provider open failed: {}", e))?;
-        let _prov_guard = NCryptProvGuard(prov);
+        let _prov_guard = NCryptHandleGuard(NCRYPT_HANDLE(prov.0));
 
         let key_wide = to_wide_null(key_name);
         let mut key = NCRYPT_KEY_HANDLE::default();
@@ -185,7 +175,7 @@ fn tpm_wrap_key(key_name: &str, master_key: &[u8; 32]) -> Result<Vec<u8>, String
             NCRYPT_OVERWRITE_KEY_FLAG,
         )
         .map_err(|e| format!("TPM key creation failed: {}", e))?;
-        let _key_guard = NCryptKeyGuard(key);
+        let _key_guard = NCryptHandleGuard(NCRYPT_HANDLE(key.0));
 
         let key_bits: u32 = 2048;
         NCryptSetProperty(
@@ -238,7 +228,7 @@ fn tpm_unwrap_key(key_name: &str, wrapped_key: &[u8]) -> Result<Zeroizing<[u8; 3
         NCryptOpenStorageProvider(&mut prov, MS_PLATFORM_CRYPTO_PROVIDER, 0).map_err(|e| {
             BiometricError::KeyInvalidated(format!("TPM storage provider unavailable: {}", e))
         })?;
-        let _prov_guard = NCryptProvGuard(prov);
+        let _prov_guard = NCryptHandleGuard(NCRYPT_HANDLE(prov.0));
 
         let key_wide = to_wide_null(key_name);
         let mut key = NCRYPT_KEY_HANDLE::default();
@@ -256,7 +246,7 @@ fn tpm_unwrap_key(key_name: &str, wrapped_key: &[u8]) -> Result<Zeroizing<[u8; 3
                 BiometricError::KeyInvalidated(format!("Failed to open TPM key: {}", e))
             }
         })?;
-        let _key_guard = NCryptKeyGuard(key);
+        let _key_guard = NCryptHandleGuard(NCRYPT_HANDLE(key.0));
 
         let padding = BCRYPT_OAEP_PADDING_INFO {
             pszAlgId: BCRYPT_SHA256_ALGORITHM,
@@ -307,7 +297,7 @@ fn tpm_delete_key(key_name: &str) {
         if NCryptOpenStorageProvider(&mut prov, MS_PLATFORM_CRYPTO_PROVIDER, 0).is_err() {
             return;
         }
-        let _prov_guard = NCryptProvGuard(prov);
+        let _prov_guard = NCryptHandleGuard(NCRYPT_HANDLE(prov.0));
 
         let key_wide = to_wide_null(key_name);
         let mut key = NCRYPT_KEY_HANDLE::default();
@@ -493,7 +483,10 @@ impl BiometricBackend for WindowsBiometricBackend {
                     metadata: meta,
                 })
             }
-            Err(_) => {
+            Err(tpm_err) => {
+                // shortcut: DPAPI fallback is gated only by UserConsentVerifier in-process (entropy lives in vault.db);
+                // upgrade to KeyCredentialManager / UI-protected CNG when hardware test matrix covers it.
+                eprintln!("[PassVisor] TPM CNG wrap unavailable, falling back to DPAPI: {tpm_err}");
                 let wrapped_key = dpapi_wrap_key(&ctx.vault_id, &ctx.device_id, master_key)?;
                 let meta = serde_json::to_string(&WindowsSlotMetadata {
                     provider: PROVIDER_DPAPI.to_string(),
