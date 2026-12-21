@@ -275,6 +275,23 @@ export const vi: Record<TranslationKey, string> = {
   "gen.symbols": "Ký tự đặc biệt (!@#$...)",
   "gen.symbolsMobile": "Ký tự đặc biệt (!@#$...)",
   "gen.usePassword": "Dùng mật khẩu này",
+  "gen.subtitle": "Mật khẩu ngẫu nhiên an toàn được tạo trực tiếp trên thiết bị của bạn",
+  "gen.configHeading": "Cấu hình",
+  "gen.presetsLabel": "Độ dài nhanh",
+  "gen.metricsHeading": "Phân tích độ mạnh",
+  "gen.lengthLabel": "Độ dài thực tế",
+  "gen.poolLabel": "Tập ký tự",
+  "gen.poolChars": "{count} ký tự",
+  "gen.entropyLabel": "Entropy ước tính",
+  "gen.crackTimeLabel": "Thời gian bẻ khóa",
+  "gen.crackInstant": "Tức thời",
+  "gen.crackSeconds": "Vài giây",
+  "gen.crackMinutes": "{count} phút",
+  "gen.crackHours": "{count} giờ",
+  "gen.crackDays": "{count} ngày",
+  "gen.crackYears": "{count} năm",
+  "gen.crackCenturies": "Hàng thế kỷ+",
+  "gen.securityNote": "Tạo 100% ngoại tuyến bằng Web Crypto CSPRNG. Mật khẩu đã chép tự động xóa khỏi clipboard sau 30 giây.",
 
   // Clipboard Toasts
   "clip.copiedSensitive": "Đã sao chép! Tự xóa sau 30 giây",
@@ -513,4 +530,12 @@ export const vi: Record<TranslationKey, string> = {
   "sync.errWrongPassword": "Mật khẩu chính của kho đồng bộ không đúng.",
   "sync.errAuthExpired": "Phiên đăng nhập lưu trữ đã hết hạn hoặc bị từ chối. Vui lòng kết nối lại.",
   "sync.errGeneric": "Đồng bộ thất bại. Vui lòng kiểm tra kết nối mạng và cấu hình lưu trữ.",
+
+  // Window & input controls
+  "window.minimize": "Thu nhỏ",
+  "window.maximize": "Phóng to",
+  "window.restore": "Khôi phục",
+  "window.close": "Đóng",
+  "input.showPassword": "Hiện mật khẩu",
+  "input.hidePassword": "Ẩn mật khẩu",
 };

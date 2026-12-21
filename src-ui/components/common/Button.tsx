@@ -13,34 +13,30 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   size?: "sm" | "md" | "lg";
   isLoading?: boolean;
   shake?: boolean;
+  icon?: React.ReactNode;
 }
 
 // ----------------------------------------------------------------------------
 // 1. Button
 // - Accessible interactive button with Neutral Monochromatic styling.
-//
-// Args:
-//   - variant: Style preset (primary, secondary, danger, ghost, outline).
-//   - size: Padding and font scale (sm, md, lg).
-//   - isLoading: Flag displaying spinner and disabling click.
-//   - shake: Transient error feedback state triggering shake & crimson flash.
-//   - children: Embedded button content.
-//
-// Return:
-//   - JSX.Element: Styled HTML button element.
+// - When `icon` is provided and `isLoading` is true, swaps the icon in-place
+//   for a matching spinner so text never shifts or double-icons.
 // ----------------------------------------------------------------------------
 export const Button: React.FC<ButtonProps> = ({
   variant = "primary",
   size = "md",
   isLoading = false,
   shake = false,
+  icon,
   disabled,
   children,
   className = "",
   ...props
 }) => {
   const baseClasses =
-    "inline-flex items-center justify-center font-medium rounded-xl transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-950 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer select-none active:scale-[0.98]";
+    "inline-flex items-center justify-center font-medium rounded-xl whitespace-nowrap [&>svg]:shrink-0 transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-950 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer select-none active:scale-[0.98]";
+
+  const spinnerSizeClass = size === "sm" ? "w-3.5 h-3.5" : "w-4 h-4";
 
   const sizeClasses = {
     sm: "px-3 py-1.5 text-xs gap-1.5",
@@ -77,8 +73,13 @@ export const Button: React.FC<ButtonProps> = ({
       {...props}
     >
       {isLoading ? (
-        <span className="inline-block w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin mr-2" />
-      ) : null}
+        <span
+          aria-hidden="true"
+          className={`inline-block ${spinnerSizeClass} shrink-0 border-2 border-current border-t-transparent rounded-full animate-spin`}
+        />
+      ) : (
+        icon
+      )}
       {children}
     </button>
   );

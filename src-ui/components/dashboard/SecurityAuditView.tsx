@@ -202,45 +202,46 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
   };
 
   return (
-    <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-left transition-colors duration-150">
-      <RubberBandGlowBars axis="y" startRef={startGlowRef} endRef={endGlowRef} />
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-left transition-colors duration-150">
+      {/* Desktop Header (fixed above rubber-band scroll container) */}
+      {!isMobile && (
+        <div className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
+              {t("health.title")}
+            </h2>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+              {t("health.subtitle")}
+            </p>
+          </div>
 
-      <div
-        ref={scrollRef}
-        {...handlers}
-        className="flex-1 overflow-y-auto overscroll-y-contain"
-      >
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => void runLocalAudit()}
+            isLoading={isLoading}
+            icon={<RefreshCw size={13} />}
+            className="shrink-0"
+          >
+            <span>{t("health.refresh")}</span>
+          </Button>
+        </div>
+      )}
+
+      <div className="relative flex-1 min-h-0 overflow-hidden">
+        <RubberBandGlowBars axis="y" startRef={startGlowRef} endRef={endGlowRef} />
+
         <div
-          ref={innerRef}
-          className="flex flex-col transition-transform duration-150 ease-out will-change-transform"
+          ref={scrollRef}
+          {...handlers}
+          className="h-full overflow-y-auto overscroll-y-contain"
         >
-          {/* Desktop Header */}
-          {!isMobile && (
-            <div className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <h2 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
-                  {t("health.title")}
-                </h2>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                  {t("health.subtitle")}
-                </p>
-              </div>
-
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => void runLocalAudit()}
-                isLoading={isLoading}
-                className="shrink-0"
-              >
-                <RefreshCw size={13} />
-                <span>{t("health.refresh")}</span>
-              </Button>
-            </div>
-          )}
-
-          <div className="p-5 sm:p-6 pb-10 flex flex-col gap-5 max-w-3xl w-full mx-auto">
+          <div
+            ref={innerRef}
+            className="flex flex-col transition-transform duration-150 ease-out will-change-transform"
+          >
+            <div className="p-5 sm:p-6 pb-10 flex flex-col gap-5 max-w-3xl w-full mx-auto">
             {/* Summary Score Card */}
             <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-4">
@@ -297,8 +298,8 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
                   size="sm"
                   onClick={() => void runLocalAudit()}
                   isLoading={isLoading}
+                  icon={<RefreshCw size={13} />}
                 >
-                  <RefreshCw size={13} />
                   <span>{t("health.refresh")}</span>
                 </Button>
               )}
@@ -326,9 +327,9 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
                   size="sm"
                   onClick={() => void handleCheckBreaches()}
                   isLoading={isCheckingBreaches}
+                  icon={<ShieldAlert size={13} />}
                   className="shrink-0"
                 >
-                  <ShieldAlert size={13} />
                   <span>
                     {isCheckingBreaches ? t("health.hibpChecking") : t("health.hibpBtn")}
                   </span>
@@ -479,6 +480,7 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
                 ))}
               </div>
             )}
+            </div>
           </div>
         </div>
       </div>

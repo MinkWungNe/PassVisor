@@ -420,8 +420,8 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
                 isLoading={isBusy}
                 disabled={!masterPassword}
                 shake={isShaking}
+                icon={<KeyRound size={13} />}
               >
-                <KeyRound size={13} />
                 <span>{t("sync.joinSubmitBtn")}</span>
               </Button>
             </div>

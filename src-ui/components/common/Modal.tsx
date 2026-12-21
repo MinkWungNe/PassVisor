@@ -8,6 +8,7 @@ import React, { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useI18n } from "../../i18n";
+import { useAnimatedPresence } from "../../hooks/useAnimatedPresence";
 import { Tooltip } from "./Tooltip";
 
 export interface ModalProps {
@@ -29,6 +30,7 @@ export const Modal: React.FC<ModalProps> = ({
   maxWidth = "md",
 }) => {
   const { t } = useI18n();
+  const { shouldRender } = useAnimatedPresence(isOpen, 150);
   const idRef = useRef<symbol>(Symbol("modal"));
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -56,7 +58,7 @@ export const Modal: React.FC<ModalProps> = ({
     };
   }, [isOpen]);
 
-  if (!isOpen) return null;
+  if (!shouldRender) return null;
 
   const maxWidthClasses = {
     sm: "max-w-sm",
@@ -67,14 +69,18 @@ export const Modal: React.FC<ModalProps> = ({
 
   const modalContent = (
     <div
-      onClick={onClose}
-      className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/40 animate-in fade-in duration-200"
+      onClick={isOpen ? onClose : undefined}
+      className={`fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/40 ${
+        isOpen ? "animate-fade-in" : "animate-fade-out pointer-events-none"
+      }`}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`w-full ${maxWidthClasses} bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90%] text-left transition-all duration-150`}
+        className={`w-full ${maxWidthClasses} bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90%] text-left ${
+          isOpen ? "animate-pop-in" : "animate-pop-out"
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900">

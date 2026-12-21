@@ -19,6 +19,7 @@ import { useI18n } from "../../i18n";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { SpotlightBorder } from "../common/SpotlightBorder";
+import { getTrashDaysLeft } from "../../utils/trash";
 
 export interface EntryListProps {
   headers: VaultEntryHeader[];
@@ -34,13 +35,6 @@ export interface EntryListProps {
   afterSearch?: React.ReactNode;
   isTrashMode?: boolean;
   onEmptyTrash?: () => void;
-}
-
-function getTrashDaysLeft(deletedAt?: number | null): number {
-  if (!deletedAt) return 30;
-  const expiresAt = deletedAt + 30 * 86400;
-  const nowSec = Math.floor(Date.now() / 1000);
-  return Math.max(1, Math.ceil((expiresAt - nowSec) / 86400));
 }
 
 // ----------------------------------------------------------------------------
@@ -103,13 +97,13 @@ export const EntryList: React.FC<EntryListProps> = ({
         className={
           isMobile
             ? "px-3 pt-2.5 pb-1 bg-zinc-50 dark:bg-zinc-950 flex flex-col gap-2"
-            : "h-[100px] shrink-0 px-3.5 justify-center border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex flex-col gap-2.5"
+            : "h-[88px] shrink-0 px-3.5 justify-center border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex flex-col gap-2"
         }
       >
         {/* Header (Desktop only; mobile shows category counts via afterSearch chips) */}
         {!isMobile && (
-          <div className="h-8 flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+          <div className="h-8 flex items-center justify-between gap-2 min-w-0">
+            <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500 truncate min-w-0">
               {isTrashMode
                 ? t("trash.itemsCount", { count: headers.length })
                 : t("list.itemsCount", { count: headers.length })}
@@ -119,9 +113,9 @@ export const EntryList: React.FC<EntryListProps> = ({
                 <button
                   type="button"
                   onClick={onEmptyTrash}
-                  className="flex items-center gap-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-semibold px-2.5 py-1 rounded-xl transition-all duration-150 cursor-pointer active:scale-[0.98]"
+                  className="shrink-0 whitespace-nowrap flex items-center gap-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-semibold px-2.5 py-1 rounded-xl transition-all duration-150 cursor-pointer active:scale-[0.98]"
                 >
-                  <Trash2 size={13} />
+                  <Trash2 size={13} className="shrink-0" />
                   <span>{t("trash.emptyBtn")}</span>
                 </button>
               )
@@ -131,11 +125,11 @@ export const EntryList: React.FC<EntryListProps> = ({
                 <button
                   type="button"
                   onClick={onAddNew}
-                  className="flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-950 text-xs font-semibold px-2.5 py-1 rounded-xl transition-all duration-150 cursor-pointer shadow-xs active:scale-[0.98]"
+                  className="shrink-0 whitespace-nowrap flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-950 text-xs font-semibold px-2.5 py-1 rounded-xl transition-all duration-150 cursor-pointer shadow-xs active:scale-[0.98]"
                 >
-                  <Plus size={14} />
+                  <Plus size={14} className="shrink-0" />
                   <span>{t("list.newItem")}</span>
-                  <kbd className="text-[9px] font-mono opacity-60 ml-0.5 font-normal">Ctrl+N</kbd>
+                  <kbd className="hidden sm:inline text-[9px] font-mono opacity-60 ml-0.5 font-normal">Ctrl+N</kbd>
                 </button>
               )
             )}

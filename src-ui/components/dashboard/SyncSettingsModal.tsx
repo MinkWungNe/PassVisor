@@ -228,8 +228,8 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
               isLoading={isBusy}
               disabled={!replacePassword}
               shake={isShaking}
+              icon={<KeyRound size={13} />}
             >
-              <KeyRound size={13} />
               <span>{t("sync.replaceSubmitBtn")}</span>
             </Button>
           </div>

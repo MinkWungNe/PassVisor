@@ -57,7 +57,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               >
                 <Icon size={20} />
               </div>
-              <span className="text-[11px] tracking-tight">{tab.label}</span>
+              <span className="text-[11px] tracking-tight truncate max-w-full px-1">{tab.label}</span>
             </button>
           );
         })}

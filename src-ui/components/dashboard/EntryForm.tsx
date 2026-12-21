@@ -624,8 +624,14 @@ export const EntryForm: React.FC<EntryFormProps> = ({
           <X size={15} />
           <span>{t("common.cancel")}</span>
         </Button>
-        <Button type="submit" variant="primary" size="sm" isLoading={isSaving} shake={isShaking}>
-          <Check size={15} />
+        <Button
+          type="submit"
+          variant="primary"
+          size="sm"
+          isLoading={isSaving}
+          shake={isShaking}
+          icon={<Check size={15} />}
+        >
           <span>{initialEntry && !isPromotingFromTotp ? t("form.saveChanges") : t("form.createItem")}</span>
         </Button>
       </div>

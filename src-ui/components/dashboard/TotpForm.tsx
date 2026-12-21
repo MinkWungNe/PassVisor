@@ -472,8 +472,14 @@ export const TotpForm: React.FC<TotpFormProps> = ({
         <Button type="button" variant="secondary" size="sm" onClick={handleClose} disabled={isBusy}>
           {t("common.cancel")}
         </Button>
-        <Button type="submit" variant="primary" size="sm" isLoading={isBusy} shake={isShaking}>
-          <KeyRound size={14} />
+        <Button
+          type="submit"
+          variant="primary"
+          size="sm"
+          isLoading={isBusy}
+          shake={isShaking}
+          icon={<KeyRound size={14} />}
+        >
           <span>{t("auth2fa.saveBtn")}</span>
         </Button>
       </div>

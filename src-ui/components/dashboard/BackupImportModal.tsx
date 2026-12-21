@@ -698,7 +698,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
               <div className="flex flex-col gap-3">
                 {/* 1. Inspection Result (top, left-aligned with action below) */}
                 {preview && (
-                  <div className="flex flex-col gap-1 px-0.5 animate-in fade-in duration-150">
+                  <div className="flex flex-col gap-1 px-0.5 animate-fade-in">
                     <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
                       <CheckCircle2 size={15} className="shrink-0" />
                       <p className="text-xs font-semibold">
@@ -719,7 +719,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
 
                 {/* 2. Connected Conflict Resolution (only when conflicts > 0) */}
                 {preview && preview.conflicts > 0 && (
-                  <div className="flex flex-col gap-1.5 pt-3 border-t border-zinc-200/70 dark:border-zinc-800/70 animate-in fade-in duration-150">
+                  <div className="flex flex-col gap-1.5 pt-3 border-t border-zinc-200/70 dark:border-zinc-800/70 animate-fade-in">
                     <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300 px-0.5">
                       {t("backup.conflictLabel", { count: preview.conflicts })}
                     </span>
@@ -748,7 +748,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
                   {error && (
                     <p
                       role="alert"
-                      className="text-xs font-medium text-rose-600 dark:text-rose-400 animate-in fade-in duration-150"
+                      className="text-xs font-medium text-rose-600 dark:text-rose-400 animate-fade-in"
                     >
                       {error}
                     </p>

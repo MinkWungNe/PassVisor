@@ -125,6 +125,7 @@ export function App() {
   // View & Modal Dialog States
   const [isAuthenticatorOpen, setIsAuthenticatorOpen] = useState(false);
   const [isSecurityAuditOpen, setIsSecurityAuditOpen] = useState(false);
+  const [isGeneratorViewOpen, setIsGeneratorViewOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<VaultEntry | null>(null);
@@ -309,6 +310,7 @@ export function App() {
     if (!isUnlocked) {
       setIsAuthenticatorOpen(false);
       setIsSecurityAuditOpen(false);
+      setIsGeneratorViewOpen(false);
       setIsSettingsOpen(false);
       setIsFormOpen(false);
       setEditingEntry(null);
@@ -339,6 +341,7 @@ export function App() {
   const handleSelectCategory = (cat: string) => {
     setIsAuthenticatorOpen(false);
     setIsSecurityAuditOpen(false);
+    setIsGeneratorViewOpen(false);
     setIsSettingsOpen(false);
     setSelectedCategory(cat);
   };
@@ -346,6 +349,7 @@ export function App() {
   const handleSelectEntry = (id: string) => {
     setIsAuthenticatorOpen(false);
     setIsSecurityAuditOpen(false);
+    setIsGeneratorViewOpen(false);
     setIsSettingsOpen(false);
     void selectEntryById(id);
   };
@@ -355,6 +359,7 @@ export function App() {
     if (!isMobile) {
       setIsAuthenticatorOpen(false);
       setIsSecurityAuditOpen(false);
+      setIsGeneratorViewOpen(false);
       setIsSettingsOpen(false);
       setSelectedCategory("all");
       setSearchQuery("");
@@ -461,6 +466,13 @@ export function App() {
   };
 
   const handleOpenStandaloneGenerator = () => {
+    if (!isMobile) {
+      setIsAuthenticatorOpen(false);
+      setIsSecurityAuditOpen(false);
+      setIsSettingsOpen(false);
+      setIsGeneratorViewOpen(true);
+      return;
+    }
     setTargetFieldForGen(null);
     setIsGeneratorOpen(true);
   };
@@ -1044,6 +1056,7 @@ export function App() {
           isAuthenticatorOpen={isAuthenticatorOpen}
           onOpenAuthenticator={() => {
             setIsSecurityAuditOpen(false);
+            setIsGeneratorViewOpen(false);
             setIsSettingsOpen(false);
             setIsAuthenticatorOpen(true);
           }}
@@ -1051,14 +1064,17 @@ export function App() {
           isSecurityAuditOpen={isSecurityAuditOpen}
           onOpenSecurityAudit={() => {
             setIsAuthenticatorOpen(false);
+            setIsGeneratorViewOpen(false);
             setIsSettingsOpen(false);
             setIsSecurityAuditOpen(true);
           }}
           onCloseSecurityAudit={() => setIsSecurityAuditOpen(false)}
+          isGeneratorViewOpen={isGeneratorViewOpen}
           isSettingsOpen={isSettingsOpen}
           onOpenSettings={() => {
             setIsAuthenticatorOpen(false);
             setIsSecurityAuditOpen(false);
+            setIsGeneratorViewOpen(false);
             setIsSettingsOpen(true);
           }}
           onCloseSettings={() => setIsSettingsOpen(false)}

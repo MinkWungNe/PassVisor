@@ -273,6 +273,23 @@ export const en = {
   "gen.symbols": "Symbols (!@#$...)",
   "gen.symbolsMobile": "Special Symbols (!@#$...)",
   "gen.usePassword": "Use This Password",
+  "gen.subtitle": "Cryptographically secure passwords generated locally on your device",
+  "gen.configHeading": "Configuration",
+  "gen.presetsLabel": "Quick Presets",
+  "gen.metricsHeading": "Strength Analysis",
+  "gen.lengthLabel": "Actual Length",
+  "gen.poolLabel": "Character Pool",
+  "gen.poolChars": "{count} symbols",
+  "gen.entropyLabel": "Estimated Entropy",
+  "gen.crackTimeLabel": "Est. Crack Time",
+  "gen.crackInstant": "Instant",
+  "gen.crackSeconds": "A few seconds",
+  "gen.crackMinutes": "{count} minutes",
+  "gen.crackHours": "{count} hours",
+  "gen.crackDays": "{count} days",
+  "gen.crackYears": "{count} years",
+  "gen.crackCenturies": "Centuries+",
+  "gen.securityNote": "Generated 100% offline with Web Crypto CSPRNG. Copied passwords auto-clear from clipboard after 30s.",
 
   // Clipboard Toasts
   "clip.copiedSensitive": "Copied! Will auto-clear in 30s",
@@ -511,6 +528,14 @@ export const en = {
   "sync.errWrongPassword": "Incorrect Master Password for this synced vault.",
   "sync.errAuthExpired": "Storage authorization expired or was rejected. Please reconnect.",
   "sync.errGeneric": "Sync failed. Please check your connection and storage settings.",
+
+  // Window & input controls
+  "window.minimize": "Minimize",
+  "window.maximize": "Maximize",
+  "window.restore": "Restore",
+  "window.close": "Close",
+  "input.showPassword": "Show password",
+  "input.hidePassword": "Hide password",
 } as const;
 
 export type TranslationKey = keyof typeof en;

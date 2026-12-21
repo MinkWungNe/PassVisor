@@ -16,6 +16,7 @@ import { SettingsView } from "../dashboard/SettingsView";
 import { AuthenticatorView } from "../dashboard/AuthenticatorView";
 import { SecurityAuditView } from "../dashboard/SecurityAuditView";
 import { EntryFormModal } from "../dashboard/EntryFormModal";
+import { DesktopGeneratorView } from "../generator/DesktopGeneratorView";
 
 export interface DesktopShellProps {
   theme: ThemeMode;
@@ -32,6 +33,7 @@ export interface DesktopShellProps {
   isSecurityAuditOpen: boolean;
   onOpenSecurityAudit: () => void;
   onCloseSecurityAudit: () => void;
+  isGeneratorViewOpen?: boolean;
   isSettingsOpen: boolean;
   onOpenSettings: () => void;
   onCloseSettings: () => void;
@@ -96,6 +98,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   isSecurityAuditOpen,
   onOpenSecurityAudit,
   onCloseSecurityAudit,
+  isGeneratorViewOpen = false,
   isSettingsOpen,
   onOpenSettings,
   onCloseSettings,
@@ -157,7 +160,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   } = useDesktopSplitters();
 
   const isFullCanvasView =
-    isAuthenticatorOpen || isSecurityAuditOpen || isSettingsOpen;
+    isAuthenticatorOpen || isSecurityAuditOpen || isGeneratorViewOpen || isSettingsOpen;
 
   return (
     <>
@@ -179,6 +182,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           onLock={onLock}
           isAuthenticatorActive={isAuthenticatorOpen}
           isSecurityAuditActive={isSecurityAuditOpen}
+          isGeneratorActive={isGeneratorViewOpen}
           isSettingsActive={isSettingsOpen}
           counts={counts}
           syncStatus={syncStatus}
@@ -245,6 +249,8 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             onOpenEntry={onOpenLinkedEntry}
             onClose={onCloseSecurityAudit}
           />
+        ) : isGeneratorViewOpen ? (
+          <DesktopGeneratorView onCopy={onCopy} />
         ) : isSettingsOpen ? (
           <SettingsView
             theme={theme}

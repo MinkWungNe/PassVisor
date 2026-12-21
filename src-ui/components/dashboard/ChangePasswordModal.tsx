@@ -212,8 +212,8 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
             size="sm"
             isLoading={isSubmitting}
             shake={isShaking}
+            icon={<KeyRound size={13} />}
           >
-            <KeyRound size={13} />
             <span>{t("settings.changePwdSubmit")}</span>
           </Button>
         </div>

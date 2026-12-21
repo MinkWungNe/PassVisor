@@ -17,7 +17,6 @@ import {
   Edit3,
   Trash2,
   ExternalLink,
-  Shield,
   ShieldCheck,
   Clock,
   Plus,
@@ -39,6 +38,9 @@ import { useI18n } from "../../i18n";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { TotpFieldView } from "./TotpFieldView";
+import { getTrashDaysLeft } from "../../utils/trash";
+import logoBlack from "../../../assets/brand/PassVisor_Logo-Detail-Black.svg";
+import logoWhite from "../../../assets/brand/PassVisor_Logo-Detail-White.svg";
 
 export interface EntryDetailProps {
   entry: VaultEntry | null;
@@ -54,13 +56,6 @@ export interface EntryDetailProps {
   deletedAt?: number | null;
   onRestore?: (id: string) => void;
   onPurge?: (id: string) => void;
-}
-
-function computeTrashDaysLeft(deletedAt?: number | null): number {
-  if (!deletedAt) return 30;
-  const expiresAt = deletedAt + 30 * 86400;
-  const nowSec = Math.floor(Date.now() / 1000);
-  return Math.max(1, Math.ceil((expiresAt - nowSec) / 86400));
 }
 
 export function parseSafeHttpUrl(rawUrl: string): string | null {
@@ -194,9 +189,20 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
   if (!entry) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center bg-zinc-50/60 dark:bg-zinc-950 text-zinc-500 p-8 text-center select-none transition-colors duration-150">
-        <div className="w-16 h-16 rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center text-zinc-400 dark:text-zinc-500 mb-4 shadow-sm dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
-          <Shield size={28} />
-        </div>
+        <img
+          src={logoBlack}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className="w-[68px] h-[68px] mb-4 block dark:hidden select-none pointer-events-none"
+        />
+        <img
+          src={logoWhite}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className="w-[68px] h-[68px] mb-4 hidden dark:block select-none pointer-events-none"
+        />
         <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{t("detail.emptyTitle")}</p>
         <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-xs leading-relaxed">
           {t("detail.emptySubtitle")}
@@ -244,23 +250,12 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
   // Main View: Selected Entry Details
   // --------------------------------------------------------------------------
   return (
-    <div className="relative flex-1 min-h-0 bg-zinc-50/60 dark:bg-zinc-950 flex flex-col h-full overflow-hidden text-left select-text transition-colors duration-150">
-      <RubberBandGlowBars axis="y" startRef={startGlowRef} endRef={endGlowRef} />
-
-      <div
-        ref={scrollRef}
-        {...rubberBandHandlers}
-        className="flex-1 overflow-y-auto overscroll-y-contain"
-      >
-        <div
-          ref={innerRef}
-          className="flex flex-col pb-8 transition-transform duration-150 ease-out will-change-transform"
-        >
-      {/* 1. Hero Identity Header */}
-      <div className="p-4 sm:px-6 sm:py-3.5 sm:min-h-[100px] shrink-0 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex flex-col justify-center">
+    <div className="flex-1 min-h-0 bg-zinc-50/60 dark:bg-zinc-950 flex flex-col h-full overflow-hidden text-left select-text transition-colors duration-150">
+      {/* 1. Hero Identity Header (fixed above rubber-band scroll container) */}
+      <div className="p-4 sm:px-6 sm:py-2.5 sm:min-h-[88px] shrink-0 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex flex-col justify-center">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 sm:gap-4">
           {/* Identity Icon & Title Group */}
-          <div className="flex items-start gap-3.5 min-w-0 flex-1">
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
             <div className="w-11 h-11 rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/90 dark:border-zinc-700/80 flex items-center justify-center text-zinc-700 dark:text-zinc-200 shrink-0 shadow-xs">
               {getCategoryIcon(entry.category, 20)}
             </div>
@@ -347,16 +342,29 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
         </div>
       </div>
 
+      {/* Scrollable Detail Content with scoped rubber-band glow */}
+      <div className="relative flex-1 min-h-0 overflow-hidden">
+        <RubberBandGlowBars axis="y" startRef={startGlowRef} endRef={endGlowRef} />
+
+        <div
+          ref={scrollRef}
+          {...rubberBandHandlers}
+          className="h-full overflow-y-auto overscroll-y-contain"
+        >
+          <div
+            ref={innerRef}
+            className="flex flex-col pb-8 transition-transform duration-150 ease-out will-change-transform"
+          >
       {/* Trashed Entry Banner */}
       {isTrashed && (
         <div className="mx-4 sm:mx-6 mt-4 py-2.5 border-y border-zinc-200/80 dark:border-zinc-800/80 text-zinc-700 dark:text-zinc-300 flex items-center gap-2 text-xs">
           <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
-          <span>{t("trash.banner", { days: computeTrashDaysLeft(deletedAt) })}</span>
+          <span>{t("trash.banner", { days: getTrashDaysLeft(deletedAt) })}</span>
         </div>
       )}
 
       {/* 2. Unified Seamless Field List Container */}
-      <div className="p-4 sm:p-6 flex flex-col gap-4 max-w-4xl">
+      <div className="p-4 sm:p-6 flex flex-col gap-4 w-full max-w-4xl mx-auto">
         {entry.fields.length > 0 && (
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between px-1">
@@ -661,6 +669,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
           <span>{t("detail.createdAt", { date: formatDate(entry.created_at) })}</span>
         </div>
       </div>
+          </div>
         </div>
       </div>
     </div>

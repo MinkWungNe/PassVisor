@@ -54,9 +54,9 @@ export const MobileAppBar: React.FC<MobileAppBarProps> = ({
   const hasPending = Boolean(syncStatus && syncStatus.pending_changes > 0);
 
   return (
-    <header className="min-h-14 w-full pt-[var(--safe-top,env(safe-area-inset-top,0px))] bg-zinc-100 dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between px-2 select-none shrink-0 z-50 relative transition-colors duration-200">
-      {/* Left slot: Back button or spacer to keep title centered */}
-      <div className="w-11 h-14 flex items-center justify-start shrink-0">
+    <header className="min-h-14 w-full pt-[var(--safe-top,env(safe-area-inset-top,0px))] bg-zinc-100 dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800 grid grid-cols-[minmax(44px,1fr)_auto_minmax(44px,1fr)] items-center px-2 select-none shrink-0 z-50 relative transition-colors duration-200">
+      {/* Left slot: Back button (symmetric grid column keeps title truly centered) */}
+      <div className="h-14 flex items-center justify-start">
         {showBack && (
           <button
             type="button"
@@ -70,12 +70,12 @@ export const MobileAppBar: React.FC<MobileAppBarProps> = ({
       </div>
 
       {/* Center slot: Page title */}
-      <h1 className="flex-1 text-center text-base font-semibold tracking-wide text-zinc-950 dark:text-white truncate px-2">
+      <h1 className="text-center text-base font-semibold tracking-wide text-zinc-950 dark:text-white truncate px-2 max-w-[60vw]">
         {title}
       </h1>
 
       {/* Right slot: Sync indicator + Quick lock action */}
-      <div className="min-w-11 h-14 flex items-center justify-end shrink-0">
+      <div className="h-14 flex items-center justify-end">
         {syncStatus?.configured && onSyncNow && (
           <button
             type="button"

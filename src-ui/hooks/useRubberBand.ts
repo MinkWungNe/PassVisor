@@ -46,12 +46,19 @@ export function useRubberBand({
 
   const isX = axis === "x";
   const translateProp = isX ? "translateX" : "translateY";
-  const glowScaleProp = isX ? "scaleY" : "scaleX";
+  // Scale along X for both axes: expands vertical bar symmetrically along edge, blooms horizontal wash inward.
+  const glowScaleProp = "scaleX";
+
+  const setGlowScale = (bar: HTMLDivElement, value: number) => {
+    // On horizontal ("x") bars, scale only the ambient wash so the 2px edge beam keeps constant thickness.
+    const target = isX ? bar.querySelector<HTMLElement>("[data-rb-ambient]") ?? bar : bar;
+    target.style.transform = `${glowScaleProp}(${value})`;
+  };
 
   const resetGlowBar = (bar: HTMLDivElement | null) => {
     if (!bar) return;
     bar.style.opacity = "0";
-    bar.style.transform = `${glowScaleProp}(0.7)`;
+    setGlowScale(bar, 0.75);
   };
 
   const resetAllBounce = () => {
@@ -113,7 +120,7 @@ export function useRubberBand({
       const activeBar = isAtStart ? startGlowRef.current : endGlowRef.current;
       if (activeBar) {
         activeBar.style.opacity = "1";
-        activeBar.style.transform = `${glowScaleProp}(${Math.min(0.92, 0.7 + (pull / maxWheelPull) * 0.22)})`;
+        setGlowScale(activeBar, Math.min(0.95, 0.75 + (pull / maxWheelPull) * 0.2));
       }
 
       if (bounceTimerRef.current) clearTimeout(bounceTimerRef.current);
@@ -162,7 +169,7 @@ export function useRubberBand({
       resetGlowBar(endGlowRef.current);
       if (startGlowRef.current) {
         startGlowRef.current.style.opacity = String(Math.min(1, pull / 14));
-        startGlowRef.current.style.transform = `${glowScaleProp}(${Math.min(0.98, 0.7 + (pull / maxTouchPull) * 0.28)})`;
+        setGlowScale(startGlowRef.current, Math.min(1, 0.75 + (pull / maxTouchPull) * 0.25));
       }
     } else if (atEnd && delta < 0) {
       if (touchPullDirRef.current !== "end") {
@@ -176,7 +183,7 @@ export function useRubberBand({
       resetGlowBar(startGlowRef.current);
       if (endGlowRef.current) {
         endGlowRef.current.style.opacity = String(Math.min(1, pull / 14));
-        endGlowRef.current.style.transform = `${glowScaleProp}(${Math.min(0.98, 0.7 + (pull / maxTouchPull) * 0.28)})`;
+        setGlowScale(endGlowRef.current, Math.min(1, 0.75 + (pull / maxTouchPull) * 0.25));
       }
     } else {
       if (touchPullDirRef.current !== null) {

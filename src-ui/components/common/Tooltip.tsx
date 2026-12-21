@@ -6,6 +6,7 @@
 
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useAnimatedPresence } from "../../hooks/useAnimatedPresence";
 
 export type TooltipPlacement = "top" | "bottom" | "left" | "right";
 
@@ -119,6 +120,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
 
   const tooltipId = useId();
   const [isOpen, setIsOpen] = useState(false);
+  const { shouldRender } = useAnimatedPresence(isOpen, 110);
   const [coords, setCoords] = useState<{ top: number; left: number }>({ top: -9999, left: -9999 });
 
   const triggerElRef = useRef<HTMLElement | null>(null);
@@ -301,15 +303,16 @@ export const Tooltip: React.FC<TooltipProps> = ({
   return (
     <>
       {trigger}
-      {isOpen &&
+      {shouldRender &&
         typeof document !== "undefined" &&
         createPortal(
           <div
             ref={bubbleRef}
             id={tooltipId}
-            role="tooltip"
-            onMouseEnter={cancelClose}
-            onMouseLeave={scheduleClose}
+            role={isOpen ? "tooltip" : undefined}
+            aria-hidden={!isOpen || undefined}
+            onMouseEnter={isOpen ? cancelClose : undefined}
+            onMouseLeave={isOpen ? scheduleClose : undefined}
             style={{
               top: `${coords.top}px`,
               left: `${coords.left}px`,
@@ -317,7 +320,9 @@ export const Tooltip: React.FC<TooltipProps> = ({
               color: "var(--tooltip-fg)",
               borderColor: "var(--tooltip-border)",
             }}
-            className={`animate-tooltip-in fixed z-[100] pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium leading-none shadow-lg select-none whitespace-nowrap ${className}`}
+            className={`${
+              isOpen ? "animate-tooltip-in pointer-events-auto" : "animate-tooltip-out pointer-events-none"
+            } fixed z-[100] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium leading-none shadow-lg select-none whitespace-nowrap ${className}`}
           >
             <span>{content}</span>
             {badge !== undefined && badge !== null && (

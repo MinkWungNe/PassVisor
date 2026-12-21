@@ -27,6 +27,7 @@ import { SearchBar } from "../common/SearchBar";
 import { Tooltip } from "../common/Tooltip";
 import { Button } from "../common/Button";
 import { SpotlightBorder } from "../common/SpotlightBorder";
+import { useAnimatedPresence } from "../../hooks/useAnimatedPresence";
 import { TotpFabSpeedDial } from "../mobile/TotpFabSpeedDial";
 import { formatTotpDigits, TotpCountdownRing } from "./TotpFieldView";
 import { AddEditTotpModal } from "./AddEditTotpModal";
@@ -81,6 +82,12 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
     right: number;
     openUpward: boolean;
   } | null>(null);
+  const { shouldRender: shouldRenderMenu } = useAnimatedPresence(Boolean(openMenu), 140);
+  const lastMenuRef = useRef(openMenu);
+  if (openMenu) {
+    lastMenuRef.current = openMenu;
+  }
+  const menuData = openMenu ?? lastMenuRef.current;
   const refreshInFlightRef = useRef(false);
 
   const { scrollRef, innerRef, startGlowRef, endGlowRef, handlers } = useRubberBand({
@@ -491,7 +498,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
                           </div>
 
                           {isCopied && (
-                            <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 animate-in fade-in duration-150">
+                            <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 animate-fade-in">
                               <Check size={13} />
                               {t("detail.copied")}
                             </span>
@@ -522,29 +529,32 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
         onScanned={(uri) => void handleQuickQrScanned(uri)}
       />
 
-      {openMenu &&
+      {shouldRenderMenu &&
+        menuData &&
         createPortal(
           <>
             <div
               aria-hidden="true"
-              className="fixed inset-0 z-40"
+              className={`fixed inset-0 z-40 ${openMenu ? "" : "pointer-events-none"}`}
               onClick={() => setOpenMenu(null)}
             />
             <div
               role="menu"
               aria-label={t("auth2fa.moreActions")}
               style={{
-                top: openMenu.openUpward ? undefined : openMenu.top,
-                bottom: openMenu.openUpward ? openMenu.top : undefined,
-                right: openMenu.right,
+                top: menuData.openUpward ? undefined : menuData.top,
+                bottom: menuData.openUpward ? menuData.top : undefined,
+                right: menuData.right,
               }}
-              className="fixed z-50 w-48 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl py-1 animate-in fade-in zoom-in-95 duration-100"
+              className={`fixed z-50 w-48 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl py-1 ${
+                openMenu ? "animate-pop-in" : "animate-pop-out pointer-events-none"
+              }`}
             >
               <button
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  const target = openMenu.item;
+                  const target = menuData.item;
                   setOpenMenu(null);
                   void onToggleFavoriteStandalone(target.entry_id).then(refreshCodes);
                 }}
@@ -553,20 +563,20 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
                 <Star
                   size={14}
                   className={
-                    openMenu.item.is_favorite
+                    menuData.item.is_favorite
                       ? "fill-amber-400 text-amber-400 shrink-0"
                       : "text-zinc-400 shrink-0"
                   }
                 />
                 <span>
-                  {openMenu.item.is_favorite ? t("detail.removeFav") : t("detail.addFav")}
+                  {menuData.item.is_favorite ? t("detail.removeFav") : t("detail.addFav")}
                 </span>
               </button>
               <button
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  const target = openMenu.item;
+                  const target = menuData.item;
                   setOpenMenu(null);
                   void handleOpenEditStandalone(target.entry_id);
                 }}
@@ -580,7 +590,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  const target = openMenu.item;
+                  const target = menuData.item;
                   setOpenMenu(null);
                   onDeleteStandalone(target.entry_id, target.entry_title);
                 }}

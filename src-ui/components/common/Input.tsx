@@ -8,6 +8,7 @@ import React, { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { Tooltip } from "./Tooltip";
 import { SpotlightBorder } from "./SpotlightBorder";
+import { useI18n } from "../../i18n";
 
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label?: string;
@@ -37,6 +38,7 @@ export const Input: React.FC<InputProps> = ({
   className = "",
   ...props
 }) => {
+  const { t } = useI18n();
   const [showPassword, setShowPassword] = useState(false);
 
   const effectiveType = isPassword ? (showPassword ? "text" : "password") : type;
@@ -87,12 +89,12 @@ export const Input: React.FC<InputProps> = ({
           {...props}
         />
         {isPassword && (
-          <Tooltip content={showPassword ? "Hide value" : "Show value"} placement="top">
+          <Tooltip content={showPassword ? t("input.hidePassword") : t("input.showPassword")} placement="top">
             <button
               type="button"
               tabIndex={-1}
               onClick={() => setShowPassword((prev) => !prev)}
-              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-label={showPassword ? t("input.hidePassword") : t("input.showPassword")}
               className="absolute right-1.5 p-2 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 focus:outline-none cursor-pointer transition-colors"
             >
               {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}

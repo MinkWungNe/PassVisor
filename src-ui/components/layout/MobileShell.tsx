@@ -324,16 +324,16 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                       counts={counts}
                     />
                     {isTrashView && headers.length > 0 && (
-                      <div className="px-3 py-2 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                      <div className="px-3 py-2 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 flex items-center justify-between gap-2 min-w-0">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 truncate min-w-0">
                           {t("trash.itemsCount", { count: headers.length })}
                         </span>
                         <button
                           type="button"
                           onClick={onEmptyTrash}
-                          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 active:bg-rose-500/20 cursor-pointer"
+                          className="shrink-0 whitespace-nowrap flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 active:bg-rose-500/20 cursor-pointer"
                         >
-                          <Trash2 size={12} />
+                          <Trash2 size={12} className="shrink-0" />
                           <span>{t("trash.emptyBtn")}</span>
                         </button>
                       </div>

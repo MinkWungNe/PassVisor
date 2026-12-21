@@ -1,7 +1,9 @@
 // ============================================================================
 // File: RubberBandGlowBars.tsx
-// Description: Shared boundary tension glow bars rendered at scroll edges
-//              when the user overscrolls horizontally ("x") or vertically ("y").
+// Description: Shared edge-aligned boundary tension glow bars rendered when
+//              overscrolling horizontally ("x") or vertically ("y"). Uses pure
+//              rgba gradients (no box-shadow or blur filter) for clean alpha
+//              falloff on desktop WebView2 and Android 8.0+ WebView.
 // ============================================================================
 
 import React from "react";
@@ -25,31 +27,41 @@ export const RubberBandGlowBars: React.FC<RubberBandGlowBarsProps> = ({
 }) => {
   const isX = axis === "x";
 
+  // Horizontal ("x"): outer fades opacity only; inner ambient scalesX so the 2px beam never thins.
+  // Vertical ("y"): inset by 2px symmetrically so border-b and fractional DPR scaling never shave the beam.
+  // will-change-[opacity,transform] keeps compositor layer promoted to avoid subpixel snap after animation.
   const startOuterClass = isX
-    ? `absolute left-0 inset-y-0 w-2.5 pointer-events-none ${zIndexClass} opacity-0 scale-y-[0.7] transition-all duration-300 ease-out flex items-center justify-center`
-    : `absolute top-0 inset-x-0 h-2.5 pointer-events-none ${zIndexClass} opacity-0 scale-x-[0.7] transition-all duration-300 ease-out flex items-center justify-center`;
+    ? `absolute left-0 inset-y-0 w-9 pointer-events-none ${zIndexClass} opacity-0 will-change-[opacity] transition-opacity duration-300 ease-out`
+    : `absolute top-0.5 inset-x-0 h-5 pointer-events-none ${zIndexClass} opacity-0 scale-x-[0.75] origin-top will-change-[opacity,transform] transition-[opacity,transform] duration-300 ease-out`;
 
   const endOuterClass = isX
-    ? `absolute right-0 inset-y-0 w-2.5 pointer-events-none ${zIndexClass} opacity-0 scale-y-[0.7] transition-all duration-300 ease-out flex items-center justify-center`
-    : `absolute bottom-0 inset-x-0 h-2.5 pointer-events-none ${zIndexClass} opacity-0 scale-x-[0.7] transition-all duration-300 ease-out flex items-center justify-center`;
+    ? `absolute right-0 inset-y-0 w-9 pointer-events-none ${zIndexClass} opacity-0 will-change-[opacity] transition-opacity duration-300 ease-out`
+    : `absolute bottom-0.5 inset-x-0 h-5 pointer-events-none ${zIndexClass} opacity-0 scale-x-[0.75] origin-bottom will-change-[opacity,transform] transition-[opacity,transform] duration-300 ease-out`;
 
-  const ambientClass = isX
-    ? "absolute inset-y-0 w-3 rounded-full bg-gradient-to-b from-zinc-800/0 via-zinc-500/25 to-zinc-800/0 dark:from-white/0 dark:via-white/35 dark:to-white/0 blur-[2px]"
-    : "absolute inset-x-0 h-3 rounded-full bg-gradient-to-r from-zinc-800/0 via-zinc-500/25 to-zinc-800/0 dark:from-white/0 dark:via-white/35 dark:to-white/0 blur-[2px]";
+  const startAmbientClass = isX
+    ? "absolute inset-0 rb-ambient-left origin-left scale-x-[0.75] will-change-transform transition-transform duration-300 ease-out"
+    : "absolute inset-0 rb-ambient-top";
+  const endAmbientClass = isX
+    ? "absolute inset-0 rb-ambient-right origin-right scale-x-[0.75] will-change-transform transition-transform duration-300 ease-out"
+    : "absolute inset-0 rb-ambient-bottom";
 
-  const beamClass = isX
-    ? "relative h-full w-[2.5px] rounded-full bg-gradient-to-b from-zinc-800/0 via-zinc-700 to-zinc-800/0 dark:from-white/0 dark:via-white dark:to-white/0 shadow-[0_0_10px_rgba(0,0,0,0.2)] dark:shadow-[0_0_16px_rgba(255,255,255,0.95)]"
-    : "relative w-full h-[2.5px] rounded-full bg-gradient-to-r from-zinc-800/0 via-zinc-700 to-zinc-800/0 dark:from-white/0 dark:via-white dark:to-white/0 shadow-[0_0_10px_rgba(0,0,0,0.2)] dark:shadow-[0_0_16px_rgba(255,255,255,0.95)]";
+  // Horizontal ("x") uses a thinner 2px edge beam; vertical ("y") keeps 3px for symmetrical top/bottom rendering.
+  const startBeamClass = isX
+    ? "absolute left-0 inset-y-0 w-[2px] rb-beam-y"
+    : "absolute top-0 inset-x-0 h-[3px] rb-beam-x";
+  const endBeamClass = isX
+    ? "absolute right-0 inset-y-0 w-[2px] rb-beam-y"
+    : "absolute bottom-0 inset-x-0 h-[3px] rb-beam-x";
 
   return (
     <>
       <div ref={startRef} data-testid={startTestId} className={startOuterClass}>
-        <div className={ambientClass} />
-        <div className={beamClass} />
+        <div data-rb-ambient="" className={startAmbientClass} />
+        <div className={startBeamClass} />
       </div>
       <div ref={endRef} data-testid={endTestId} className={endOuterClass}>
-        <div className={ambientClass} />
-        <div className={beamClass} />
+        <div data-rb-ambient="" className={endAmbientClass} />
+        <div className={endBeamClass} />
       </div>
     </>
   );

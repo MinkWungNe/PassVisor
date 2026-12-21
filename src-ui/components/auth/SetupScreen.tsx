@@ -162,9 +162,9 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
             size="lg"
             isLoading={isLoading}
             shake={isShaking}
+            icon={<Sparkles size={16} />}
             className="w-full"
           >
-            <Sparkles size={16} />
             <span>{t("setup.submit")}</span>
           </Button>
         </form>
@@ -179,9 +179,9 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
             size="md"
             disabled={isLoading}
             onClick={() => setIsJoinModalOpen(true)}
+            icon={<CloudDownload size={15} />}
             className="w-full"
           >
-            <CloudDownload size={15} />
             <span>{t("sync.setupJoinBtn")}</span>
           </Button>
         </div>

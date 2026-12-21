@@ -4,7 +4,7 @@
 //              categories, favorites view, generator, settings, and vault lock.
 // ============================================================================
 
-import React from "react";
+import React, { useState } from "react";
 import {
   KeyRound,
   FileText,
@@ -21,11 +21,16 @@ import {
   ShieldAlert,
   Trash2,
   RefreshCw,
+  ChevronDown,
 } from "lucide-react";
+
+const CUSTOM_EXPANDED_KEY = "passvisor_sidebar_custom_expanded";
 import { CustomCategory, SyncStatus } from "../../types";
 import { useI18n } from "../../i18n";
 import { Tooltip } from "../common/Tooltip";
 import { SpotlightBorder } from "../common/SpotlightBorder";
+import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
+import { useRubberBand } from "../../hooks/useRubberBand";
 
 export interface SidebarProps {
   selectedCategory: string;
@@ -40,6 +45,7 @@ export interface SidebarProps {
   onLock: () => void;
   isAuthenticatorActive: boolean;
   isSecurityAuditActive: boolean;
+  isGeneratorActive?: boolean;
   isSettingsActive: boolean;
   counts?: Record<string, number>;
   width?: number;
@@ -62,6 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onLock,
   isAuthenticatorActive,
   isSecurityAuditActive,
+  isGeneratorActive = false,
   isSettingsActive,
   counts,
   width = 224,
@@ -72,6 +79,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const { t } = useI18n();
   const isCollapsed = width < 100;
+  const { scrollRef, innerRef, startGlowRef, endGlowRef, handlers } = useRubberBand({
+    axis: "y",
+  });
+  const [isCustomExpanded, setIsCustomExpanded] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(CUSTOM_EXPANDED_KEY) !== "false";
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleCustomExpanded = () => {
+    setIsCustomExpanded((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(CUSTOM_EXPANDED_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const categories = [
     { id: "all", label: t("cat.all"), icon: Layers },
@@ -80,6 +109,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: "card", label: t("cat.card"), icon: CreditCard },
     { id: "note", label: t("cat.note"), icon: FileText },
   ];
+
+  const isTrashActive =
+    !isSettingsActive &&
+    !isAuthenticatorActive &&
+    !isSecurityAuditActive &&
+    !isGeneratorActive &&
+    selectedCategory === "trash";
+  const trashCount = counts?.trash ?? 0;
 
   return (
     <aside
@@ -90,9 +127,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           : "transition-[background-color,border-color] duration-150"
       } overflow-hidden`}
     >
-      {/* Categories Menu */}
-      <div className="flex flex-col gap-3 min-w-0 w-full flex-1 overflow-y-auto">
-        <nav className="flex flex-col gap-1 min-w-0 w-full">
+      {/* Categories Menu (built-in pinned, only custom list scrolls) */}
+      <div className="flex flex-col gap-3 min-w-0 min-h-0 w-full flex-1">
+        <nav className="flex flex-col gap-1 min-w-0 w-full shrink-0">
           <div className="h-5 mb-1 px-3 flex items-center">
             {!isCollapsed ? (
               <span className="animate-sidebar-mode text-[10px] font-semibold text-zinc-500 uppercase tracking-wider select-none truncate">
@@ -108,6 +145,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               !isSettingsActive &&
               !isAuthenticatorActive &&
               !isSecurityAuditActive &&
+              !isGeneratorActive &&
               selectedCategory === cat.id;
             return (
               <Tooltip
@@ -156,85 +194,118 @@ export const Sidebar: React.FC<SidebarProps> = ({
           })}
         </nav>
 
-        {/* User Custom Categories */}
-        <div className="flex flex-col gap-1 min-w-0 w-full pt-2 border-t border-zinc-200/80 dark:border-zinc-800/80">
-          <div className={`h-6 mb-1 flex items-center ${isCollapsed ? "justify-center" : "justify-between px-3"}`}>
+        {/* User Custom Categories (collapsible + independently scrollable) */}
+        <div className="flex flex-col gap-1 min-w-0 min-h-0 w-full flex-1 pt-2 border-t border-zinc-200/80 dark:border-zinc-800/80">
+          <div className={`h-6 mb-1 shrink-0 flex items-center ${isCollapsed ? "justify-center" : "justify-between px-2"}`}>
             {!isCollapsed && (
-              <span className="animate-sidebar-mode text-[10px] font-semibold text-zinc-500 uppercase tracking-wider truncate">
-                {t("cat.customHeading")}
-              </span>
+              <button
+                type="button"
+                onClick={toggleCustomExpanded}
+                aria-expanded={isCustomExpanded}
+                className="animate-sidebar-mode flex items-center gap-1 min-w-0 flex-1 px-1 py-0.5 rounded-md text-[10px] font-semibold text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 uppercase tracking-wider transition-colors cursor-pointer"
+              >
+                <ChevronDown
+                  size={12}
+                  className={`shrink-0 transition-transform duration-200 ${
+                    isCustomExpanded ? "rotate-0" : "-rotate-90"
+                  }`}
+                />
+                <span className="truncate">{t("cat.customHeading")}</span>
+                {!isCustomExpanded && customCategories.length > 0 && (
+                  <span className="shrink-0 font-mono tabular-nums text-[9px] text-zinc-400 dark:text-zinc-500 ml-0.5">
+                    ({customCategories.length})
+                  </span>
+                )}
+              </button>
             )}
             <Tooltip content={t("cat.newButton")} placement="right">
               <button
                 type="button"
                 onClick={onOpenCreateCategory}
                 aria-label={t("cat.newButton")}
-                className="p-1 rounded-lg text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                className="p-1 shrink-0 rounded-lg text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
               >
                 <Plus size={13} />
               </button>
             </Tooltip>
           </div>
 
-          {customCategories.map((cat) => {
-            const isActive =
-              !isSettingsActive &&
-              !isAuthenticatorActive &&
-              !isSecurityAuditActive &&
-              selectedCategory === cat.name;
-            const count = counts?.[cat.name] ?? 0;
-            return (
+          {(isCustomExpanded || isCollapsed) && (
+            <div className="relative flex-1 min-h-0 -mx-0.5 overflow-hidden">
+              <RubberBandGlowBars axis="y" startRef={startGlowRef} endRef={endGlowRef} />
               <div
-                key={cat.id}
-                className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 rounded-xl text-xs font-medium border transition-colors duration-150 min-w-0 ${
-                  isActive
-                    ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
-                    : "bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100"
-                }`}
+                ref={scrollRef}
+                {...handlers}
+                className="h-full overflow-y-auto overscroll-y-contain px-0.5 py-0.5"
               >
-                <SpotlightBorder radius={12} />
-                <Tooltip content={cat.name} badge={count} placement="right" disabled={!isCollapsed}>
-                  <button
-                    type="button"
-                    onClick={() => onSelectCategory(cat.name)}
-                    className="flex items-center gap-2.5 flex-1 min-w-0 h-full text-left cursor-pointer"
+                <div
+                  ref={innerRef}
+                  className="flex flex-col gap-1 transition-transform duration-150 ease-out will-change-transform"
+                >
+                  {customCategories.map((cat) => {
+                const isActive =
+                  !isSettingsActive &&
+                  !isAuthenticatorActive &&
+                  !isSecurityAuditActive &&
+                  !isGeneratorActive &&
+                  selectedCategory === cat.name;
+                const count = counts?.[cat.name] ?? 0;
+                return (
+                  <div
+                    key={cat.id}
+                    className={`relative group spotlight-card flex items-center h-9 shrink-0 w-full px-3 gap-2.5 rounded-xl text-xs font-medium border transition-colors duration-150 min-w-0 ${
+                      isActive
+                        ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
+                        : "bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100"
+                    }`}
                   >
-                    <Tag
-                      size={16}
-                      className={`shrink-0 ${
-                        isActive
-                          ? "text-zinc-950 dark:text-white"
-                          : "text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100"
-                      }`}
-                    />
-                    {!isCollapsed && (
-                      <span className="animate-sidebar-mode truncate flex-1 min-w-0">{cat.name}</span>
-                    )}
-                  </button>
-                </Tooltip>
-                {!isCollapsed && (
-                  <div className="animate-sidebar-mode flex items-center gap-1 shrink-0">
-                    <span className="text-[10px] font-mono font-semibold tabular-nums text-zinc-400 dark:text-zinc-500">
-                      {count}
-                    </span>
-                    <Tooltip content={t("cat.deleteTitle")} placement="right">
+                    <SpotlightBorder radius={12} />
+                    <Tooltip content={cat.name} badge={count} placement="right" disabled={!isCollapsed}>
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteCategory(cat);
-                        }}
-                        aria-label={`${t("cat.deleteTitle")}: ${cat.name}`}
-                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 rounded text-zinc-400 hover:text-rose-500 transition-opacity cursor-pointer"
+                        onClick={() => onSelectCategory(cat.name)}
+                        className="flex items-center gap-2.5 flex-1 min-w-0 h-full text-left cursor-pointer"
                       >
-                        <X size={12} />
+                        <Tag
+                          size={16}
+                          className={`shrink-0 ${
+                            isActive
+                              ? "text-zinc-950 dark:text-white"
+                              : "text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100"
+                          }`}
+                        />
+                        {!isCollapsed && (
+                          <span className="animate-sidebar-mode truncate flex-1 min-w-0">{cat.name}</span>
+                        )}
                       </button>
                     </Tooltip>
+                    {!isCollapsed && (
+                      <div className="animate-sidebar-mode flex items-center gap-1 shrink-0">
+                        <span className="text-[10px] font-mono font-semibold tabular-nums text-zinc-400 dark:text-zinc-500 group-hover:hidden group-focus-within:hidden">
+                          {count}
+                        </span>
+                        <Tooltip content={t("cat.deleteTitle")} placement="right">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteCategory(cat);
+                            }}
+                            aria-label={`${t("cat.deleteTitle")}: ${cat.name}`}
+                            className="hidden group-hover:inline-flex group-focus-within:inline-flex items-center justify-center p-0.5 rounded text-zinc-400 hover:text-rose-500 transition-colors cursor-pointer"
+                          >
+                            <X size={12} />
+                          </button>
+                        </Tooltip>
+                      </div>
+                    )}
                   </div>
-                )}
+                );
+              })}
+                </div>
               </div>
-            );
-          })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -287,67 +358,69 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <Tooltip content={t("gen.title")} placement="right" disabled={!isCollapsed}>
           <button
+            type="button"
             onClick={onOpenGenerator}
-            className="relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border border-transparent bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 transition-colors duration-150 cursor-pointer"
+            className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
+              isGeneratorActive
+                ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
+                : "bg-zinc-50 dark:bg-zinc-950 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
+            }`}
           >
             <SpotlightBorder radius={12} />
-            <Sparkles size={16} className="shrink-0 text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100" />
+            <Sparkles
+              size={16}
+              className={`shrink-0 ${
+                isGeneratorActive
+                  ? "text-zinc-950 dark:text-white"
+                  : "text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100"
+              }`}
+            />
             {!isCollapsed && <span className="animate-sidebar-mode truncate">{t("nav.generator")}</span>}
           </button>
         </Tooltip>
 
-        {(() => {
-          const isTrashActive =
-            !isSettingsActive &&
-            !isAuthenticatorActive &&
-            !isSecurityAuditActive &&
-            selectedCategory === "trash";
-          const trashCount = counts?.trash ?? 0;
-          return (
-            <Tooltip
-              content={t("cat.trash")}
-              badge={trashCount}
-              placement="right"
-              disabled={!isCollapsed}
-            >
-              <button
-                type="button"
-                onClick={() => onSelectCategory("trash")}
-                className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer min-w-0 ${
-                  isTrashActive
-                    ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
-                    : "bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100"
-                }`}
-              >
-                <SpotlightBorder radius={12} />
-                <Trash2
-                  size={16}
-                  className={`shrink-0 ${
+        <Tooltip
+          content={t("cat.trash")}
+          badge={trashCount}
+          placement="right"
+          disabled={!isCollapsed}
+        >
+          <button
+            type="button"
+            onClick={() => onSelectCategory("trash")}
+            className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer min-w-0 ${
+              isTrashActive
+                ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
+                : "bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100"
+            }`}
+          >
+            <SpotlightBorder radius={12} />
+            <Trash2
+              size={16}
+              className={`shrink-0 ${
+                isTrashActive
+                  ? "text-zinc-950 dark:text-white"
+                  : "text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100"
+              }`}
+            />
+            {!isCollapsed && (
+              <>
+                <span className="animate-sidebar-mode truncate flex-1 min-w-0 text-left">
+                  {t("cat.trash")}
+                </span>
+                <span
+                  className={`animate-sidebar-mode shrink-0 ml-1.5 text-[10px] font-mono font-semibold tabular-nums ${
                     isTrashActive
-                      ? "text-zinc-950 dark:text-white"
-                      : "text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100"
+                      ? "text-zinc-600 dark:text-zinc-400"
+                      : "text-zinc-400 dark:text-zinc-500 group-hover:text-zinc-700 dark:group-hover:text-zinc-300"
                   }`}
-                />
-                {!isCollapsed && (
-                  <>
-                    <span className="animate-sidebar-mode truncate flex-1 min-w-0 text-left">
-                      {t("cat.trash")}
-                    </span>
-                    <span
-                      className={`animate-sidebar-mode shrink-0 ml-1.5 text-[10px] font-mono font-semibold tabular-nums ${
-                        isTrashActive
-                          ? "text-zinc-600 dark:text-zinc-400"
-                          : "text-zinc-400 dark:text-zinc-500 group-hover:text-zinc-700 dark:group-hover:text-zinc-300"
-                      }`}
-                    >
-                      {trashCount}
-                    </span>
-                  </>
-                )}
-              </button>
-            </Tooltip>
-          );
-        })()}
+                >
+                  {trashCount}
+                </span>
+              </>
+            )}
+          </button>
+        </Tooltip>
 
         <Tooltip content={t("nav.settings")} placement="right" disabled={!isCollapsed}>
           <button

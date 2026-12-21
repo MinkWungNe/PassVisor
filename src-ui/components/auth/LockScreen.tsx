@@ -159,9 +159,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             isLoading={isLoading && !isBioPending}
             disabled={isBioPending}
             shake={isShaking}
+            icon={<Unlock size={16} />}
             className="w-full"
           >
-            <Unlock size={16} />
             <span>{t("lock.submit")}</span>
           </Button>
 
@@ -181,9 +181,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 isLoading={isBioPending}
                 disabled={isLoading && !isBioPending}
                 onClick={() => void handleBiometricUnlock()}
+                icon={<Fingerprint size={16} />}
                 className="w-full"
               >
-                <Fingerprint size={16} />
                 <span>{biometricButtonLabel}</span>
               </Button>
             </div>

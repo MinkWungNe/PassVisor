@@ -82,15 +82,7 @@ export const TitleBar: React.FC = () => {
     try {
       const appWindow = getCurrentWindow();
       if (e.detail === 2) {
-        // Double-click detected: explicitly toggle maximize
-        const maximized = await appWindow.isMaximized();
-        if (maximized) {
-          await appWindow.unmaximize();
-          setIsMaximized(false);
-        } else {
-          await appWindow.maximize();
-          setIsMaximized(true);
-        }
+        await handleToggleMaximize();
       } else if (e.detail === 1) {
         // Single-click detected: start dragging window
         await appWindow.startDragging();
@@ -106,7 +98,7 @@ export const TitleBar: React.FC = () => {
       className="h-8 w-full bg-zinc-100 dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between select-none shrink-0 z-50 relative transition-colors duration-150 cursor-default"
     >
       {/* Left Branding / Title */}
-      <div className="flex items-center gap-2 pl-3 select-none pointer-events-none">
+      <div className="flex items-center gap-2 pl-3 pr-2 min-w-0 select-none pointer-events-none">
         <img
           src={logoBlack}
           alt=""
@@ -121,11 +113,11 @@ export const TitleBar: React.FC = () => {
           draggable={false}
           className="w-4 h-4 hidden dark:block shrink-0 select-none pointer-events-none"
         />
-        <span className="text-xs tracking-wide select-none pointer-events-none">
+        <span className="text-xs tracking-wide truncate select-none pointer-events-none">
           <strong className="font-bold text-zinc-900 dark:text-white">
             PassVisor
           </strong>
-          <span className="font-normal text-zinc-500 dark:text-zinc-400">
+          <span className="hidden sm:inline font-normal text-zinc-500 dark:text-zinc-400">
             {" "} - {t("app.tagline")}
           </span>
         </span>
@@ -135,13 +127,13 @@ export const TitleBar: React.FC = () => {
       <div className="flex-1 h-full pointer-events-none" />
 
       {/* Right Window Control Buttons */}
-      <div className="flex items-center h-full pointer-events-auto">
+      <div className="flex items-center h-full shrink-0 pointer-events-auto">
         {/* Minimize Button */}
-        <Tooltip content="Minimize" placement="bottom">
+        <Tooltip content={t("window.minimize")} placement="bottom">
           <button
             type="button"
             onClick={handleMinimize}
-            aria-label="Minimize Window"
+            aria-label={t("window.minimize")}
             className="w-11 h-8 flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             <Minus size={13} />
@@ -149,11 +141,11 @@ export const TitleBar: React.FC = () => {
         </Tooltip>
 
         {/* Maximize / Restore Button */}
-        <Tooltip content={isMaximized ? "Restore" : "Maximize"} placement="bottom">
+        <Tooltip content={isMaximized ? t("window.restore") : t("window.maximize")} placement="bottom">
           <button
             type="button"
             onClick={handleToggleMaximize}
-            aria-label={isMaximized ? "Restore Window" : "Maximize Window"}
+            aria-label={isMaximized ? t("window.restore") : t("window.maximize")}
             className="w-11 h-8 flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             {isMaximized ? <Copy size={11} className="rotate-180" /> : <Square size={11} />}
@@ -161,11 +153,11 @@ export const TitleBar: React.FC = () => {
         </Tooltip>
 
         {/* Close Button */}
-        <Tooltip content="Close" placement="bottom">
+        <Tooltip content={t("window.close")} placement="bottom">
           <button
             type="button"
             onClick={handleClose}
-            aria-label="Close Window"
+            aria-label={t("window.close")}
             className="w-11 h-8 flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 text-zinc-500 hover:text-white hover:bg-rose-600 dark:text-zinc-400 dark:hover:text-white dark:hover:bg-rose-600 transition-colors cursor-pointer"
           >
             <X size={13} />
