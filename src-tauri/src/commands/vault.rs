@@ -318,6 +318,52 @@ pub async fn set_auto_lock_timeout(
     exec_set_auto_lock_timeout(&state, timeout_secs).await
 }
 
+/// Atomically rotates the vault master key off the async executor, cleans up any
+/// invalidated OS biometric key material, and unlocks the active session.
+pub(crate) async fn rotate_master_key_and_unlock(
+    state: &AppState,
+    old_key: Zeroizing<[u8; 32]>,
+    new_key: Zeroizing<[u8; 32]>,
+    new_salt: [u8; 16],
+    new_params: KdfParams,
+) -> Result<(), CommandError> {
+    let bio_backend = crate::biometric::default_backend();
+    let old_bio_cleanup = {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        super::biometric::read_os_bio_cleanup_info(&conn, bio_backend.as_ref())
+    };
+
+    let db = Arc::clone(&state.db);
+    let rotation_key = new_key.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        Ok::<_, CommandError>(db::rotate_master_key(
+            &conn,
+            &old_key,
+            &rotation_key,
+            &new_salt,
+            &new_params,
+        )?)
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))??;
+
+    // Best-effort cleanup of any OS-managed hardware biometric key after rotation revokes key_slots
+    if let Some((ctx, meta)) = old_bio_cleanup {
+        let _ = bio_backend.delete_os_key(&ctx, &meta);
+    }
+
+    let mut session = state.write_session()?;
+    session.unlock(new_key);
+
+    Ok(())
+}
+
 /// Verifies the current master password, derives a fresh key with a new random salt,
 /// atomically re-encrypts all entries + vault_meta, and keeps the session unlocked.
 pub async fn exec_change_master_password(
@@ -382,42 +428,7 @@ pub async fn exec_change_master_password(
     .map_err(|e| CommandError::InternalError(e.to_string()))??;
 
     let _still_unlocked = state.get_active_session_key()?;
-
-    let bio_backend = crate::biometric::default_backend();
-    let old_bio_cleanup = {
-        let conn = state
-            .db
-            .lock()
-            .map_err(|e| CommandError::InternalError(e.to_string()))?;
-        super::biometric::read_os_bio_cleanup_info(&conn, bio_backend.as_ref())
-    };
-
-    let db = Arc::clone(&state.db);
-    let rotation_key = new_key.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let conn = db
-            .lock()
-            .map_err(|e| CommandError::InternalError(e.to_string()))?;
-        Ok::<_, CommandError>(db::rotate_master_key(
-            &conn,
-            &old_key,
-            &rotation_key,
-            &new_salt,
-            &new_params,
-        )?)
-    })
-    .await
-    .map_err(|e| CommandError::InternalError(e.to_string()))??;
-
-    // Best-effort cleanup of any OS-managed hardware biometric key after rotation revokes key_slots
-    if let Some((ctx, meta)) = old_bio_cleanup {
-        let _ = bio_backend.delete_os_key(&ctx, &meta);
-    }
-
-    let mut session = state.write_session()?;
-    session.unlock(new_key);
-
-    Ok(())
+    rotate_master_key_and_unlock(state, old_key, new_key, new_salt, new_params).await
 }
 
 #[tauri::command]

@@ -7,6 +7,7 @@
 pub mod cipher;
 pub mod health;
 pub mod kdf;
+pub mod recovery;
 pub mod totp;
 
 use thiserror::Error;
@@ -30,6 +31,9 @@ pub enum CryptoError {
 
     #[error("Invalid TOTP secret or otpauth URI: {0}")]
     InvalidTotpInput(String),
+
+    #[error("Invalid recovery key: {0}")]
+    InvalidRecoveryKey(String),
 }
 
 pub use cipher::{
@@ -44,6 +48,10 @@ pub use kdf::{
     derive_key, derive_key_with_params, generate_salt, KdfParams,
     ARGON2_ITERATIONS, ARGON2_MEMORY_KIB, ARGON2_PARALLELISM, KEY_LENGTH,
     MAX_KDF_ITERATIONS, MAX_KDF_MEMORY_KIB, MAX_KDF_PARALLELISM,
+};
+pub use recovery::{
+    build_recovery_aad, format_recovery_key, generate_recovery_key, parse_recovery_key,
+    unwrap_master_key_with_recovery, wrap_master_key_with_recovery, RECOVERY_KEY_SLOT_TYPE,
 };
 pub use totp::{
     decode_base32, generate_totp_at, generate_totp_now, parse_totp_input, ParsedTotpUri,
@@ -305,5 +313,34 @@ mod tests {
 
         // Empty AAD must also fail authentication
         assert_eq!(decrypt(&key, &encrypted).err(), Some(CryptoError::DecryptionFailed));
+    }
+
+    #[test]
+    fn test_recovery_key_format_parse_and_aad_wrapping() {
+        let (raw, formatted, hint) = generate_recovery_key();
+        assert!(formatted.starts_with("PV-"));
+        assert_eq!(hint.len(), 4);
+
+        // Exact roundtrip, lowercase without prefix, and spaces ignored
+        let parsed1 = parse_recovery_key(&formatted).unwrap();
+        assert_eq!(*parsed1, *raw);
+        let lower_stripped = formatted.strip_prefix("PV-").unwrap().to_lowercase().replace('-', " ");
+        let parsed2 = parse_recovery_key(&lower_stripped).unwrap();
+        assert_eq!(*parsed2, *raw);
+
+        // Reject invalid characters and wrong length
+        assert!(parse_recovery_key("PV-INVALID!189").is_err());
+        assert!(parse_recovery_key("PV-AAAA-BBBB").is_err());
+
+        // AAD-bound wrap/unwrap & tamper rejection
+        let master_key = [0x99u8; 32];
+        let wrapped = wrap_master_key_with_recovery(&raw, &master_key, "vault-abc", 1).unwrap();
+        let unwrapped = unwrap_master_key_with_recovery(&raw, &wrapped, "vault-abc", 1).unwrap();
+        assert_eq!(*unwrapped, master_key);
+
+        assert!(unwrap_master_key_with_recovery(&raw, &wrapped, "vault-other", 1).is_err());
+        assert!(unwrap_master_key_with_recovery(&raw, &wrapped, "vault-abc", 2).is_err());
+        let wrong_key = [0x11u8; 32];
+        assert!(unwrap_master_key_with_recovery(&wrong_key, &wrapped, "vault-abc", 1).is_err());
     }
 }

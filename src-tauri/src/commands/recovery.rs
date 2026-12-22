@@ -1,0 +1,233 @@
+// ============================================================================
+// File: recovery.rs
+// Description: IPC commands for offline 256-bit Recovery Key generation, status
+//              lookup, revocation, and emergency Master Password reset.
+// ============================================================================
+
+use serde::{Deserialize, Serialize};
+use tauri::State;
+use zeroize::Zeroizing;
+
+use crate::crypto::{kdf, recovery, CryptoError, KdfParams};
+use crate::db;
+use crate::util::unix_now_secs;
+use super::error::CommandError;
+use super::state::AppState;
+use super::vault::{rotate_master_key_and_unlock, MIN_MASTER_PASSWORD_LEN};
+
+/// Non-secret metadata snapshot stored inside `key_slots.metadata` for recovery keys.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct RecoverySlotMetadata {
+    hint: String,
+    created_at: i64,
+}
+
+/// Frontend-safe recovery key status (safe to query while locked or unlocked).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryKeyStatus {
+    pub enabled: bool,
+    pub hint: Option<String>,
+    pub created_at: Option<i64>,
+}
+
+/// One-time payload returned immediately after generating a new Recovery Key.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GeneratedRecoveryKey {
+    pub recovery_key: String,
+    pub hint: String,
+    pub created_at: i64,
+}
+
+// ----------------------------------------------------------------------------
+// 1. exec_get_recovery_key_status
+// - Queries whether a valid recovery_key slot exists for the current key_version.
+//   Safe to invoke both while locked (LockScreen) and unlocked (SettingsView).
+// ----------------------------------------------------------------------------
+pub async fn exec_get_recovery_key_status(state: &AppState) -> Result<RecoveryKeyStatus, CommandError> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|e| CommandError::InternalError(e.to_string()))?;
+
+    if !db::is_vault_initialized(&conn)? {
+        return Ok(RecoveryKeyStatus {
+            enabled: false,
+            hint: None,
+            created_at: None,
+        });
+    }
+
+    let slot_opt = db::get_valid_key_slot(&conn, recovery::RECOVERY_KEY_SLOT_TYPE)?;
+    match slot_opt {
+        Some(slot) => {
+            let meta: Option<RecoverySlotMetadata> = serde_json::from_str(&slot.metadata).ok();
+            Ok(RecoveryKeyStatus {
+                enabled: true,
+                hint: meta.as_ref().map(|m| m.hint.clone()),
+                created_at: meta.map(|m| m.created_at).or(Some(slot.created_at)),
+            })
+        }
+        None => Ok(RecoveryKeyStatus {
+            enabled: false,
+            hint: None,
+            created_at: None,
+        }),
+    }
+}
+
+#[tauri::command]
+pub async fn get_recovery_key_status(
+    state: State<'_, AppState>,
+) -> Result<RecoveryKeyStatus, CommandError> {
+    exec_get_recovery_key_status(&state).await
+}
+
+// ----------------------------------------------------------------------------
+// 2. exec_generate_recovery_key
+// - Generates a fresh 256-bit recovery key, wraps the active master key inside
+//   `key_slots`, and returns the formatted key once.
+// ----------------------------------------------------------------------------
+pub async fn exec_generate_recovery_key(state: &AppState) -> Result<GeneratedRecoveryKey, CommandError> {
+    let master_key = state.get_active_session_key()?;
+    let (raw_recovery_key, formatted_key, hint) = recovery::generate_recovery_key();
+    let now = unix_now_secs();
+
+    let metadata = serde_json::to_string(&RecoverySlotMetadata {
+        hint: hint.clone(),
+        created_at: now,
+    })
+    .map_err(|e| CommandError::InternalError(e.to_string()))?;
+
+    {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        let vault_id = db::get_vault_id(&conn)?;
+        let key_version = db::get_vault_key_version(&conn)?;
+        let wrapped = recovery::wrap_master_key_with_recovery(
+            &raw_recovery_key,
+            &master_key,
+            &vault_id,
+            key_version,
+        )?;
+        db::upsert_key_slot(
+            &conn,
+            recovery::RECOVERY_KEY_SLOT_TYPE,
+            &wrapped,
+            &metadata,
+            key_version,
+        )?;
+    }
+
+    Ok(GeneratedRecoveryKey {
+        recovery_key: (*formatted_key).clone(),
+        hint,
+        created_at: now,
+    })
+}
+
+#[tauri::command]
+pub async fn generate_recovery_key(
+    state: State<'_, AppState>,
+) -> Result<GeneratedRecoveryKey, CommandError> {
+    exec_generate_recovery_key(&state).await
+}
+
+// ----------------------------------------------------------------------------
+// 3. exec_revoke_recovery_key
+// - Deletes the stored recovery_key slot while the vault is unlocked.
+// ----------------------------------------------------------------------------
+pub async fn exec_revoke_recovery_key(state: &AppState) -> Result<bool, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state
+        .db
+        .lock()
+        .map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::delete_key_slot_by_type(&conn, recovery::RECOVERY_KEY_SLOT_TYPE)?)
+}
+
+#[tauri::command]
+pub async fn revoke_recovery_key(state: State<'_, AppState>) -> Result<bool, CommandError> {
+    exec_revoke_recovery_key(&state).await
+}
+
+// ----------------------------------------------------------------------------
+// 4. exec_recover_vault_with_key
+// - Emergency unlock & Master Password reset using a valid Recovery Key.
+//   Atomically re-encrypts entries + sync config, bumps key_version, revokes
+//   all prior key_slots (including the consumed recovery key), clears OS
+//   biometric keys, and unlocks the active session.
+// ----------------------------------------------------------------------------
+pub async fn exec_recover_vault_with_key(
+    state: &AppState,
+    recovery_key_input: Zeroizing<String>,
+    new_master_password: Zeroizing<String>,
+) -> Result<(), CommandError> {
+    if new_master_password.chars().count() < MIN_MASTER_PASSWORD_LEN {
+        return Err(CommandError::InvalidInput(format!(
+            "Master password must be at least {} characters long",
+            MIN_MASTER_PASSWORD_LEN
+        )));
+    }
+
+    let _kdf_guard = state.acquire_kdf_guard()?;
+
+    // Step 1. Parse and validate the user-supplied Recovery Key format
+    let recovery_key = recovery::parse_recovery_key(&recovery_key_input)?;
+
+    // Step 2. Fetch vault metadata and valid recovery_key slot, then unwrap master key
+    let old_master_key = {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        if !db::is_vault_initialized(&conn)? {
+            return Err(CommandError::VaultUninitialized);
+        }
+        let vault_id = db::get_vault_id(&conn)?;
+        let key_version = db::get_vault_key_version(&conn)?;
+        let slot = db::get_valid_key_slot(&conn, recovery::RECOVERY_KEY_SLOT_TYPE)?
+            .ok_or_else(|| CommandError::InvalidInput("No active recovery key configured".to_string()))?;
+
+        let unwrapped = recovery::unwrap_master_key_with_recovery(
+            &recovery_key,
+            &slot.wrapped_key,
+            &vault_id,
+            key_version,
+        )
+        .map_err(|e| match e {
+            CryptoError::DecryptionFailed => {
+                CommandError::InvalidInput("Invalid recovery key".to_string())
+            }
+            other => CommandError::from(other),
+        })?;
+
+        if !db::verify_master_key(&conn, &unwrapped)? {
+            return Err(CommandError::InvalidInput("Invalid recovery key".to_string()));
+        }
+
+        unwrapped
+    };
+
+    // Step 3. Derive new master key with fresh random salt off the async executor
+    let new_salt = kdf::generate_salt();
+    let new_params = KdfParams::default();
+    let new_key = tauri::async_runtime::spawn_blocking(move || {
+        kdf::derive_key_with_params(new_master_password, &new_salt, &new_params)
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))??;
+
+    // Step 4. Atomically rotate vault key, revoke old key_slots, clean OS biometrics & unlock
+    rotate_master_key_and_unlock(state, old_master_key, new_key, new_salt, new_params).await
+}
+
+#[tauri::command]
+pub async fn recover_vault_with_key(
+    state: State<'_, AppState>,
+    recovery_key: Zeroizing<String>,
+    new_master_password: Zeroizing<String>,
+) -> Result<(), CommandError> {
+    exec_recover_vault_with_key(&state, recovery_key, new_master_password).await
+}

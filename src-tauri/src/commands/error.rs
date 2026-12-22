@@ -146,7 +146,9 @@ impl From<DbError> for CommandError {
 impl From<CryptoError> for CommandError {
     fn from(err: CryptoError) -> Self {
         match err {
-            CryptoError::InvalidTotpInput(msg) => Self::InvalidInput(msg),
+            CryptoError::InvalidTotpInput(msg) | CryptoError::InvalidRecoveryKey(msg) => {
+                Self::InvalidInput(msg)
+            }
             other => Self::CryptoError(other.to_string()),
         }
     }
