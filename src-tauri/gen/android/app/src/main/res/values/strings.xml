@@ -17,4 +17,9 @@
     <string name="autofill_err_wrong_pwd">"Incorrect Master Password."</string>
     <string name="autofill_err_bio_invalidated">"Biometric unlock reset. Enter your Master Password."</string>
     <string name="autofill_err_generic">"Could not unlock PassVisor vault."</string>
+    <string name="autofill_save_header">"Save to PassVisor"</string>
+    <string name="autofill_save_btn">"Unlock &amp; Save"</string>
+    <string name="autofill_saved_toast">"Saved to PassVisor"</string>
+    <string name="autofill_updated_toast">"Password updated in PassVisor"</string>
+    <string name="autofill_err_save">"Could not save credentials to PassVisor."</string>
 </resources>

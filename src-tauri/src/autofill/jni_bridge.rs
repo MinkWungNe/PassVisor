@@ -12,6 +12,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::{
     get_android_biometric_slot_info, query_autofill_with_password, query_autofill_with_raw_key,
+    save_autofill_credential_with_password, save_autofill_credential_with_raw_key,
     AutofillCredential, AutofillError,
 };
 
@@ -33,6 +34,19 @@ struct AutofillQueryResponse {
     ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     items: Option<Vec<AutofillCredential>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+#[derive(Serialize)]
+struct AutofillSaveResponse {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    entry_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    updated: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -299,6 +313,140 @@ pub extern "system" fn Java_com_minkwungne_passvisor_AutofillNativeBridge_queryM
             let resp = AutofillQueryResponse {
                 ok: true,
                 items: Some(items),
+                code: None,
+                message: None,
+            };
+            Zeroizing::new(serde_json::to_string(&resp).unwrap_or_default())
+        }
+        Err(e) => map_error_response(e),
+    };
+
+    new_zeroized_jstring(&mut env, json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_minkwungne_passvisor_AutofillNativeBridge_saveCredentialWithRawKey<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    j_db_path: JString<'local>,
+    j_master_key: JByteArray<'local>,
+    j_title: JString<'local>,
+    j_username: JString<'local>,
+    j_password: JString<'local>,
+    j_web_domain: JString<'local>,
+    j_web_scheme: JString<'local>,
+    j_package_name: JString<'local>,
+) -> jstring {
+    let Some(db_path) = opt_jstring(&mut env, j_db_path) else {
+        return new_zeroized_jstring(
+            &mut env,
+            Zeroizing::new(r#"{"ok":false,"code":"ERROR","message":"Invalid database path"}"#.to_string()),
+        );
+    };
+
+    let raw_bytes = match env.convert_byte_array(&j_master_key) {
+        Ok(b) => Zeroizing::new(b),
+        Err(e) => {
+            return new_zeroized_jstring(
+                &mut env,
+                map_error_response(AutofillError::Database(e.to_string())),
+            );
+        }
+    };
+    if !raw_bytes.is_empty() {
+        let zeros = vec![0i8; raw_bytes.len()];
+        let _ = env.set_byte_array_region(&j_master_key, 0, &zeros);
+    }
+    if raw_bytes.len() != 32 {
+        return new_zeroized_jstring(&mut env, map_error_response(AutofillError::InvalidKey));
+    }
+
+    let mut key = Zeroizing::new([0u8; 32]);
+    key.copy_from_slice(&raw_bytes);
+
+    let title = opt_jstring(&mut env, j_title).unwrap_or_default();
+    let username = opt_jstring(&mut env, j_username).unwrap_or_default();
+    let password = Zeroizing::new(opt_jstring(&mut env, j_password).unwrap_or_default());
+    let web_domain = opt_jstring(&mut env, j_web_domain);
+    let web_scheme = opt_jstring(&mut env, j_web_scheme);
+    let package_name = opt_jstring(&mut env, j_package_name);
+
+    let json = match save_autofill_credential_with_raw_key(
+        &db_path,
+        &key,
+        &title,
+        &username,
+        password,
+        web_domain.as_deref(),
+        web_scheme.as_deref(),
+        package_name.as_deref(),
+    ) {
+        Ok(outcome) => {
+            let resp = AutofillSaveResponse {
+                ok: true,
+                entry_id: Some(outcome.entry_id),
+                updated: Some(outcome.updated),
+                code: None,
+                message: None,
+            };
+            Zeroizing::new(serde_json::to_string(&resp).unwrap_or_default())
+        }
+        Err(e) => map_error_response(e),
+    };
+
+    new_zeroized_jstring(&mut env, json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_minkwungne_passvisor_AutofillNativeBridge_saveCredentialWithPassword<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    j_db_path: JString<'local>,
+    j_master_password: JString<'local>,
+    j_title: JString<'local>,
+    j_username: JString<'local>,
+    j_password: JString<'local>,
+    j_web_domain: JString<'local>,
+    j_web_scheme: JString<'local>,
+    j_package_name: JString<'local>,
+) -> jstring {
+    let Some(db_path) = opt_jstring(&mut env, j_db_path) else {
+        return new_zeroized_jstring(
+            &mut env,
+            Zeroizing::new(r#"{"ok":false,"code":"ERROR","message":"Invalid database path"}"#.to_string()),
+        );
+    };
+    let Some(master_pwd_raw) = opt_jstring(&mut env, j_master_password) else {
+        return new_zeroized_jstring(&mut env, map_error_response(AutofillError::InvalidPassword));
+    };
+    let master_pwd = Zeroizing::new(master_pwd_raw);
+
+    let title = opt_jstring(&mut env, j_title).unwrap_or_default();
+    let username = opt_jstring(&mut env, j_username).unwrap_or_default();
+    let password = Zeroizing::new(opt_jstring(&mut env, j_password).unwrap_or_default());
+    let web_domain = opt_jstring(&mut env, j_web_domain);
+    let web_scheme = opt_jstring(&mut env, j_web_scheme);
+    let package_name = opt_jstring(&mut env, j_package_name);
+
+    let json = match save_autofill_credential_with_password(
+        &db_path,
+        master_pwd,
+        &title,
+        &username,
+        password,
+        web_domain.as_deref(),
+        web_scheme.as_deref(),
+        package_name.as_deref(),
+    ) {
+        Ok(outcome) => {
+            let resp = AutofillSaveResponse {
+                ok: true,
+                entry_id: Some(outcome.entry_id),
+                updated: Some(outcome.updated),
                 code: None,
                 message: None,
             };

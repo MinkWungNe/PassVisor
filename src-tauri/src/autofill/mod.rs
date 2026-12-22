@@ -661,6 +661,204 @@ pub fn query_autofill_with_password(
     }
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct AutofillSaveOutcome {
+    pub entry_id: String,
+    pub updated: bool,
+}
+
+fn save_autofill_credential_inner(
+    conn: &Connection,
+    master_key: &[u8; 32],
+    title: &str,
+    username: &str,
+    password: Zeroizing<String>,
+    web_domain: Option<&str>,
+    web_scheme: Option<&str>,
+    package_name: Option<&str>,
+) -> Result<AutofillSaveOutcome, AutofillError> {
+    let clean_user = username.trim();
+    let clean_title = title.trim();
+    let effective_title = if !clean_title.is_empty() {
+        clean_title.to_string()
+    } else if let Some(domain) = web_domain.map(str::trim).filter(|s| !s.is_empty()) {
+        domain.to_string()
+    } else if let Some(pkg) = package_name.map(str::trim).filter(|s| !s.is_empty()) {
+        pkg.to_string()
+    } else {
+        "Login".to_string()
+    };
+
+    let norm_pkg = package_name
+        .and_then(normalize_android_package)
+        .filter(|p| !is_known_browser_package(p));
+
+    let formatted_url = web_domain
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|d| {
+            if d.contains("://") {
+                d.to_string()
+            } else {
+                let scheme = web_scheme
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| s == "http" || s == "https")
+                    .unwrap_or_else(|| "https".to_string());
+                format!("{}://{}", scheme, d)
+            }
+        });
+
+    // Check if an existing matching credential has the same username -> update in place
+    let existing_matches = find_autofill_matches(conn, master_key, web_domain, web_scheme, package_name)?;
+    if let Some(matched) = existing_matches.iter().find(|m| {
+        if clean_user.is_empty() {
+            existing_matches.len() == 1
+        } else {
+            m.username.trim().eq_ignore_ascii_case(clean_user)
+        }
+    }) {
+        if let Some(mut entry) = db::get_entry_by_id(conn, master_key, &matched.entry_id)? {
+            if let Some(pwd_field) = entry
+                .fields
+                .iter_mut()
+                .find(|f| f.field_type == FieldType::Concealed)
+            {
+                pwd_field.value = (*password).clone();
+            } else {
+                entry.fields.push(crate::models::CustomField {
+                    id: crate::util::uuid_v4(),
+                    label: "Password".to_string(),
+                    field_type: FieldType::Concealed,
+                    value: (*password).clone(),
+                });
+            }
+            if let Some(ref pkg) = norm_pkg {
+                if !entry.android_packages.iter().any(|p| p.eq_ignore_ascii_case(pkg)) {
+                    entry.android_packages.push(pkg.clone());
+                }
+            }
+            db::update_entry(conn, master_key, &entry)?;
+            return Ok(AutofillSaveOutcome {
+                entry_id: entry.id.clone(),
+                updated: true,
+            });
+        }
+    }
+
+    let mut fields = Vec::new();
+    if !clean_user.is_empty() {
+        fields.push(crate::models::CustomField {
+            id: crate::util::uuid_v4(),
+            label: "Username".to_string(),
+            field_type: FieldType::Text,
+            value: clean_user.to_string(),
+        });
+    }
+    fields.push(crate::models::CustomField {
+        id: crate::util::uuid_v4(),
+        label: "Password".to_string(),
+        field_type: FieldType::Concealed,
+        value: (*password).clone(),
+    });
+    if let Some(url) = formatted_url {
+        fields.push(crate::models::CustomField {
+            id: crate::util::uuid_v4(),
+            label: "Website".to_string(),
+            field_type: FieldType::Url,
+            value: url,
+        });
+    }
+
+    let now = crate::util::unix_now_secs();
+    let id = crate::util::uuid_v4();
+    let entry = crate::models::VaultEntry {
+        id: id.clone(),
+        title: effective_title,
+        category: "login".to_string(),
+        is_favorite: false,
+        fields,
+        notes: None,
+        password_history: Vec::new(),
+        password_updated_at: Some(now),
+        android_packages: norm_pkg.into_iter().collect(),
+        created_at: now,
+        updated_at: now,
+    };
+    db::create_entry(conn, master_key, &entry)?;
+
+    Ok(AutofillSaveOutcome {
+        entry_id: id,
+        updated: false,
+    })
+}
+
+// ----------------------------------------------------------------------------
+// 10. save_autofill_credential_with_raw_key / save_autofill_credential_with_password
+// - Headless vault credential create/update invoked by Android Autofill onSaveRequest.
+// ----------------------------------------------------------------------------
+pub fn save_autofill_credential_with_raw_key(
+    db_path: &str,
+    master_key: &[u8; 32],
+    title: &str,
+    username: &str,
+    password: Zeroizing<String>,
+    web_domain: Option<&str>,
+    web_scheme: Option<&str>,
+    package_name: Option<&str>,
+) -> Result<AutofillSaveOutcome, AutofillError> {
+    let conn = open_autofill_db(db_path)?;
+    if !db::is_vault_initialized(&conn)? {
+        return Err(AutofillError::VaultUninitialized);
+    }
+    if !db::verify_master_key(&conn, master_key)? {
+        return Err(AutofillError::InvalidKey);
+    }
+    save_autofill_credential_inner(
+        &conn,
+        master_key,
+        title,
+        username,
+        password,
+        web_domain,
+        web_scheme,
+        package_name,
+    )
+}
+
+pub fn save_autofill_credential_with_password(
+    db_path: &str,
+    master_password: Zeroizing<String>,
+    title: &str,
+    username: &str,
+    password: Zeroizing<String>,
+    web_domain: Option<&str>,
+    web_scheme: Option<&str>,
+    package_name: Option<&str>,
+) -> Result<AutofillSaveOutcome, AutofillError> {
+    let conn = open_autofill_db(db_path)?;
+    if !db::is_vault_initialized(&conn)? {
+        return Err(AutofillError::VaultUninitialized);
+    }
+    let salt = db::get_vault_salt(&conn)?;
+    let params = db::get_vault_kdf_params(&conn)?;
+    let candidate_key = kdf::derive_key_with_params(master_password, &salt, &params)
+        .map_err(|e| AutofillError::Database(e.to_string()))?;
+
+    if !db::verify_master_key(&conn, &candidate_key)? {
+        return Err(AutofillError::InvalidPassword);
+    }
+    save_autofill_credential_inner(
+        &conn,
+        &candidate_key,
+        title,
+        username,
+        password,
+        web_domain,
+        web_scheme,
+        package_name,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -891,5 +1089,55 @@ mod tests {
         assert_eq!(title_hits.len(), 1);
         let secret_hits = search_autofill_entries(&conn, &key, "SuperSecretGH").unwrap();
         assert!(secret_hits.is_empty());
+    }
+
+    #[test]
+    fn test_save_autofill_credential_creates_and_updates_with_history() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let key = [0x66u8; 32];
+        initialize_vault(&conn, &key, &[0x33u8; 16], &KdfParams::default()).unwrap();
+
+        // 1. Create new web + native app login
+        let created = save_autofill_credential_inner(
+            &conn,
+            &key,
+            "Example",
+            "alice@example.com",
+            Zeroizing::new("FirstPass!123".to_string()),
+            Some("login.example.com"),
+            Some("https"),
+            Some("com.example.app"),
+        )
+        .unwrap();
+        assert!(!created.updated);
+
+        let stored = db::get_entry_by_id(&conn, &key, &created.entry_id).unwrap().unwrap();
+        assert_eq!(stored.title, "Example");
+        assert_eq!(stored.android_packages, vec!["com.example.app"]);
+        assert!(stored.fields.iter().any(|f| f.field_type == FieldType::Url && f.value == "https://login.example.com"));
+
+        // 2. Saving again for same domain + username updates password and preserves password_history
+        let updated = save_autofill_credential_inner(
+            &conn,
+            &key,
+            "Example",
+            "ALICE@EXAMPLE.COM",
+            Zeroizing::new("SecondPass!456".to_string()),
+            Some("app.example.com"),
+            Some("https"),
+            Some("com.android.chrome"),
+        )
+        .unwrap();
+        assert!(updated.updated);
+        assert_eq!(updated.entry_id, created.entry_id);
+
+        let after = db::get_entry_by_id(&conn, &key, &created.entry_id).unwrap().unwrap();
+        let pwd = after.fields.iter().find(|f| f.field_type == FieldType::Concealed).unwrap();
+        assert_eq!(pwd.value, "SecondPass!456");
+        assert_eq!(after.password_history.len(), 1);
+        assert_eq!(after.password_history[0].value, "FirstPass!123");
+        // Browser package should NOT be added to android_packages
+        assert_eq!(after.android_packages, vec!["com.example.app"]);
     }
 }

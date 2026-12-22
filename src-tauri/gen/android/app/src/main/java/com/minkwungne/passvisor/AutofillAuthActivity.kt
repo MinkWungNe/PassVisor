@@ -30,8 +30,13 @@ import java.util.concurrent.Executors
 @RequiresApi(Build.VERSION_CODES.O)
 class AutofillAuthActivity : AppCompatActivity() {
   companion object {
+    const val EXTRA_MODE = "com.minkwungne.passvisor.EXTRA_MODE"
+    const val MODE_FILL = "fill"
+    const val MODE_SAVE = "save"
     const val EXTRA_USERNAME_ID = "com.minkwungne.passvisor.EXTRA_USERNAME_ID"
     const val EXTRA_PASSWORD_ID = "com.minkwungne.passvisor.EXTRA_PASSWORD_ID"
+    const val EXTRA_SAVE_USERNAME = "com.minkwungne.passvisor.EXTRA_SAVE_USERNAME"
+    const val EXTRA_SAVE_PASSWORD = "com.minkwungne.passvisor.EXTRA_SAVE_PASSWORD"
     const val EXTRA_WEB_DOMAIN = "com.minkwungne.passvisor.EXTRA_WEB_DOMAIN"
     const val EXTRA_WEB_SCHEME = "com.minkwungne.passvisor.EXTRA_WEB_SCHEME"
     const val EXTRA_PACKAGE_NAME = "com.minkwungne.passvisor.EXTRA_PACKAGE_NAME"
@@ -46,8 +51,11 @@ class AutofillAuthActivity : AppCompatActivity() {
   )
 
   private val worker = Executors.newSingleThreadExecutor()
+  private var mode: String = MODE_FILL
   private var usernameId: AutofillId? = null
   private var passwordId: AutofillId? = null
+  private var saveUsername: String = ""
+  private var savePassword: String = ""
   private var webDomain: String? = null
   private var webScheme: String? = null
   private var packageNameTarget: String? = null
@@ -74,8 +82,11 @@ class AutofillAuthActivity : AppCompatActivity() {
     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     setContentView(R.layout.activity_autofill_auth)
 
+    mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_FILL
     usernameId = readAutofillIdExtra(EXTRA_USERNAME_ID)
     passwordId = readAutofillIdExtra(EXTRA_PASSWORD_ID)
+    saveUsername = intent.getStringExtra(EXTRA_SAVE_USERNAME) ?: ""
+    savePassword = intent.getStringExtra(EXTRA_SAVE_PASSWORD) ?: ""
     webDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN)
     webScheme = intent.getStringExtra(EXTRA_WEB_SCHEME)
     packageNameTarget = intent.getStringExtra(EXTRA_PACKAGE_NAME)
@@ -95,6 +106,16 @@ class AutofillAuthActivity : AppCompatActivity() {
     candidatesList = findViewById(R.id.autofill_candidates_list)
 
     targetSubtitleView.text = webDomain ?: packageNameTarget ?: getString(R.string.app_name)
+    if (mode == MODE_SAVE) {
+      unlockPasswordBtn.text = getString(R.string.autofill_save_btn)
+      val saveSummary = listOfNotNull(
+        webDomain ?: packageNameTarget,
+        saveUsername.takeIf { it.isNotBlank() }
+      ).joinToString(" · ")
+      if (saveSummary.isNotBlank()) {
+        targetSubtitleView.text = "${getString(R.string.autofill_save_header)} · $saveSummary"
+      }
+    }
 
     findViewById<Button>(R.id.autofill_cancel_btn).setOnClickListener {
       setResult(Activity.RESULT_CANCELED)
@@ -117,6 +138,7 @@ class AutofillAuthActivity : AppCompatActivity() {
   private fun wipeKeyMemory() {
     unlockedRawKey?.fill(0)
     unlockedRawKey = null
+    savePassword = ""
   }
 
   @Suppress("DEPRECATION")
@@ -196,6 +218,25 @@ class AutofillAuthActivity : AppCompatActivity() {
         val rawKey = res.data.copyOf()
         res.data.fill(0)
 
+        if (mode == MODE_SAVE) {
+          val saveJson = AutofillNativeBridge.saveCredentialWithRawKey(
+            dbPath,
+            rawKey.copyOf(),
+            webDomain ?: packageNameTarget ?: "Login",
+            saveUsername,
+            savePassword,
+            webDomain,
+            webScheme,
+            packageNameTarget
+          )
+          rawKey.fill(0)
+          runOnUiThread {
+            setBusy(false)
+            handleSaveResponse(saveJson)
+          }
+          return@execute
+        }
+
         val queryJson = AutofillNativeBridge.queryMatchesWithRawKey(
           dbPath,
           rawKey.copyOf(),
@@ -230,6 +271,24 @@ class AutofillAuthActivity : AppCompatActivity() {
     setBusy(true)
     showError(null)
     worker.execute {
+      if (mode == MODE_SAVE) {
+        val saveJson = AutofillNativeBridge.saveCredentialWithPassword(
+          dbPath,
+          pwd,
+          webDomain ?: packageNameTarget ?: "Login",
+          saveUsername,
+          savePassword,
+          webDomain,
+          webScheme,
+          packageNameTarget
+        )
+        runOnUiThread {
+          setBusy(false)
+          handleSaveResponse(saveJson)
+        }
+        return@execute
+      }
+
       val queryJson = AutofillNativeBridge.queryMatchesWithPassword(
         dbPath,
         pwd,
@@ -243,6 +302,31 @@ class AutofillAuthActivity : AppCompatActivity() {
         handleQueryResponse(queryJson)
       }
     }
+  }
+
+  private fun handleSaveResponse(rawJson: String) {
+    val obj = try {
+      JSONObject(rawJson)
+    } catch (_: Throwable) {
+      showError(getString(R.string.autofill_err_save))
+      return
+    }
+    if (!obj.optBoolean("ok", false)) {
+      val msg = when (obj.optString("code")) {
+        "INVALID_PASSWORD" -> getString(R.string.autofill_err_wrong_pwd)
+        else -> getString(R.string.autofill_err_save)
+      }
+      showError(msg)
+      return
+    }
+    val updated = obj.optBoolean("updated", false)
+    Toast.makeText(
+      applicationContext,
+      getString(if (updated) R.string.autofill_updated_toast else R.string.autofill_saved_toast),
+      Toast.LENGTH_SHORT
+    ).show()
+    setResult(Activity.RESULT_OK)
+    finish()
   }
 
   private fun runManualSearch() {

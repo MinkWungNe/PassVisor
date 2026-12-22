@@ -10,6 +10,8 @@ import androidx.annotation.RequiresApi
 data class ParsedAutofillRequest(
   val usernameId: AutofillId?,
   val passwordId: AutofillId?,
+  val usernameValue: String? = null,
+  val passwordValue: String? = null,
   val webDomain: String?,
   val webScheme: String?,
   val packageName: String?
@@ -20,6 +22,8 @@ object AutofillStructureParser {
   fun parse(structure: AssistStructure): ParsedAutofillRequest {
     var usernameId: AutofillId? = null
     var passwordId: AutofillId? = null
+    var usernameValue: String? = null
+    var passwordValue: String? = null
     var webDomain: String? = null
     var webScheme: String? = null
     val fallbackPackage = structure.activityComponent?.packageName
@@ -30,8 +34,14 @@ object AutofillStructureParser {
       val root = windowNode.rootViewNode ?: continue
       val holder = MutableParsedHolder()
       traverseNode(root, holder)
-      if (usernameId == null) usernameId = holder.usernameId
-      if (passwordId == null) passwordId = holder.passwordId
+      if (usernameId == null) {
+        usernameId = holder.usernameId
+        usernameValue = holder.usernameValue
+      }
+      if (passwordId == null) {
+        passwordId = holder.passwordId
+        passwordValue = holder.passwordValue
+      }
       if (webDomain.isNullOrBlank() && !holder.webDomain.isNullOrBlank()) {
         webDomain = holder.webDomain
       }
@@ -46,6 +56,8 @@ object AutofillStructureParser {
     return ParsedAutofillRequest(
       usernameId = usernameId,
       passwordId = passwordId,
+      usernameValue = usernameValue,
+      passwordValue = passwordValue,
       webDomain = webDomain,
       webScheme = webScheme,
       packageName = detectedPackage
@@ -55,9 +67,20 @@ object AutofillStructureParser {
   private class MutableParsedHolder {
     var usernameId: AutofillId? = null
     var passwordId: AutofillId? = null
+    var usernameValue: String? = null
+    var passwordValue: String? = null
     var webDomain: String? = null
     var webScheme: String? = null
     var nodePackage: String? = null
+  }
+
+  private fun extractTextValue(node: AssistStructure.ViewNode): String? {
+    val afVal = node.autofillValue
+    if (afVal != null && afVal.isText) {
+      val text = afVal.textValue?.toString()
+      if (!text.isNullOrEmpty()) return text
+    }
+    return node.text?.toString()?.takeIf { it.isNotEmpty() }
   }
 
   private fun traverseNode(node: AssistStructure.ViewNode, holder: MutableParsedHolder) {
@@ -97,12 +120,18 @@ object AutofillStructureParser {
       for (hint in hints) {
         when (hint.lowercase()) {
           View.AUTOFILL_HINT_PASSWORD -> {
-            if (holder.passwordId == null) holder.passwordId = id
+            if (holder.passwordId == null) {
+              holder.passwordId = id
+              holder.passwordValue = extractTextValue(node)
+            }
             return
           }
           View.AUTOFILL_HINT_USERNAME,
           View.AUTOFILL_HINT_EMAIL_ADDRESS -> {
-            if (holder.usernameId == null) holder.usernameId = id
+            if (holder.usernameId == null) {
+              holder.usernameId = id
+              holder.usernameValue = extractTextValue(node)
+            }
             return
           }
         }
@@ -119,11 +148,17 @@ object AutofillStructureParser {
       ?.lowercase()
 
     if (htmlType == "password" || htmlAuto == "current-password" || htmlAuto == "new-password") {
-      if (holder.passwordId == null) holder.passwordId = id
+      if (holder.passwordId == null) {
+        holder.passwordId = id
+        holder.passwordValue = extractTextValue(node)
+      }
       return
     }
     if (htmlType == "email" || htmlAuto == "username" || htmlAuto == "email") {
-      if (holder.usernameId == null) holder.usernameId = id
+      if (holder.usernameId == null) {
+        holder.usernameId = id
+        holder.usernameValue = extractTextValue(node)
+      }
       return
     }
 
@@ -142,7 +177,10 @@ object AutofillStructureParser {
           variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
 
     if (isPasswordType) {
-      if (holder.passwordId == null) holder.passwordId = id
+      if (holder.passwordId == null) {
+        holder.passwordId = id
+        holder.passwordValue = extractTextValue(node)
+      }
       return
     }
 
@@ -151,7 +189,10 @@ object AutofillStructureParser {
         (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
           variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)
     if (isEmailType) {
-      if (holder.usernameId == null) holder.usernameId = id
+      if (holder.usernameId == null) {
+        holder.usernameId = id
+        holder.usernameValue = extractTextValue(node)
+      }
       return
     }
 

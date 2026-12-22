@@ -58,4 +58,28 @@ object AutofillNativeBridge {
     packageName: String?,
     manualQuery: String?
   ): String
+
+  @JvmStatic
+  external fun saveCredentialWithRawKey(
+    dbPath: String,
+    masterKey: ByteArray,
+    title: String,
+    username: String,
+    password: String,
+    webDomain: String?,
+    webScheme: String?,
+    packageName: String?
+  ): String
+
+  @JvmStatic
+  external fun saveCredentialWithPassword(
+    dbPath: String,
+    masterPassword: String,
+    title: String,
+    username: String,
+    password: String,
+    webDomain: String?,
+    webScheme: String?,
+    packageName: String?
+  ): String
 }
