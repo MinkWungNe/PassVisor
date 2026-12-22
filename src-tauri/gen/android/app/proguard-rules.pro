@@ -9,6 +9,9 @@
 -keepclassmembers class com.minkwungne.passvisor.MainActivity$InsetsBridge {
     public *;
 }
+-keepclassmembers class com.minkwungne.passvisor.MainActivity$ClipboardBridge {
+    public *;
+}
 -keep class com.minkwungne.passvisor.BiometricVaultManager {
     *;
 }

@@ -9,6 +9,17 @@ import { useI18n } from "../i18n";
 
 const CLEAR_TIMEOUT_MS = 30000;
 
+interface AndroidClipboardBridge {
+  writeText: (text: string, isSensitive: boolean) => boolean;
+  clearIfMatches: (expected: string) => boolean;
+}
+
+declare global {
+  interface Window {
+    AndroidClipboard?: AndroidClipboardBridge;
+  }
+}
+
 export interface SecureClipboardState {
   copiedFieldId: string | null;
   copiedMessage: string | null;
@@ -39,6 +50,25 @@ export function useSecureClipboard(): SecureClipboardState {
   const clearClipboardIfMatching = useCallback(async () => {
     const pending = sensitiveTargetRef.current;
     if (!pending) return;
+
+    if (window.AndroidClipboard) {
+      if (clearTimerRef.current !== null) {
+        window.clearTimeout(clearTimerRef.current);
+        clearTimerRef.current = null;
+      }
+      sensitiveTargetRef.current = null;
+      setCopiedFieldId(null);
+
+      try {
+        if (window.AndroidClipboard.clearIfMatches(pending.text)) {
+          setCopiedMessage(t("clip.cleared"));
+          scheduleToastClear(3000);
+        }
+      } catch (err) {
+        console.warn("Failed to clear Android clipboard automatically:", err);
+      }
+      return;
+    }
 
     let currentClipboard: string;
     try {
@@ -102,7 +132,10 @@ export function useSecureClipboard(): SecureClipboardState {
       if (!text) return false;
 
       try {
-        await navigator.clipboard.writeText(text);
+        const copiedByAndroid = window.AndroidClipboard?.writeText(text, isSensitive) === true;
+        if (!copiedByAndroid) {
+          await navigator.clipboard.writeText(text);
+        }
 
         if (clearTimerRef.current !== null) {
           window.clearTimeout(clearTimerRef.current);

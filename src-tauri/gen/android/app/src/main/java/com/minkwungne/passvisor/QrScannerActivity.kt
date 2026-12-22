@@ -3,6 +3,7 @@ package com.minkwungne.passvisor
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -85,6 +86,9 @@ class QrScannerActivity : AppCompatActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    if (resources.configuration.smallestScreenWidthDp < 600) {
+      requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
 
     val controller = WindowInsetsControllerCompat(window, window.decorView)

@@ -85,4 +85,30 @@ describe("useSecureClipboard", () => {
 
     expect(clipboardContent).toBe("");
   });
+
+  it("uses AndroidClipboard bridge with sensitive flag when available", async () => {
+    const androidWrite = vi.fn(() => true);
+    const androidClear = vi.fn(() => true);
+    window.AndroidClipboard = {
+      writeText: androidWrite,
+      clearIfMatches: androidClear,
+    };
+
+    try {
+      const { result } = renderHook(() => useSecureClipboard());
+
+      await act(async () => {
+        await result.current.copyToClipboard("SecretPass!23", "password", true);
+      });
+      expect(androidWrite).toHaveBeenCalledWith("SecretPass!23", true);
+      expect(writeTextMock).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30000);
+      });
+      expect(androidClear).toHaveBeenCalledWith("SecretPass!23");
+    } finally {
+      delete window.AndroidClipboard;
+    }
+  });
 });

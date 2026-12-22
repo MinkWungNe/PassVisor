@@ -1,9 +1,14 @@
 package com.minkwungne.passvisor
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
@@ -56,10 +61,52 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  @Keep
+  inner class ClipboardBridge {
+    @JavascriptInterface
+    fun writeText(text: String, isSensitive: Boolean): Boolean {
+      return try {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+          ?: return false
+        val clip = ClipData.newPlainText("PassVisor", text)
+        if (isSensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+          }
+        }
+        cm.setPrimaryClip(clip)
+        true
+      } catch (_: Throwable) {
+        false
+      }
+    }
+
+    @JavascriptInterface
+    fun clearIfMatches(expected: String): Boolean {
+      return try {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+          ?: return false
+        val current = cm.primaryClip?.takeIf { it.itemCount > 0 }
+          ?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()
+          ?: return false
+        if (current != expected) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          cm.clearPrimaryClip()
+        } else {
+          cm.setPrimaryClip(ClipData.newPlainText("", ""))
+        }
+        true
+      } catch (_: Throwable) {
+        false
+      }
+    }
+  }
+
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     webViewRef = webView
     webView.addJavascriptInterface(InsetsBridge(), "AndroidInsets")
+    webView.addJavascriptInterface(ClipboardBridge(), "AndroidClipboard")
     pushTopInsetToWebView(lastTopInsetCssPx)
   }
 

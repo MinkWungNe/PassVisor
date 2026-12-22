@@ -3,7 +3,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <uses-permission android:name="android.permission.USE_FINGERPRINT" />
+    <uses-permission
+        android:name="android.permission.USE_FINGERPRINT"
+        android:maxSdkVersion="27" />
 
     <!-- Allow querying user-installed launcher apps for Android Autofill linking -->
     <queries>
@@ -15,8 +17,6 @@
 
     <!-- Optional hardware camera for QR TOTP scanning -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
-    <!-- AndroidTV support -->
-    <uses-feature android:name="android.software.leanback" android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -34,8 +34,6 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-                <!-- AndroidTV support -->
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
 
@@ -72,7 +70,6 @@
         <activity
             android:name=".QrScannerActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
             android:theme="@style/Theme.passvisor" />
     </application>
 </manifest>
