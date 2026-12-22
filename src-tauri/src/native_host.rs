@@ -19,6 +19,7 @@ use crate::models::{CustomField, FieldType, VaultEntry};
 use crate::util::{unix_now_secs, uuid_v4};
 
 pub const NATIVE_HOST_NAME: &str = "com.minkwungne.passvisor";
+pub const FIREFOX_EXTENSION_ID: &str = "passvisor@minkwungne.com";
 pub const MAX_NATIVE_MESSAGE_BYTES: usize = 1024 * 1024; // 1 MiB Chrome limit
 pub const NATIVE_HOST_ARG: &str = "--native-host";
 
@@ -44,6 +45,15 @@ pub enum NativeRequest {
         username: String,
         password: String,
         url: String,
+    },
+    UpdateLogin {
+        entry_id: String,
+        #[serde(default)]
+        username: Option<String>,
+        #[serde(default)]
+        password: Option<String>,
+        #[serde(default)]
+        url: Option<String>,
     },
     UnlockRequest,
 }
@@ -399,6 +409,92 @@ pub fn handle_native_request_json(
                 ..NativeResponse::default()
             }
         }
+        NativeRequest::UpdateLogin {
+            entry_id,
+            username,
+            password,
+            url,
+        } => {
+            let master_key = match state.get_active_session_key() {
+                Ok(k) => k,
+                Err(_) => return NativeResponse::locked(),
+            };
+            let conn = match state.db.lock() {
+                Ok(c) => c,
+                Err(_) => return NativeResponse::err("INTERNAL_ERROR"),
+            };
+            let mut entry = match db::get_entry_by_id(&conn, &master_key, &entry_id) {
+                Ok(Some(e)) => e,
+                Ok(None) => return NativeResponse::err("ENTRY_NOT_FOUND"),
+                Err(_) => return NativeResponse::err("QUERY_FAILED"),
+            };
+
+            if let Some(raw_user) = username {
+                let clean_user = raw_user.trim().to_string();
+                if !clean_user.is_empty() {
+                    if let Some(f) = entry
+                        .fields
+                        .iter_mut()
+                        .find(|f| f.field_type == FieldType::Text)
+                    {
+                        f.value = clean_user;
+                    } else {
+                        entry.fields.insert(
+                            0,
+                            CustomField {
+                                id: uuid_v4(),
+                                label: "Username".to_string(),
+                                field_type: FieldType::Text,
+                                value: clean_user,
+                            },
+                        );
+                    }
+                }
+            }
+
+            if let Some(new_pwd) = password {
+                if !new_pwd.is_empty() {
+                    if let Some(f) = entry
+                        .fields
+                        .iter_mut()
+                        .find(|f| f.field_type == FieldType::Concealed)
+                    {
+                        f.value = new_pwd;
+                    } else {
+                        entry.fields.push(CustomField {
+                            id: uuid_v4(),
+                            label: "Password".to_string(),
+                            field_type: FieldType::Concealed,
+                            value: new_pwd,
+                        });
+                    }
+                }
+            }
+
+            if let Some(raw_url) = url {
+                let clean_url = raw_url.trim().to_string();
+                if !clean_url.is_empty() && !entry.fields.iter().any(|f| f.field_type == FieldType::Url) {
+                    entry.fields.push(CustomField {
+                        id: uuid_v4(),
+                        label: "Website".to_string(),
+                        field_type: FieldType::Url,
+                        value: clean_url,
+                    });
+                }
+            }
+
+            if db::update_entry(&conn, &master_key, &entry).is_err() {
+                return NativeResponse::err("SAVE_FAILED");
+            }
+
+            NativeResponse {
+                ok: true,
+                unlocked: Some(true),
+                entry_id: Some(entry.id.clone()),
+                title: Some(entry.title.clone()),
+                ..NativeResponse::default()
+            }
+        }
     }
 }
 
@@ -420,6 +516,20 @@ pub fn build_native_host_manifest(exe_path: &str, extension_id: &str) -> String 
         "type": "stdio",
         "allowed_origins": [
             format!("chrome-extension://{}/", extension_id)
+        ]
+    });
+    serde_json::to_string_pretty(&manifest).unwrap_or_default()
+}
+
+/// Builds the Native Messaging Host JSON manifest string for Firefox MV3.
+pub fn build_firefox_native_host_manifest(exe_path: &str) -> String {
+    let manifest = serde_json::json!({
+        "name": NATIVE_HOST_NAME,
+        "description": "PassVisor Zero-Knowledge Native Messaging Host",
+        "path": exe_path,
+        "type": "stdio",
+        "allowed_extensions": [
+            FIREFOX_EXTENSION_ID
         ]
     });
     serde_json::to_string_pretty(&manifest).unwrap_or_default()
@@ -561,45 +671,58 @@ const CHROMIUM_REG_KEYS: &[&str] = &[
 ];
 
 #[cfg(target_os = "windows")]
-pub fn register_windows_native_host(manifest_path: &str) -> Result<(), String> {
+const FIREFOX_REG_KEY: &str =
+    r"Software\Mozilla\NativeMessagingHosts\com.minkwungne.passvisor";
+
+#[cfg(target_os = "windows")]
+fn write_hkcu_default_string(subkey: &str, value: &str) -> Result<(), String> {
     use windows::core::PCWSTR;
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
         REG_OPTION_NON_VOLATILE, REG_SZ,
     };
 
-    let wide_val = to_wide_null(manifest_path);
+    let wide_val = to_wide_null(value);
     let val_bytes: &[u8] = unsafe {
         std::slice::from_raw_parts(wide_val.as_ptr() as *const u8, wide_val.len() * 2)
     };
-
-    for subkey in CHROMIUM_REG_KEYS {
-        let wide_key = to_wide_null(subkey);
-        let mut hkey = HKEY::default();
-        let status = unsafe {
-            RegCreateKeyExW(
-                HKEY_CURRENT_USER,
-                PCWSTR(wide_key.as_ptr()),
-                Some(0),
-                None,
-                REG_OPTION_NON_VOLATILE,
-                KEY_WRITE,
-                None,
-                &mut hkey,
-                None,
-            )
-        };
-        if status.is_err() {
-            return Err(format!("Failed to create registry key: {}", subkey));
-        }
-        let set_status = unsafe {
-            RegSetValueExW(hkey, PCWSTR::null(), Some(0), REG_SZ, Some(val_bytes))
-        };
-        let _ = unsafe { RegCloseKey(hkey) };
-        if set_status.is_err() {
-            return Err(format!("Failed to write registry value for: {}", subkey));
-        }
+    let wide_key = to_wide_null(subkey);
+    let mut hkey = HKEY::default();
+    let status = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(wide_key.as_ptr()),
+            Some(0),
+            None,
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut hkey,
+            None,
+        )
+    };
+    if status.is_err() {
+        return Err(format!("Failed to create registry key: {}", subkey));
     }
+    let set_status = unsafe {
+        RegSetValueExW(hkey, PCWSTR::null(), Some(0), REG_SZ, Some(val_bytes))
+    };
+    let _ = unsafe { RegCloseKey(hkey) };
+    if set_status.is_err() {
+        return Err(format!("Failed to write registry value for: {}", subkey));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+pub fn register_windows_native_host(
+    chromium_manifest_path: &str,
+    firefox_manifest_path: &str,
+) -> Result<(), String> {
+    for subkey in CHROMIUM_REG_KEYS {
+        write_hkcu_default_string(subkey, chromium_manifest_path)?;
+    }
+    write_hkcu_default_string(FIREFOX_REG_KEY, firefox_manifest_path)?;
     Ok(())
 }
 
@@ -608,7 +731,7 @@ pub fn unregister_windows_native_host() -> Result<(), String> {
     use windows::core::PCWSTR;
     use windows::Win32::System::Registry::{RegDeleteTreeW, HKEY_CURRENT_USER};
 
-    for subkey in CHROMIUM_REG_KEYS {
+    for subkey in CHROMIUM_REG_KEYS.iter().copied().chain(std::iter::once(FIREFOX_REG_KEY)) {
         let wide_key = to_wide_null(subkey);
         let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(wide_key.as_ptr())) };
     }
@@ -652,6 +775,64 @@ mod tests {
         let manifest = build_native_host_manifest(r"C:\App\host.cmd", good);
         assert!(manifest.contains(NATIVE_HOST_NAME));
         assert!(manifest.contains(&format!("chrome-extension://{}/", good)));
+
+        let ff_manifest = build_firefox_native_host_manifest(r"C:\App\host.cmd");
+        assert!(ff_manifest.contains(NATIVE_HOST_NAME));
+        assert!(ff_manifest.contains(FIREFOX_EXTENSION_ID));
+        assert!(ff_manifest.contains("allowed_extensions"));
+    }
+
+    #[test]
+    fn test_native_update_login_preserves_password_history() {
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_schema(&conn).unwrap();
+        let master_key = [0x44u8; 32];
+        db::initialize_vault(&conn, &master_key, &[0x22u8; 16], &KdfParams::default()).unwrap();
+        db::create_entry(
+            &conn,
+            &master_key,
+            &VaultEntry {
+                id: "upd-1".to_string(),
+                title: "Example".to_string(),
+                category: "login".to_string(),
+                is_favorite: false,
+                fields: vec![
+                    CustomField {
+                        id: "u1".to_string(),
+                        label: "Username".to_string(),
+                        field_type: FieldType::Text,
+                        value: "alice@example.com".to_string(),
+                    },
+                    CustomField {
+                        id: "p1".to_string(),
+                        label: "Password".to_string(),
+                        field_type: FieldType::Concealed,
+                        value: "old-secret-123".to_string(),
+                    },
+                ],
+                notes: None,
+                password_history: Vec::new(),
+                password_updated_at: None,
+                android_packages: Vec::new(),
+                created_at: 100,
+                updated_at: 100,
+            },
+        )
+        .unwrap();
+
+        let state = AppState::with_timeout(conn, 300);
+        state.write_session().unwrap().unlock(zeroize::Zeroizing::new(master_key));
+
+        let req = br#"{"type":"update_login","entry_id":"upd-1","password":"new-secret-456","url":"https://example.com/login"}"#;
+        let resp = handle_native_request_json(&state, req, &|| {});
+        assert!(resp.ok);
+        assert_eq!(resp.entry_id.as_deref(), Some("upd-1"));
+
+        let conn_guard = state.db.lock().unwrap();
+        let updated = db::get_entry_by_id(&conn_guard, &master_key, "upd-1").unwrap().unwrap();
+        assert_eq!(updated.fields[1].value, "new-secret-456");
+        assert_eq!(updated.password_history.len(), 1);
+        assert_eq!(updated.password_history[0].value, "old-secret-123");
     }
 
     #[test]

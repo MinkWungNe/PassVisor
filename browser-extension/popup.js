@@ -5,10 +5,11 @@
 //              non-repetitive, and supports plain-language EN/VI copy.
 // ============================================================================
 
+const extApi = globalThis.browser ?? globalThis.chrome;
 const LANG_KEY = "passvisor_ext_lang";
 const THEME_KEY = "passvisor_ext_theme";
 const THEME_ORDER = ["system", "light", "dark"];
-const APP_VERSION = `v${chrome.runtime?.getManifest?.().version || "0.5.0"}`;
+const APP_VERSION = `v${extApi.runtime?.getManifest?.().version || "0.6.0"}`;
 
 const COPY = {
   en: {
@@ -70,6 +71,18 @@ const COPY = {
     copied2fa: "2FA code copied",
     copyFailed: "Could not copy",
     unavailable: "Unavailable",
+    generateBtn: "Generate",
+    genTitle: "Generator",
+    genLength: "Length",
+    genRegenerate: "New",
+    genCopy: "Copy Password",
+    genCopied: "Password copied",
+    promptSaveTitle: "Save new login?",
+    promptUpdateTitle: "Update saved password?",
+    promptSaveAction: "Save",
+    promptUpdateAction: "Update",
+    promptDismiss: "Dismiss",
+    updatedToast: "Password updated",
   },
   vi: {
     checking: "Đang kiểm tra kết nối…",
@@ -130,6 +143,18 @@ const COPY = {
     copied2fa: "Đã chép mã 2FA",
     copyFailed: "Không chép được",
     unavailable: "Không khả dụng",
+    generateBtn: "Tạo MK",
+    genTitle: "Tạo mật khẩu",
+    genLength: "Độ dài",
+    genRegenerate: "Tạo mới",
+    genCopy: "Sao chép mật khẩu",
+    genCopied: "Đã chép mật khẩu",
+    promptSaveTitle: "Lưu tài khoản mới?",
+    promptUpdateTitle: "Cập nhật mật khẩu đã lưu?",
+    promptSaveAction: "Lưu",
+    promptUpdateAction: "Cập nhật",
+    promptDismiss: "Bỏ qua",
+    updatedToast: "Đã cập nhật mật khẩu",
   },
 };
 
@@ -650,12 +675,163 @@ function makeQuickActionRow() {
   searchBtn.type = "button";
   searchBtn.addEventListener("click", () => renderSearchView());
 
+  const genBtn = createEl("button", "", t("generateBtn"));
+  genBtn.type = "button";
+  genBtn.addEventListener("click", () => renderGeneratorView());
+
   const addBtn = createEl("button", "primary", t("addLoginBtn"));
   addBtn.type = "button";
   addBtn.addEventListener("click", () => renderAddLoginView());
 
-  row.append(searchBtn, addBtn);
+  row.append(searchBtn, genBtn, addBtn);
   return row;
+}
+
+function generateSecurePassword(length = 18) {
+  const sets = [
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+    "0123456789",
+    "!@#$%^&*()-_=+[]{}",
+  ];
+  const all = sets.join("");
+  const randInt = (max) => {
+    const limit = 0x100000000 - (0x100000000 % max);
+    const buf = new Uint32Array(1);
+    while (true) {
+      crypto.getRandomValues(buf);
+      if (buf[0] < limit) return buf[0] % max;
+    }
+  };
+  const chars = sets.map((s) => s[randInt(s.length)]);
+  for (let i = chars.length; i < length; i++) {
+    chars.push(all[randInt(all.length)]);
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
+}
+
+function renderGeneratorView() {
+  contentEl.innerHTML = "";
+
+  const bar = createEl("div", "sub-bar");
+  bar.append(makeBackButton(), createEl("span", "sub-title", t("genTitle")));
+
+  let currentLength = 18;
+  let generated = generateSecurePassword(currentLength);
+
+  const box = createEl("div", "card");
+  attachSpotlight(box, 12, 140);
+  const output = createEl("div", "gen-output", generated);
+
+  const sliderRow = createEl("div", "meta-row");
+  const lenLabel = createEl("span", "section-label", `${t("genLength")}: ${currentLength}`);
+  sliderRow.appendChild(lenLabel);
+
+  const slider = createEl("input", "gen-slider");
+  slider.type = "range";
+  slider.min = "10";
+  slider.max = "48";
+  slider.value = String(currentLength);
+  slider.addEventListener("input", () => {
+    currentLength = Number(slider.value);
+    lenLabel.textContent = `${t("genLength")}: ${currentLength}`;
+    generated = generateSecurePassword(currentLength);
+    output.textContent = generated;
+  });
+
+  const actions = createEl("div", "actions");
+  const copyBtn = createEl("button", "primary", t("genCopy"));
+  copyBtn.type = "button";
+  copyBtn.addEventListener("click", () => void copyText(generated, t("genCopied")));
+
+  const regenBtn = createEl("button", "", t("genRegenerate"));
+  regenBtn.type = "button";
+  regenBtn.addEventListener("click", () => {
+    generated = generateSecurePassword(currentLength);
+    output.textContent = generated;
+  });
+
+  actions.append(copyBtn, regenBtn);
+  box.append(output, sliderRow, slider, actions);
+  contentEl.append(bar, box);
+}
+
+function getPendingSaveFromBg() {
+  return new Promise((resolve) => {
+    extApi.runtime.sendMessage({ type: "get_pending_save" }, (resp) => {
+      resolve(resp?.pending || null);
+    });
+  });
+}
+
+function clearPendingSaveInBg() {
+  return new Promise((resolve) => {
+    extApi.runtime.sendMessage({ type: "clear_pending_save" }, () => resolve());
+  });
+}
+
+function buildPendingSaveBanner(pending) {
+  const card = createEl("div", "card prompt-card");
+  attachSpotlight(card, 12, 140);
+  const titleText =
+    pending.mode === "update" ? t("promptUpdateTitle") : t("promptSaveTitle");
+  const subText = [pending.title, pending.username].filter(Boolean).join(" · ");
+
+  card.append(
+    createEl("div", "card-title", titleText),
+    createEl("div", "card-sub", subText)
+  );
+
+  const actions = createEl("div", "actions");
+  const confirmBtn = createEl(
+    "button",
+    "primary",
+    pending.mode === "update" ? t("promptUpdateAction") : t("promptSaveAction")
+  );
+  confirmBtn.type = "button";
+  confirmBtn.addEventListener("click", async () => {
+    confirmBtn.disabled = true;
+    const req =
+      pending.mode === "update" && pending.entryId
+        ? {
+            type: "update_login",
+            entry_id: pending.entryId,
+            username: pending.username || undefined,
+            password: pending.password,
+            url: pending.url,
+          }
+        : {
+            type: "create_login",
+            title: pending.title || getActiveHost() || "Login",
+            username: pending.username || "",
+            password: pending.password,
+            url: pending.url,
+          };
+    const resp = await sendNative(req);
+    if (resp.ok) {
+      await clearPendingSaveInBg();
+      showToast(pending.mode === "update" ? t("updatedToast") : t("savedToast"));
+      void init();
+    } else {
+      confirmBtn.disabled = false;
+      showToast(t("errSave"));
+    }
+  });
+
+  const dismissBtn = createEl("button", "", t("promptDismiss"));
+  dismissBtn.type = "button";
+  dismissBtn.addEventListener("click", async () => {
+    await clearPendingSaveInBg();
+    card.remove();
+  });
+
+  actions.append(confirmBtn, dismissBtn);
+  card.appendChild(actions);
+  return card;
 }
 
 function makeBackButton() {
@@ -779,7 +955,14 @@ function renderAddLoginView() {
     pwdInput.type = hidden ? "text" : "password";
     toggleBtn.textContent = hidden ? t("hidePass") : t("showPass");
   });
-  pwdRow.append(pwdInputWrap, toggleBtn);
+  const genInlineBtn = createEl("button", "ghost-sm", t("generateBtn"));
+  genInlineBtn.type = "button";
+  genInlineBtn.addEventListener("click", () => {
+    pwdInput.value = generateSecurePassword(18);
+    pwdInput.type = "text";
+    toggleBtn.textContent = t("hidePass");
+  });
+  pwdRow.append(pwdInputWrap, genInlineBtn, toggleBtn);
   pwdWrap.appendChild(pwdRow);
 
   const urlField = makeField(t("fieldUrl"), "url", t("fieldUrlPlaceholder"), defaultUrl);
@@ -833,8 +1016,12 @@ function renderAddLoginView() {
   (defaultTitle ? userField.input : titleField.input).focus();
 }
 
-function renderMatches(matches) {
+function renderMatches(matches, pendingSave = null) {
   contentEl.innerHTML = "";
+
+  if (pendingSave) {
+    contentEl.appendChild(buildPendingSaveBanner(pendingSave));
+  }
 
   if (!matches.length) {
     const host = getActiveHost() || "this site";
@@ -895,7 +1082,7 @@ async function init() {
   updateLangButton();
   renderChecking();
 
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const [tab] = await extApi.tabs.query({ active: true, currentWindow: true });
   activeTab = tab || null;
   const url = activeTab?.url || "";
   updateFooterDomain(url);
@@ -930,7 +1117,8 @@ async function init() {
     return;
   }
 
-  renderMatches(resp.matches || []);
+  const pendingSave = await getPendingSaveFromBg();
+  renderMatches(resp.matches || [], pendingSave);
 }
 
 void init();

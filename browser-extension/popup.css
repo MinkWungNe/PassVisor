@@ -577,6 +577,29 @@ body {
   padding: var(--space-5) var(--space-2);
 }
 
+.gen-output {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  word-break: break-all;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  user-select: all;
+}
+
+.gen-slider {
+  width: 100%;
+  accent-color: var(--text);
+  cursor: pointer;
+}
+
+.prompt-card {
+  border-color: var(--border-strong);
+}
+
 .card {
   position: relative;
   border: 1px solid var(--border);

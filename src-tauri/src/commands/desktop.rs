@@ -17,6 +17,8 @@ const SETTING_BROWSER_EXT_ID: &str = "browser_extension_id";
 const SETTING_BROWSER_HOST_REGISTERED: &str = "browser_host_registered";
 const MANIFEST_FILENAME: &str = "com.minkwungne.passvisor.json";
 #[cfg(target_os = "windows")]
+const FIREFOX_MANIFEST_FILENAME: &str = "com.minkwungne.passvisor.firefox.json";
+#[cfg(target_os = "windows")]
 const LAUNCHER_FILENAME: &str = "passvisor-native-host.cmd";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,8 +135,15 @@ pub async fn register_browser_host(
         std::fs::write(&manifest_path, manifest_json)
             .map_err(|e| CommandError::InternalError(e.to_string()))?;
 
+        let firefox_manifest_path = data_dir.join(FIREFOX_MANIFEST_FILENAME);
+        let firefox_manifest_json =
+            crate::native_host::build_firefox_native_host_manifest(&launcher_path.to_string_lossy());
+        std::fs::write(&firefox_manifest_path, firefox_manifest_json)
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+
         let manifest_str = manifest_path.to_string_lossy().into_owned();
-        crate::native_host::register_windows_native_host(&manifest_str)
+        let firefox_manifest_str = firefox_manifest_path.to_string_lossy().into_owned();
+        crate::native_host::register_windows_native_host(&manifest_str, &firefox_manifest_str)
             .map_err(CommandError::InternalError)?;
 
         let conn = state
@@ -176,6 +185,7 @@ pub async fn unregister_browser_host(
             .map_err(CommandError::InternalError)?;
         if let Ok(data_dir) = resolve_desktop_data_dir(&app) {
             let _ = std::fs::remove_file(data_dir.join(MANIFEST_FILENAME));
+            let _ = std::fs::remove_file(data_dir.join(FIREFOX_MANIFEST_FILENAME));
             let _ = std::fs::remove_file(data_dir.join(LAUNCHER_FILENAME));
         }
     }
