@@ -16,6 +16,7 @@ import {
   Settings,
   Tag,
   Plus,
+  Pencil,
   X,
   ShieldCheck,
   ShieldAlert,
@@ -37,6 +38,7 @@ export interface SidebarProps {
   onSelectCategory: (category: string) => void;
   customCategories: CustomCategory[];
   onOpenCreateCategory: () => void;
+  onRenameCategory?: (cat: CustomCategory) => void;
   onDeleteCategory: (cat: CustomCategory) => void;
   onOpenGenerator: () => void;
   onOpenAuthenticator: () => void;
@@ -60,6 +62,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectCategory,
   customCategories,
   onOpenCreateCategory,
+  onRenameCategory,
   onDeleteCategory,
   onOpenGenerator,
   onOpenAuthenticator,
@@ -284,6 +287,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <span className="text-[10px] font-mono font-semibold tabular-nums text-zinc-400 dark:text-zinc-500 group-hover:hidden group-focus-within:hidden">
                           {count}
                         </span>
+                        {onRenameCategory && (
+                          <Tooltip content={t("cat.renameTooltip")} placement="right">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRenameCategory(cat);
+                              }}
+                              aria-label={`${t("cat.renameTooltip")}: ${cat.name}`}
+                              className="hidden group-hover:inline-flex group-focus-within:inline-flex items-center justify-center p-0.5 rounded text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer"
+                            >
+                              <Pencil size={11} />
+                            </button>
+                          </Tooltip>
+                        )}
                         <Tooltip content={t("cat.deleteTitle")} placement="right">
                           <button
                             type="button"

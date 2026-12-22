@@ -521,6 +521,32 @@ class MockVaultService {
     return true;
   }
 
+  async renameCategory(id: string, rawName: string): Promise<CustomCategory> {
+    const name = rawName.trim();
+    if (!name) {
+      throw new Error(JSON.stringify({ code: "INVALID_INPUT", message: "Category name cannot be empty." }));
+    }
+    const target = this.categories.find((c) => c.id === id);
+    if (!target) {
+      throw new Error(JSON.stringify({ code: "INVALID_INPUT", message: "Category not found." }));
+    }
+    const clash = this.categories.some(
+      (c) => c.id !== id && c.name.toLowerCase() === name.toLowerCase()
+    );
+    if (clash) {
+      throw new Error(JSON.stringify({ code: "INVALID_INPUT", message: "Category already exists." }));
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const oldName = target.name;
+    const updated: CustomCategory = { ...target, name, updated_at: now };
+    this.categories = this.categories.map((c) => (c.id === id ? updated : c));
+    this.entries = this.entries.map((e) =>
+      e.category.toLowerCase() === oldName.toLowerCase() ? { ...e, category: name } : e
+    );
+    this.persist();
+    return updated;
+  }
+
   async getAutoLockTimeout(): Promise<number> {
     try {
       const raw = localStorage.getItem(AUTOLOCK_STORAGE_KEY);
@@ -1154,6 +1180,82 @@ class MockVaultService {
 
   async cancelPendingReplaceSync(): Promise<void> {
     return;
+  }
+
+  async getRecoveryKeyStatus(): Promise<{ enabled: boolean; hint: string | null; created_at: number | null }> {
+    const raw = localStorage.getItem("passvisor_mock_recovery");
+    if (!raw) return { enabled: false, hint: null, created_at: null };
+    try {
+      const parsed = JSON.parse(raw) as { hint: string; created_at: number };
+      return { enabled: true, hint: parsed.hint, created_at: parsed.created_at };
+    } catch {
+      return { enabled: false, hint: null, created_at: null };
+    }
+  }
+
+  async generateRecoveryKey(): Promise<{ recovery_key: string; hint: string; created_at: number }> {
+    const key = "PV-DEMO-MOCK-TEST-KEY2-3456-789A-BCDE-FGHI-JKLM-NOPQ-RSTU-VWXY-Z234";
+    const hint = "Z234";
+    const created_at = Math.floor(Date.now() / 1000);
+    localStorage.setItem("passvisor_mock_recovery", JSON.stringify({ key, hint, created_at }));
+    return { recovery_key: key, hint, created_at };
+  }
+
+  async revokeRecoveryKey(): Promise<boolean> {
+    const existed = localStorage.getItem("passvisor_mock_recovery") !== null;
+    localStorage.removeItem("passvisor_mock_recovery");
+    return existed;
+  }
+
+  async recoverVaultWithKey(recoveryKey: string, newMasterPassword: string): Promise<void> {
+    const raw = localStorage.getItem("passvisor_mock_recovery");
+    if (!raw) throw { code: "INVALID_INPUT", message: "No active recovery key" };
+    const parsed = JSON.parse(raw) as { key: string };
+    const norm = (s: string) => s.toUpperCase().replace(/[^A-Z2-7]/g, "");
+    if (norm(recoveryKey) !== norm(parsed.key)) {
+      throw { code: "INVALID_INPUT", message: "Invalid recovery key" };
+    }
+    this.masterPassword = newMasterPassword;
+    localStorage.removeItem(BIOMETRIC_STORAGE_KEY);
+    localStorage.removeItem("passvisor_mock_recovery");
+    this.isUnlocked = true;
+  }
+
+  async getMinimizeToTray(): Promise<boolean> {
+    return localStorage.getItem("passvisor_mock_tray") === "1";
+  }
+
+  async setMinimizeToTray(enabled: boolean): Promise<void> {
+    localStorage.setItem("passvisor_mock_tray", enabled ? "1" : "0");
+  }
+
+  async getBrowserExtensionStatus(): Promise<{
+    supported: boolean;
+    registered: boolean;
+    extension_id: string | null;
+    manifest_path: string | null;
+    is_portable: boolean;
+  }> {
+    const extId = localStorage.getItem("passvisor_mock_ext_id");
+    const reg = localStorage.getItem("passvisor_mock_ext_reg") === "1";
+    return {
+      supported: true,
+      registered: reg,
+      extension_id: extId,
+      manifest_path: reg ? "C:\\Users\\Demo\\AppData\\Roaming\\PassVisor\\com.minkwungne.passvisor.json" : null,
+      is_portable: false,
+    };
+  }
+
+  async registerBrowserHost(extensionId: string) {
+    localStorage.setItem("passvisor_mock_ext_id", extensionId.toLowerCase());
+    localStorage.setItem("passvisor_mock_ext_reg", "1");
+    return await this.getBrowserExtensionStatus();
+  }
+
+  async unregisterBrowserHost() {
+    localStorage.setItem("passvisor_mock_ext_reg", "0");
+    return await this.getBrowserExtensionStatus();
   }
 
   async syncNow(): Promise<SyncCycleReport> {

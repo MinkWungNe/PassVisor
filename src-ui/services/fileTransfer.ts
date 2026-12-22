@@ -85,3 +85,34 @@ export async function pickSyncFolder(): Promise<string | null> {
   });
   return typeof selected === "string" && selected.length > 0 ? selected : null;
 }
+
+export async function saveTextFile(
+  defaultFileName: string,
+  content: string,
+  filterName = "Text File",
+  extensions: string[] = ["txt"]
+): Promise<boolean> {
+  if (!isTauri()) {
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = defaultFileName;
+    a.click();
+    URL.revokeObjectURL(url);
+    return true;
+  }
+
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  const selected = await save({
+    defaultPath: defaultFileName,
+    filters: [{ name: filterName, extensions }],
+  });
+  if (typeof selected !== "string" || selected.length === 0) {
+    return false;
+  }
+
+  const { writeTextFile } = await import("@tauri-apps/plugin-fs");
+  await writeTextFile(selected, content);
+  return true;
+}

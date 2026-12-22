@@ -68,6 +68,8 @@ const IMPORT_SOURCES: Array<{
   { id: "bitwarden_json", labelKey: "backup.sourceBitwardenJson", extensions: ["json"], filterName: "Bitwarden JSON" },
   { id: "bitwarden_csv", labelKey: "backup.sourceBitwardenCsv", extensions: ["csv"], filterName: "Bitwarden CSV" },
   { id: "chrome_csv", labelKey: "backup.sourceChromeCsv", extensions: ["csv"], filterName: "Browser CSV" },
+  { id: "firefox_csv", labelKey: "backup.sourceFirefoxCsv", extensions: ["csv"], filterName: "Firefox CSV" },
+  { id: "one_password_csv", labelKey: "backup.sourceOnePasswordCsv", extensions: ["csv"], filterName: "1Password CSV" },
 ];
 
 const CONFLICT_MODES: Array<{ id: ConflictMode; labelKey: TranslationKey }> = [

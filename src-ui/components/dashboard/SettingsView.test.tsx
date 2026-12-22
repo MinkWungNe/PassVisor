@@ -38,6 +38,36 @@ vi.mock("../../services/tauriApi", () => ({
     is_syncing: false,
     pending_changes: 0,
   })),
+  getRecoveryKeyStatus: vi.fn(async () => ({ enabled: false, hint: null, created_at: null })),
+  generateRecoveryKey: vi.fn(async () => ({
+    recovery_key: "PV-TEST-ABCD-EFGH-IJKL",
+    hint: "IJKL",
+    created_at: 1700000000,
+  })),
+  revokeRecoveryKey: vi.fn(async () => true),
+  getMinimizeToTray: vi.fn(async () => false),
+  setMinimizeToTray: vi.fn(async () => undefined),
+  getBrowserExtensionStatus: vi.fn(async () => ({
+    supported: true,
+    registered: false,
+    extension_id: null,
+    manifest_path: null,
+    is_portable: false,
+  })),
+  registerBrowserHost: vi.fn(async (id: string) => ({
+    supported: true,
+    registered: true,
+    extension_id: id,
+    manifest_path: "C:\\manifest.json",
+    is_portable: false,
+  })),
+  unregisterBrowserHost: vi.fn(async () => ({
+    supported: true,
+    registered: false,
+    extension_id: null,
+    manifest_path: null,
+    is_portable: false,
+  })),
 }));
 
 describe("SettingsView biometric settings", () => {
@@ -343,5 +373,58 @@ describe("SettingsView biometric settings", () => {
     );
     expect(screen.getByText("Appearance & Theme")).toBeTruthy();
     expect(screen.getByText("Display Language")).toBeTruthy();
+  });
+
+  it("manages Recovery Key generation/revocation, System Tray toggle, and Browser Extension host", async () => {
+    vi.mocked(tauriApi.getBiometricStatus).mockResolvedValue({
+      available: false,
+      enabled: false,
+      blocked_by_portable: false,
+      platform: "windows",
+      reason: null,
+    });
+    const onNotify = vi.fn();
+    const onCopy = vi.fn(async () => true);
+    render(
+      <SettingsView
+        theme="dark"
+        onThemeChange={vi.fn()}
+        onClose={vi.fn()}
+        onCopy={onCopy}
+        onNotify={onNotify}
+      />
+    );
+
+    // Generate Recovery Key, copy via secure clipboard, and require ack before closing
+    const genBtn = await screen.findByRole("button", { name: "Create Key" });
+    fireEvent.click(genBtn);
+    await screen.findByText("PV-TEST-ABCD-EFGH-IJKL");
+    fireEvent.click(screen.getByRole("button", { name: "Copy Key" }));
+    await waitFor(() =>
+      expect(onCopy).toHaveBeenCalledWith("PV-TEST-ABCD-EFGH-IJKL", "recovery-key", true)
+    );
+    const doneBtn = screen.getByRole("button", { name: "Done" }) as HTMLButtonElement;
+    expect(doneBtn.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(doneBtn.disabled).toBe(false);
+    fireEvent.click(doneBtn);
+
+    // Revoke active Recovery Key
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(tauriApi.revokeRecoveryKey).toHaveBeenCalledTimes(1));
+
+    // Toggle System Tray preference
+    fireEvent.click(screen.getByRole("button", { name: "Off" }));
+    await waitFor(() => expect(tauriApi.setMinimizeToTray).toHaveBeenCalledWith(true));
+
+    // Register Browser Extension ID -> hides Connect button and shows Disconnect only
+    const extInput = screen.getByPlaceholderText("abcdefghijklmnopabcdefghijklmnop");
+    fireEvent.change(extInput, { target: { value: "abcdefghijklmnopabcdefghijklmnop" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() =>
+      expect(tauriApi.registerBrowserHost).toHaveBeenCalledWith("abcdefghijklmnopabcdefghijklmnop")
+    );
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
   });
 });

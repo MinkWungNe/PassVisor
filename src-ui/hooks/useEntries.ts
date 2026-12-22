@@ -9,8 +9,10 @@ import {
   createCategory,
   createEntry,
   deleteCategory,
+  renameCategory as apiRenameCategory,
   emptyTrash,
   getEntry,
+  isTauri,
   listCategories,
   listEntryHeaders,
   listTrashedEntries,
@@ -51,6 +53,7 @@ export interface EntriesHookState {
   toggleEntryFavorite: (id: string) => Promise<void>;
   addCategory: (name: string) => Promise<CustomCategory>;
   removeCategory: (id: string) => Promise<boolean>;
+  renameCustomCategory: (id: string, name: string) => Promise<boolean>;
   clearCache: () => void;
 }
 
@@ -178,6 +181,27 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
       searchRequestIdRef.current += 1;
     };
   }, [isUnlocked, searchQuery, searchRevision, selectedCategory]);
+
+  // Reload vault immediately when external sources (e.g. Browser Extension) create an entry
+  useEffect(() => {
+    if (!isUnlocked || !isTauri()) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    import("@tauri-apps/api/event")
+      .then(({ listen }) => listen("vault-changed", () => void reloadHeaders()))
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [isUnlocked, reloadHeaders]);
 
   const isTrashView = selectedCategory === "trash";
 
@@ -423,6 +447,28 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     [customCategories, selectedCategory, selectedEntry?.category, reloadHeaders]
   );
 
+  const renameCustomCategory = useCallback(
+    async (id: string, name: string): Promise<boolean> => {
+      try {
+        const target = customCategories.find((c) => c.id === id);
+        const updated = await apiRenameCategory(id, name);
+        if (target && selectedCategory === target.name) {
+          setSelectedCategory(updated.name);
+        }
+        if (target && selectedEntry?.category === target.name) {
+          setSelectedEntry((prev) => (prev ? { ...prev, category: updated.name } : prev));
+        }
+        await reloadHeaders();
+        return true;
+      } catch (err: unknown) {
+        console.error("Failed to rename category:", err);
+        setError(getErrorMessage(err));
+        return false;
+      }
+    },
+    [customCategories, selectedCategory, selectedEntry?.category, reloadHeaders]
+  );
+
   return {
     headers,
     vaultHeaders,
@@ -450,6 +496,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     toggleEntryFavorite,
     addCategory,
     removeCategory,
+    renameCustomCategory,
     clearCache,
   };
 }

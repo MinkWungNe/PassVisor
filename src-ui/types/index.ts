@@ -55,7 +55,12 @@ export interface CustomCategory {
 
 export type ConflictMode = "skip" | "overwrite" | "keep_both";
 
-export type ThirdPartyFormat = "bitwarden_json" | "bitwarden_csv" | "chrome_csv";
+export type ThirdPartyFormat =
+  | "bitwarden_json"
+  | "bitwarden_csv"
+  | "chrome_csv"
+  | "firefox_csv"
+  | "one_password_csv";
 
 export interface BackupPreview {
   format: string;
@@ -226,4 +231,24 @@ export interface JoinSyncResult {
   imported_entries: number;
   imported_categories: number;
   synced_at: number;
+}
+
+export interface RecoveryKeyStatus {
+  enabled: boolean;
+  hint: string | null;
+  created_at: number | null;
+}
+
+export interface GeneratedRecoveryKey {
+  recovery_key: string;
+  hint: string;
+  created_at: number;
+}
+
+export interface BrowserExtensionStatus {
+  supported: boolean;
+  registered: boolean;
+  extension_id: string | null;
+  manifest_path: string | null;
+  is_portable: boolean;
 }

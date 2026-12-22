@@ -11,13 +11,16 @@ import {
   BiometricPromptOptions,
   BiometricStatus,
   BreachCheckReport,
+  BrowserExtensionStatus,
   ConflictMode,
   CustomCategory,
+  GeneratedRecoveryKey,
   ImportResult,
   InstalledAndroidApp,
   JoinSyncResult,
   ParsedTotpUri,
   QrScanResponse,
+  RecoveryKeyStatus,
   RemoteProviderInput,
   RemoteVaultInspectResult,
   SyncCycleReport,
@@ -182,6 +185,13 @@ export async function deleteCategory(id: string): Promise<boolean> {
     return await (await getMockVaultService()).deleteCategory(id);
   }
   return await invoke<boolean>("delete_category", { id });
+}
+
+export async function renameCategory(id: string, name: string): Promise<CustomCategory> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).renameCategory(id, name);
+  }
+  return await invoke<CustomCategory>("rename_category", { id, name });
 }
 
 export async function getAutoLockTimeout(): Promise<number> {
@@ -520,4 +530,73 @@ export async function cancelPendingReplaceSync(): Promise<void> {
     return await (await getMockVaultService()).cancelPendingReplaceSync();
   }
   await invoke<void>("cancel_pending_replace_sync");
+}
+
+export async function getRecoveryKeyStatus(): Promise<RecoveryKeyStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).getRecoveryKeyStatus();
+  }
+  return await invoke<RecoveryKeyStatus>("get_recovery_key_status");
+}
+
+export async function generateRecoveryKey(): Promise<GeneratedRecoveryKey> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).generateRecoveryKey();
+  }
+  return await invoke<GeneratedRecoveryKey>("generate_recovery_key");
+}
+
+export async function revokeRecoveryKey(): Promise<boolean> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).revokeRecoveryKey();
+  }
+  return await invoke<boolean>("revoke_recovery_key");
+}
+
+export async function recoverVaultWithKey(
+  recoveryKey: string,
+  newMasterPassword: string
+): Promise<void> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).recoverVaultWithKey(
+      recoveryKey,
+      newMasterPassword
+    );
+  }
+  await invoke<void>("recover_vault_with_key", { recoveryKey, newMasterPassword });
+}
+
+export async function getMinimizeToTray(): Promise<boolean> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).getMinimizeToTray();
+  }
+  return await invoke<boolean>("get_minimize_to_tray");
+}
+
+export async function setMinimizeToTray(enabled: boolean): Promise<void> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).setMinimizeToTray(enabled);
+  }
+  await invoke<void>("set_minimize_to_tray", { enabled });
+}
+
+export async function getBrowserExtensionStatus(): Promise<BrowserExtensionStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).getBrowserExtensionStatus();
+  }
+  return await invoke<BrowserExtensionStatus>("get_browser_extension_status");
+}
+
+export async function registerBrowserHost(extensionId: string): Promise<BrowserExtensionStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).registerBrowserHost(extensionId);
+  }
+  return await invoke<BrowserExtensionStatus>("register_browser_host", { extensionId });
+}
+
+export async function unregisterBrowserHost(): Promise<BrowserExtensionStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).unregisterBrowserHost();
+  }
+  return await invoke<BrowserExtensionStatus>("unregister_browser_host");
 }

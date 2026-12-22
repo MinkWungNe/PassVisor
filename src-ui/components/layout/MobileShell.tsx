@@ -383,6 +383,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               theme={theme}
               onThemeChange={onThemeChange}
               onClose={() => onMobileTabChange("vault")}
+              onCopy={onCopy}
               onNotify={onNotify}
               onVaultChanged={onVaultChanged}
               onOpenSecurityAudit={onOpenSecurityAudit}

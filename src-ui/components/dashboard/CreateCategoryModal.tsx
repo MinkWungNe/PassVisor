@@ -8,10 +8,12 @@ import React, { useEffect, useState } from "react";
 import { CustomCategory } from "../../types";
 import { validateCategoryName } from "../../services/categoryValidation";
 import { getErrorMessage } from "../../utils/error";
+import { useFormError } from "../../hooks/useFormError";
 import { useI18n } from "../../i18n";
 import { Modal } from "../common/Modal";
 import { Input } from "../common/Input";
 import { Button } from "../common/Button";
+import { FormErrorSlot } from "../common/FormErrorSlot";
 
 export interface CreateCategoryModalProps {
   isOpen: boolean;
@@ -30,34 +32,34 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
 }) => {
   const { t } = useI18n();
   const [name, setName] = useState("");
-  const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const { error, isShaking, triggerError, clearError } = useFormError();
 
   useEffect(() => {
     if (isOpen) {
       setName("");
-      setError(null);
+      clearError();
       setIsSaving(false);
     }
-  }, [isOpen]);
+  }, [isOpen, clearError]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const check = validateCategoryName(name, existingNames);
     if (!check.ok) {
-      setError(t(check.errorKey, check.params));
+      triggerError(t(check.errorKey, check.params));
       return;
     }
 
     setIsSaving(true);
-    setError(null);
+    clearError();
     try {
       const created = await onCreateCategory(check.name);
       onClose();
       setName("");
       onCreated(created);
     } catch (err: unknown) {
-      setError(getErrorMessage(err, t("cat.errSave")));
+      triggerError(getErrorMessage(err, t("cat.errSave")));
     } finally {
       setIsSaving(false);
     }
@@ -65,24 +67,24 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={t("cat.modalTitle")} maxWidth="sm">
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4 text-left">
+      <form onSubmit={handleSubmit} className="flex flex-col gap-3 text-left">
         <Input
           label={t("cat.nameLabel")}
           value={name}
           onChange={(e) => {
             setName(e.target.value);
-            if (error) setError(null);
+            if (error) clearError();
           }}
           placeholder={t("cat.namePlaceholder")}
-          error={error ?? undefined}
           maxLength={32}
           autoFocus
           disabled={isSaving}
         />
-        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 -mt-2">
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 -mt-1">
           {t("cat.nameHint")}
         </p>
-        <div className="flex justify-end gap-2 pt-2">
+        <FormErrorSlot error={error} />
+        <div className="flex justify-end gap-2 pt-1">
           <Button
             type="button"
             variant="secondary"
@@ -92,7 +94,13 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
           >
             {t("common.cancel")}
           </Button>
-          <Button type="submit" variant="primary" size="sm" isLoading={isSaving}>
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            isLoading={isSaving}
+            shake={isShaking}
+          >
             {t("cat.create")}
           </Button>
         </div>

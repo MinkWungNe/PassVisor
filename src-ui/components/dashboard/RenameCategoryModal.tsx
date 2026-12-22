@@ -1,0 +1,107 @@
+// ============================================================================
+// File: RenameCategoryModal.tsx
+// Description: Modal dialog for renaming an existing custom category while
+//              reusing shared category validation and error-shake feedback.
+// ============================================================================
+
+import React, { useEffect, useState } from "react";
+import { Pencil } from "lucide-react";
+import { CustomCategory } from "../../types";
+import { validateCategoryName } from "../../services/categoryValidation";
+import { useFormError } from "../../hooks/useFormError";
+import { useI18n } from "../../i18n";
+import { Modal } from "../common/Modal";
+import { Input } from "../common/Input";
+import { Button } from "../common/Button";
+import { FormErrorSlot } from "../common/FormErrorSlot";
+
+export interface RenameCategoryModalProps {
+  category: CustomCategory | null;
+  existingCategories: CustomCategory[];
+  onClose: () => void;
+  onRename: (id: string, newName: string) => Promise<boolean>;
+}
+
+export const RenameCategoryModal: React.FC<RenameCategoryModalProps> = ({
+  category,
+  existingCategories,
+  onClose,
+  onRename,
+}) => {
+  const { t } = useI18n();
+  const [name, setName] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const { error, isShaking, triggerError, clearError } = useFormError();
+
+  useEffect(() => {
+    if (category) {
+      setName(category.name);
+      clearError();
+    }
+  }, [category, clearError]);
+
+  const handleSubmit = async (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    if (!category) return;
+    clearError();
+
+    const otherNames = existingCategories
+      .filter((c) => c.id !== category.id)
+      .map((c) => c.name);
+    const validation = validateCategoryName(name, otherNames);
+    if (!validation.ok) {
+      triggerError(t(validation.errorKey, validation.params));
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const ok = await onRename(category.id, validation.name);
+      if (ok) {
+        onClose();
+      } else {
+        triggerError(t("cat.errDuplicate", { name: validation.name }));
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      isOpen={Boolean(category)}
+      onClose={onClose}
+      title={t("cat.renameTitle")}
+      maxWidth="sm"
+    >
+      <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+        <Input
+          label={t("cat.renameLabel")}
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value);
+            if (error) clearError();
+          }}
+          autoFocus
+          disabled={isSaving}
+        />
+        <FormErrorSlot error={error} />
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={isSaving}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            isLoading={isSaving}
+            shake={isShaking}
+            icon={<Pencil size={14} />}
+          >
+            {t("cat.renameSave")}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+};

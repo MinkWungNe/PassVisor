@@ -5,10 +5,11 @@
 // ============================================================================
 
 import React, { useState } from "react";
-import { Fingerprint, Unlock } from "lucide-react";
+import { Fingerprint, KeyRound, Unlock } from "lucide-react";
 import { Button } from "../common/Button";
 import { FormErrorSlot } from "../common/FormErrorSlot";
 import { Input } from "../common/Input";
+import { RecoveryUnlockModal } from "./RecoveryUnlockModal";
 import { useFormError } from "../../hooks/useFormError";
 import { useI18n } from "../../i18n";
 import { BiometricPlatform, BiometricPromptOptions, BiometricUnlockResult } from "../../types";
@@ -21,6 +22,8 @@ export interface LockScreenProps {
   onBiometricUnlock?: (prompts?: BiometricPromptOptions) => Promise<BiometricUnlockResult>;
   biometricAvailable?: boolean;
   biometricPlatform?: BiometricPlatform;
+  recoveryKeyAvailable?: boolean;
+  onRecovered?: () => Promise<void> | void;
 }
 
 // ----------------------------------------------------------------------------
@@ -40,11 +43,14 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   onBiometricUnlock,
   biometricAvailable = false,
   biometricPlatform = "unsupported",
+  recoveryKeyAvailable = false,
+  onRecovered,
 }) => {
   const { t } = useI18n();
   const [password, setPassword] = useState("");
   const { error, setError, isShaking, triggerError, clearError } = useFormError();
   const [isBioPending, setIsBioPending] = useState(false);
+  const [isRecoveryOpen, setIsRecoveryOpen] = useState(false);
 
   const biometricButtonLabel =
     biometricPlatform === "windows"
@@ -188,8 +194,27 @@ export const LockScreen: React.FC<LockScreenProps> = ({
               </Button>
             </div>
           )}
+
+          {recoveryKeyAvailable && onRecovered && (
+            <button
+              type="button"
+              onClick={() => setIsRecoveryOpen(true)}
+              className="mt-4 inline-flex items-center justify-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer"
+            >
+              <KeyRound size={13} />
+              <span>{t("recovery.forgotLink")}</span>
+            </button>
+          )}
         </form>
       </div>
+
+      {recoveryKeyAvailable && onRecovered && (
+        <RecoveryUnlockModal
+          isOpen={isRecoveryOpen}
+          onClose={() => setIsRecoveryOpen(false)}
+          onRecovered={onRecovered}
+        />
+      )}
     </div>
   );
 };

@@ -20,6 +20,12 @@ import {
   RefreshCw,
   Unplug,
   ChevronRight,
+  Copy,
+  Download,
+  Globe,
+  Monitor,
+  Shield,
+  AlertTriangle,
 } from "lucide-react";
 import { ThemeMode } from "../../hooks/useTheme";
 import { useRubberBand } from "../../hooks/useRubberBand";
@@ -28,17 +34,33 @@ import {
   disableBiometricUnlock,
   disconnectSync,
   enableBiometricUnlock,
+  generateRecoveryKey,
   getAndroidAutofillStatus,
   getAutoLockTimeout,
   getBiometricStatus,
+  getBrowserExtensionStatus,
+  getMinimizeToTray,
+  getRecoveryKeyStatus,
   getSyncStatus,
   openAndroidAutofillSettings,
+  registerBrowserHost,
+  revokeRecoveryKey,
   setAutoLockTimeout,
+  setMinimizeToTray,
+  unregisterBrowserHost,
 } from "../../services/tauriApi";
-import { AndroidAutofillStatus, BiometricStatus, SyncStatus } from "../../types";
+import {
+  AndroidAutofillStatus,
+  BiometricStatus,
+  BrowserExtensionStatus,
+  RecoveryKeyStatus,
+  SyncStatus,
+} from "../../types";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { Button } from "../common/Button";
+import { Input } from "../common/Input";
 import { Modal } from "../common/Modal";
+import { saveTextFile } from "../../services/fileTransfer";
 import { ChangePasswordModal } from "./ChangePasswordModal";
 import { BackupImportModal } from "./BackupImportModal";
 import { SyncSettingsModal } from "./SyncSettingsModal";
@@ -64,6 +86,7 @@ export interface SettingsViewProps {
   theme: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
   onClose: () => void;
+  onCopy?: (text: string, fieldId?: string, isSensitive?: boolean) => Promise<boolean> | void;
   onNotify?: (message: string, type?: "info" | "error") => void;
   onVaultChanged?: () => Promise<void> | void;
   onOpenSecurityAudit?: () => void;
@@ -79,6 +102,7 @@ export interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   theme,
   onThemeChange,
+  onCopy,
   onNotify,
   onVaultChanged,
   onOpenSecurityAudit,
@@ -101,6 +125,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [isSyncActionBusy, setIsSyncActionBusy] = useState(false);
   const [isChangePwdOpen, setIsChangePwdOpen] = useState(false);
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
+  const [recoveryStatus, setRecoveryStatus] = useState<RecoveryKeyStatus | null>(null);
+  const [isRecoveryBusy, setIsRecoveryBusy] = useState(false);
+  const [generatedKey, setGeneratedKey] = useState<string | null>(null);
+  const [recoveryAckChecked, setRecoveryAckChecked] = useState(false);
+  const [minimizeToTray, setMinimizeToTrayState] = useState(false);
+  const [isTrayBusy, setIsTrayBusy] = useState(false);
+  const [extStatus, setExtStatus] = useState<BrowserExtensionStatus | null>(null);
+  const [extIdInput, setExtIdInput] = useState("");
+  const [isExtBusy, setIsExtBusy] = useState(false);
   const [internalMobileSection, setInternalMobileSection] =
     useState<MobileSettingsSection | null>(null);
 
@@ -150,6 +183,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     };
     refreshBiometric();
     refreshAutofill();
+    getRecoveryKeyStatus()
+      .then((rk) => {
+        if (active) setRecoveryStatus(rk);
+      })
+      .catch(() => {});
+    if (!isMobile) {
+      getMinimizeToTray()
+        .then((enabled) => {
+          if (active) setMinimizeToTrayState(enabled);
+        })
+        .catch(() => {});
+      getBrowserExtensionStatus()
+        .then((st) => {
+          if (active) {
+            setExtStatus(st);
+            if (st.extension_id) setExtIdInput(st.extension_id);
+          }
+        })
+        .catch(() => {});
+    }
     const handleResume = () => {
       refreshBiometric();
       refreshAutofill();
@@ -261,6 +314,111 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       );
     } finally {
       setIsBioBusy(false);
+    }
+  };
+
+  const handleGenerateRecoveryKey = async () => {
+    setIsRecoveryBusy(true);
+    try {
+      const res = await generateRecoveryKey();
+      setGeneratedKey(res.recovery_key);
+      setRecoveryAckChecked(false);
+      setRecoveryStatus({ enabled: true, hint: res.hint, created_at: res.created_at });
+    } catch {
+      onNotify?.(t("recovery.errGenerate"), "error");
+    } finally {
+      setIsRecoveryBusy(false);
+    }
+  };
+
+  const handleRevokeRecoveryKey = async () => {
+    setIsRecoveryBusy(true);
+    try {
+      await revokeRecoveryKey();
+      setRecoveryStatus({ enabled: false, hint: null, created_at: null });
+      onNotify?.(t("recovery.revokedToast"), "info");
+    } catch {
+      onNotify?.(t("recovery.errRevoke"), "error");
+    } finally {
+      setIsRecoveryBusy(false);
+    }
+  };
+
+  const handleCopyRecoveryKey = async () => {
+    if (!generatedKey) return;
+    if (onCopy) {
+      await onCopy(generatedKey, "recovery-key", true);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(generatedKey);
+      onNotify?.(t("recovery.copiedToast"), "info");
+    } catch {
+      onNotify?.(t("recovery.errGenerate"), "error");
+    }
+  };
+
+  const handleDownloadRecoveryKey = async () => {
+    if (!generatedKey) return;
+    const text = [
+      "PassVisor Recovery Key",
+      `Created: ${new Date().toISOString()}`,
+      "",
+      generatedKey,
+      "",
+      "Keep this file somewhere safe (like paper or a USB drive).",
+      "Anyone with this key can reset your Master Password.",
+      "",
+    ].join("\n");
+    try {
+      await saveTextFile("passvisor-recovery-key.txt", text);
+    } catch {
+      onNotify?.(t("recovery.errGenerate"), "error");
+    }
+  };
+
+  const handleToggleTray = async () => {
+    setIsTrayBusy(true);
+    const next = !minimizeToTray;
+    try {
+      await setMinimizeToTray(next);
+      setMinimizeToTrayState(next);
+      onNotify?.(next ? t("tray.enabledToast") : t("tray.disabledToast"), "info");
+    } catch {
+      onNotify?.(t("tray.errSave"), "error");
+    } finally {
+      setIsTrayBusy(false);
+    }
+  };
+
+  const handleRegisterExtension = async () => {
+    const cleaned = extIdInput.trim().toLowerCase();
+    if (!/^[a-p]{32}$/.test(cleaned)) {
+      onNotify?.(t("ext.errInvalidId"), "error");
+      return;
+    }
+    setIsExtBusy(true);
+    try {
+      const next = await registerBrowserHost(cleaned);
+      setExtStatus(next);
+      onNotify?.(t("ext.registeredToast"), "info");
+    } catch {
+      onNotify?.(t("ext.errAction"), "error");
+    } finally {
+      setIsExtBusy(false);
+    }
+  };
+
+  const handleUnregisterExtension = async () => {
+    setIsExtBusy(true);
+    try {
+      const next = await unregisterBrowserHost();
+      setExtStatus(next);
+      onNotify?.(t("ext.unregisteredToast"), "info");
+    } catch {
+      onNotify?.(t("ext.errAction"), "error");
+    } finally {
+      setIsExtBusy(false);
     }
   };
 
@@ -500,8 +658,177 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
       </div>
 
+      <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs">
+        <div
+          className={
+            isMobile ? "flex flex-col gap-3" : "flex items-center justify-between gap-4"
+          }
+        >
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {t("recovery.cardTitle")}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium border border-zinc-200 dark:border-zinc-700/80 bg-zinc-100 dark:bg-zinc-800/80 text-zinc-700 dark:text-zinc-300">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    recoveryStatus?.enabled
+                      ? "bg-emerald-500"
+                      : "bg-zinc-400 dark:bg-zinc-500"
+                  }`}
+                />
+                <span>
+                  {recoveryStatus?.enabled
+                    ? t("recovery.statusEnabled", { hint: recoveryStatus.hint ?? "----" })
+                    : t("recovery.statusDisabled")}
+                </span>
+              </span>
+            </div>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              {t("recovery.cardDesc")}
+            </p>
+          </div>
+          <div className={isMobile ? "flex flex-col gap-2" : "flex items-center gap-2 shrink-0"}>
+            <Button
+              type="button"
+              variant={recoveryStatus?.enabled ? "secondary" : "primary"}
+              size={isMobile ? "md" : "sm"}
+              isLoading={isRecoveryBusy}
+              onClick={() => void handleGenerateRecoveryKey()}
+              icon={<Shield size={14} />}
+              className={isMobile ? "w-full" : ""}
+            >
+              <span>
+                {recoveryStatus?.enabled ? t("recovery.regenerateBtn") : t("recovery.generateBtn")}
+              </span>
+            </Button>
+            {recoveryStatus?.enabled && (
+              <Button
+                type="button"
+                variant="secondary"
+                size={isMobile ? "md" : "sm"}
+                disabled={isRecoveryBusy}
+                onClick={() => void handleRevokeRecoveryKey()}
+                className={`text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 ${
+                  isMobile ? "w-full" : ""
+                }`}
+              >
+                <span>{t("recovery.revokeBtn")}</span>
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+
       {includeInlineDesktopExtras && autofillStatus?.supported && renderAutofillCard()}
       {includeInlineDesktopExtras && onOpenSecurityAudit && renderHealthCard()}
+    </div>
+  );
+
+  const renderDesktopIntegrationSection = () => (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+        <Monitor size={14} />
+        <span>{t("tray.cardTitle")}</span>
+      </div>
+
+      <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 shadow-xs">
+        <div className="flex flex-col gap-0.5 min-w-0">
+          <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            {t("tray.toggleLabel")}
+          </span>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+            {t("tray.cardDesc")}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant={minimizeToTray ? "primary" : "secondary"}
+          size="sm"
+          isLoading={isTrayBusy}
+          onClick={() => void handleToggleTray()}
+          className="shrink-0"
+        >
+          {minimizeToTray ? t("settings.bioEnabledBadge") : t("settings.bioDisabledBadge")}
+        </Button>
+      </div>
+
+      {extStatus?.supported && (
+        <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs">
+          <div className="flex flex-col gap-0.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Globe size={14} className="text-zinc-500 dark:text-zinc-400" />
+              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {t("ext.cardTitle")}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium border border-zinc-200 dark:border-zinc-700/80 bg-zinc-100 dark:bg-zinc-800/80 text-zinc-700 dark:text-zinc-300">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    extStatus.registered
+                      ? "bg-emerald-500"
+                      : "bg-zinc-400 dark:bg-zinc-500"
+                  }`}
+                />
+                <span>
+                  {extStatus.registered ? t("ext.statusRegistered") : t("ext.statusUnregistered")}
+                </span>
+              </span>
+            </div>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              {t("ext.cardDesc")}
+            </p>
+          </div>
+
+          {extStatus.is_portable && (
+            <div className="border-t border-zinc-200/80 dark:border-zinc-800/80 pt-2.5 flex items-start gap-2 text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0 mt-1.5" />
+              <p>{t("ext.portableNote")}</p>
+            </div>
+          )}
+
+          {extStatus.registered ? (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="flex-1 min-w-0 h-9 px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 flex items-center">
+                <span className="font-mono text-xs text-zinc-700 dark:text-zinc-300 truncate select-all">
+                  {extStatus.extension_id || extIdInput}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                isLoading={isExtBusy}
+                onClick={() => void handleUnregisterExtension()}
+                className="shrink-0 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+              >
+                {t("ext.unregisterBtn")}
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="flex-1 min-w-0">
+                <Input
+                  value={extIdInput}
+                  onChange={(e) => setExtIdInput(e.target.value)}
+                  placeholder={t("ext.idPlaceholder")}
+                  aria-label={t("ext.idLabel")}
+                  className="font-mono text-xs"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                isLoading={isExtBusy}
+                onClick={() => void handleRegisterExtension()}
+                className="shrink-0"
+              >
+                {t("ext.registerBtn")}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 
@@ -964,6 +1291,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="p-5 sm:p-6 pb-8 flex flex-col gap-8 max-w-2xl w-full mx-auto">
               {renderAppearanceSection()}
               {renderSecuritySection(true)}
+              {renderDesktopIntegrationSection()}
               {renderSyncSection()}
               {renderDataSection(false)}
               {renderAboutSection()}
@@ -982,8 +1310,84 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           void getBiometricStatus()
             .then((bio) => setBiometricStatus(bio))
             .catch(() => {});
+          void getRecoveryKeyStatus()
+            .then((rk) => setRecoveryStatus(rk))
+            .catch(() => {});
         }}
       />
+
+      <Modal
+        isOpen={Boolean(generatedKey)}
+        onClose={() => {
+          if (recoveryAckChecked) {
+            setGeneratedKey(null);
+            setRecoveryAckChecked(false);
+          }
+        }}
+        title={t("recovery.modalTitle")}
+        maxWidth="md"
+      >
+        <div className="flex flex-col gap-3 text-left">
+          <div className="flex flex-col items-center gap-2 text-center py-1">
+            <AlertTriangle
+              size={28}
+              className="text-rose-600 dark:text-rose-400 shrink-0"
+              aria-hidden="true"
+            />
+            <p className="text-xs font-semibold text-rose-600 dark:text-rose-400 leading-relaxed max-w-sm">
+              {t("recovery.modalWarn")}
+            </p>
+          </div>
+          <div className="p-3 rounded-xl bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono text-xs break-all select-all text-zinc-900 dark:text-zinc-100 leading-relaxed">
+            {generatedKey}
+          </div>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              icon={<Copy size={14} />}
+              onClick={() => void handleCopyRecoveryKey()}
+              className="flex-1"
+            >
+              {t("recovery.copyBtn")}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              icon={<Download size={14} />}
+              onClick={() => void handleDownloadRecoveryKey()}
+              className="flex-1"
+            >
+              {t("recovery.downloadBtn")}
+            </Button>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              checked={recoveryAckChecked}
+              onChange={(e) => setRecoveryAckChecked(e.target.checked)}
+              className="rounded border-zinc-300 dark:border-zinc-700"
+            />
+            <span>{t("recovery.savedCheck")}</span>
+          </label>
+          <div className="flex justify-end pt-1">
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={!recoveryAckChecked}
+              onClick={() => {
+                setGeneratedKey(null);
+                setRecoveryAckChecked(false);
+              }}
+            >
+              {t("recovery.doneBtn")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <SyncSettingsModal
         isOpen={isSyncModalOpen}

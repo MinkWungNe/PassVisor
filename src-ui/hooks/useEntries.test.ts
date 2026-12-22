@@ -16,6 +16,7 @@ vi.mock("../services/tauriApi", () => ({
   restoreEntry: vi.fn(),
   purgeEntry: vi.fn(),
   emptyTrash: vi.fn(),
+  isTauri: vi.fn(() => false),
   toggleFavorite: vi.fn(),
   createCategory: vi.fn(),
   deleteCategory: vi.fn(),

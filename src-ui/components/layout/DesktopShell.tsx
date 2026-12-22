@@ -25,6 +25,7 @@ export interface DesktopShellProps {
   onSelectCategory: (cat: string) => void;
   customCategories: CustomCategory[];
   onOpenCreateCategory: () => void;
+  onRenameCategory?: (cat: CustomCategory) => void;
   onDeleteCategory: (cat: CustomCategory) => void;
   onOpenGenerator: () => void;
   isAuthenticatorOpen: boolean;
@@ -90,6 +91,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   onSelectCategory,
   customCategories,
   onOpenCreateCategory,
+  onRenameCategory,
   onDeleteCategory,
   onOpenGenerator,
   isAuthenticatorOpen,
@@ -174,6 +176,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           onSelectCategory={onSelectCategory}
           customCategories={customCategories}
           onOpenCreateCategory={onOpenCreateCategory}
+          onRenameCategory={onRenameCategory}
           onDeleteCategory={onDeleteCategory}
           onOpenGenerator={onOpenGenerator}
           onOpenAuthenticator={onOpenAuthenticator}
@@ -256,6 +259,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             theme={theme}
             onThemeChange={onThemeChange}
             onClose={onCloseSettings}
+            onCopy={onCopy}
             onNotify={onNotify}
             onVaultChanged={onVaultChanged}
             onOpenSecurityAudit={onOpenSecurityAudit}

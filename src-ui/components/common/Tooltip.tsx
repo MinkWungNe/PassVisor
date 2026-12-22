@@ -25,6 +25,8 @@ export interface TooltipProps {
   delay?: number;
   /** Disables tooltip rendering and returns children unmodified. */
   disabled?: boolean;
+  /** Allows hovering the tooltip bubble itself to keep it open while reading (WCAG 1.4.13). Defaults to false. */
+  interactive?: boolean;
   /** Extra Tailwind/CSS classes to customize bubble appearance. */
   className?: string;
   /** Single interactive or focusable trigger element. */
@@ -111,6 +113,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
   offset = 8,
   delay = 120,
   disabled = false,
+  interactive = false,
   className = "",
   children,
 }) => {
@@ -271,7 +274,11 @@ export const Tooltip: React.FC<TooltipProps> = ({
     onMouseLeave: (e) => {
       childProps.onMouseLeave?.(e);
       if (!supportsHover()) return;
-      scheduleClose();
+      if (interactive) {
+        scheduleClose();
+      } else {
+        hideNow();
+      }
     },
     onPointerDown: (e) => {
       childProps.onPointerDown?.(e);
@@ -311,8 +318,8 @@ export const Tooltip: React.FC<TooltipProps> = ({
             id={tooltipId}
             role={isOpen ? "tooltip" : undefined}
             aria-hidden={!isOpen || undefined}
-            onMouseEnter={isOpen ? cancelClose : undefined}
-            onMouseLeave={isOpen ? scheduleClose : undefined}
+            onMouseEnter={interactive && isOpen ? cancelClose : undefined}
+            onMouseLeave={interactive && isOpen ? scheduleClose : undefined}
             style={{
               top: `${coords.top}px`,
               left: `${coords.left}px`,
@@ -321,7 +328,11 @@ export const Tooltip: React.FC<TooltipProps> = ({
               borderColor: "var(--tooltip-border)",
             }}
             className={`${
-              isOpen ? "animate-tooltip-in pointer-events-auto" : "animate-tooltip-out pointer-events-none"
+              isOpen
+                ? interactive
+                  ? "animate-tooltip-in pointer-events-auto"
+                  : "animate-tooltip-in pointer-events-none"
+                : "animate-tooltip-out pointer-events-none"
             } fixed z-[100] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium leading-none shadow-lg select-none whitespace-nowrap ${className}`}
           >
             <span>{content}</span>

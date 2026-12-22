@@ -45,11 +45,33 @@ describe("Tooltip", () => {
     expect(customBtn.getAttribute("aria-describedby")).toBe("custom-hint");
   });
 
-  it("dismisses on Escape without moving focus, stays hoverable, and respects disabled", () => {
+  it("closes immediately on leave by default (non-interactive) and never blocks pointer events", () => {
+    vi.useFakeTimers();
+    render(
+      <Tooltip content="Rename" delay={50}>
+        <button type="button">Edit</button>
+      </Tooltip>
+    );
+
+    const editBtn = screen.getByRole("button", { name: "Edit" });
+    fireEvent.mouseEnter(editBtn);
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    const tip = screen.getByRole("tooltip");
+    expect(tip.className).toContain("pointer-events-none");
+
+    // Leaving trigger closes immediately even if pointer enters the bubble area
+    fireEvent.mouseLeave(editBtn);
+    fireEvent.mouseEnter(tip);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("dismisses on Escape without moving focus, stays hoverable when interactive, and respects disabled", () => {
     vi.useFakeTimers();
     render(
       <>
-        <Tooltip content="Vault Lock" delay={50}>
+        <Tooltip content="Vault Lock" delay={50} interactive>
           <button type="button">Lock</button>
         </Tooltip>
         <Tooltip content="Hidden" disabled>
@@ -66,9 +88,11 @@ describe("Tooltip", () => {
     expect(document.activeElement).toBe(lockBtn);
     expect(screen.getByRole("tooltip").textContent).toBe("Vault Lock");
 
-    // Pointer moving onto tooltip cancels close timer (WCAG 1.4.13 hoverable)
+    // Pointer moving onto tooltip cancels close timer (WCAG 1.4.13 hoverable when interactive)
     fireEvent.mouseLeave(lockBtn);
-    fireEvent.mouseEnter(screen.getByRole("tooltip"));
+    const lockTip = screen.getByRole("tooltip");
+    expect(lockTip.className).toContain("pointer-events-auto");
+    fireEvent.mouseEnter(lockTip);
     act(() => {
       vi.advanceTimersByTime(150);
     });

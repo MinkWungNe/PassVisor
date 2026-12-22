@@ -21,6 +21,7 @@ import { useI18n } from "./i18n";
 import { SetupScreen } from "./components/auth/SetupScreen";
 import { LockScreen } from "./components/auth/LockScreen";
 import { CreateCategoryModal } from "./components/dashboard/CreateCategoryModal";
+import { RenameCategoryModal } from "./components/dashboard/RenameCategoryModal";
 import { PasswordGeneratorModal } from "./components/generator/PasswordGeneratorModal";
 import { TitleBar } from "./components/common/TitleBar";
 import { Toast } from "./components/common/Toast";
@@ -29,6 +30,7 @@ import { Button } from "./components/common/Button";
 import { FormErrorSlot } from "./components/common/FormErrorSlot";
 import { Input } from "./components/common/Input";
 import { getErrorCode, getErrorMessage } from "./utils/error";
+import { getRecoveryKeyStatus } from "./services/tauriApi";
 import { DesktopShell } from "./components/layout/DesktopShell";
 import { MobileShell } from "./components/layout/MobileShell";
 import { MobileTab } from "./components/mobile/BottomNav";
@@ -120,6 +122,7 @@ export function App() {
     toggleEntryFavorite,
     addCategory,
     removeCategory,
+    renameCustomCategory,
   } = useEntries(isUnlocked);
 
   // View & Modal Dialog States
@@ -154,8 +157,11 @@ export function App() {
   const [purgeCandidateId, setPurgeCandidateId] = useState<string | null>(null);
   const [isEmptyTrashConfirmOpen, setIsEmptyTrashConfirmOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [renameCategoryCandidate, setRenameCategoryCandidate] =
+    useState<CustomCategory | null>(null);
   const [deleteCategoryCandidate, setDeleteCategoryCandidate] =
     useState<CustomCategory | null>(null);
+  const [recoveryKeyAvailable, setRecoveryKeyAvailable] = useState(false);
   const [reauthPassword, setReauthPassword] = useState("");
   const {
     error: reauthError,
@@ -180,6 +186,23 @@ export function App() {
       noticeTimerRef.current = null;
     }, 3500);
   }, []);
+
+  useEffect(() => {
+    if (!effectiveStatus?.is_initialized || effectiveStatus?.is_unlocked) {
+      return;
+    }
+    let active = true;
+    getRecoveryKeyStatus()
+      .then((st) => {
+        if (active) setRecoveryKeyAvailable(Boolean(st.enabled));
+      })
+      .catch(() => {
+        if (active) setRecoveryKeyAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [effectiveStatus?.is_initialized, effectiveStatus?.is_unlocked]);
 
   useEffect(() => {
     return () => {
@@ -767,6 +790,11 @@ export function App() {
             onBiometricUnlock={handleLockBiometricUnlock}
             biometricAvailable={Boolean(biometricStatus?.available && biometricStatus?.enabled)}
             biometricPlatform={biometricStatus?.platform ?? "unsupported"}
+            recoveryKeyAvailable={recoveryKeyAvailable}
+            onRecovered={async () => {
+              notify(t("recovery.successToast"), "info");
+              await refreshStatus();
+            }}
           />
         </div>
         {devSwitcher}
@@ -925,6 +953,20 @@ export function App() {
         </div>
       </Modal>
 
+      <RenameCategoryModal
+        category={renameCategoryCandidate}
+        existingCategories={customCategories}
+        onClose={() => setRenameCategoryCandidate(null)}
+        onRename={async (id, newName) => {
+          const ok = await renameCustomCategory(id, newName);
+          if (ok) {
+            notify(t("cat.renameSuccess"), "info");
+            scheduleSync();
+          }
+          return ok;
+        }}
+      />
+
       <Modal
         isOpen={Boolean(deleteCategoryCandidate)}
         onClose={() => setDeleteCategoryCandidate(null)}
@@ -1051,6 +1093,7 @@ export function App() {
           onSelectCategory={handleSelectCategory}
           customCategories={customCategories}
           onOpenCreateCategory={() => setIsCategoryModalOpen(true)}
+          onRenameCategory={(cat) => setRenameCategoryCandidate(cat)}
           onDeleteCategory={(cat) => setDeleteCategoryCandidate(cat)}
           onOpenGenerator={handleOpenStandaloneGenerator}
           isAuthenticatorOpen={isAuthenticatorOpen}
