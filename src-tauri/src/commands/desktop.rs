@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
 
 use crate::db;
-use crate::native_host::{build_native_host_manifest, validate_extension_id, NATIVE_HOST_ARG};
 use crate::storage::{resolve_desktop_storage_location, StorageMode};
 use super::error::CommandError;
 use super::state::AppState;
@@ -106,10 +105,11 @@ pub async fn register_browser_host(
     extension_id: String,
 ) -> Result<BrowserExtensionStatus, CommandError> {
     let _key = state.get_active_session_key()?;
-    let valid_id = validate_extension_id(&extension_id).map_err(CommandError::InvalidInput)?;
 
     #[cfg(target_os = "windows")]
     {
+        let valid_id = crate::native_host::validate_extension_id(&extension_id)
+            .map_err(CommandError::InvalidInput)?;
         let data_dir = resolve_desktop_data_dir(&app)?;
         std::fs::create_dir_all(&data_dir)
             .map_err(|e| CommandError::InternalError(e.to_string()))?;
@@ -120,13 +120,16 @@ pub async fn register_browser_host(
         let escaped_exe = exe_path.to_string_lossy().replace('%', "%%");
 
         let launcher_path = data_dir.join(LAUNCHER_FILENAME);
-        let launcher_content = format!("@echo off\r\n\"{}\" {}\r\n", escaped_exe, NATIVE_HOST_ARG);
+        let launcher_content =
+            format!("@echo off\r\n\"{}\" {}\r\n", escaped_exe, crate::native_host::NATIVE_HOST_ARG);
         std::fs::write(&launcher_path, launcher_content)
             .map_err(|e| CommandError::InternalError(e.to_string()))?;
 
         let manifest_path = data_dir.join(MANIFEST_FILENAME);
-        let manifest_json =
-            build_native_host_manifest(&launcher_path.to_string_lossy(), &valid_id);
+        let manifest_json = crate::native_host::build_native_host_manifest(
+            &launcher_path.to_string_lossy(),
+            &valid_id,
+        );
         std::fs::write(&manifest_path, manifest_json)
             .map_err(|e| CommandError::InternalError(e.to_string()))?;
 
@@ -152,7 +155,7 @@ pub async fn register_browser_host(
 
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (app, valid_id);
+        let _ = (app, extension_id);
         Err(CommandError::InvalidInput(
             "Browser Native Messaging registration is currently supported on Windows only.".to_string(),
         ))
