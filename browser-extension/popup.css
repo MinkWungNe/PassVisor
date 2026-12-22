@@ -733,7 +733,10 @@ button.primary:hover:not(:disabled) {
 
 button.full {
   width: 100%;
+  flex: none;
   height: var(--control-lg);
+  min-height: var(--control-lg);
+  padding: 0 var(--space-4);
   font-size: 13px;
 }
 

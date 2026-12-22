@@ -237,7 +237,15 @@ function syncScrollOverflow() {
 }
 
 if (typeof ResizeObserver !== "undefined" && contentScrollEl && contentEl) {
-  const ro = new ResizeObserver(syncScrollOverflow);
+  let scrollSyncRaf = null;
+  const scheduleSyncScrollOverflow = () => {
+    if (scrollSyncRaf !== null) return;
+    scrollSyncRaf = requestAnimationFrame(() => {
+      scrollSyncRaf = null;
+      syncScrollOverflow();
+    });
+  };
+  const ro = new ResizeObserver(scheduleSyncScrollOverflow);
   ro.observe(contentScrollEl);
   ro.observe(contentEl);
 }

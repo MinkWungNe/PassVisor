@@ -8,10 +8,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, RefreshCw, ShieldCheck } from "lucide-react";
 import {
+  calculatePassphraseStrength,
   calculatePasswordStrength,
+  generatePassphrase,
   generatePassword,
+  GeneratorMode,
   GeneratorOptions,
+  PassphraseOptions,
+  PassphraseSeparator,
 } from "../../services/passwordGen";
+import { PASSPHRASE_WORDLIST } from "../../services/effWordlist";
 import { TranslationKey, useI18n } from "../../i18n";
 import { Button } from "../common/Button";
 import { Tooltip } from "../common/Tooltip";
@@ -21,6 +27,14 @@ export interface DesktopGeneratorViewProps {
 }
 
 const LENGTH_PRESETS = [12, 16, 20, 32, 48];
+const WORD_PRESETS = [4, 5, 6, 8, 10];
+
+const SEPARATOR_CHOICES: Array<{ value: PassphraseSeparator; labelKey: TranslationKey }> = [
+  { value: "-", labelKey: "gen.sepHyphen" },
+  { value: " ", labelKey: "gen.sepSpace" },
+  { value: ".", labelKey: "gen.sepDot" },
+  { value: "_", labelKey: "gen.sepUnderscore" },
+];
 
 const CHAR_SETS: Array<{
   key: keyof Pick<GeneratorOptions, "uppercase" | "lowercase" | "numbers" | "symbols">;
@@ -57,6 +71,7 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
   onCopy,
 }) => {
   const { t } = useI18n();
+  const [mode, setMode] = useState<GeneratorMode>("password");
   const [options, setOptions] = useState<GeneratorOptions>({
     length: 16,
     uppercase: true,
@@ -64,14 +79,22 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
     numbers: true,
     symbols: true,
   });
+  const [passphraseOptions, setPassphraseOptions] = useState<PassphraseOptions>({
+    wordCount: 5,
+    separator: "-",
+    capitalize: true,
+    includeNumber: true,
+  });
   const [password, setPassword] = useState("");
   const [copied, setCopied] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setPassword(generatePassword(options));
+    setPassword(
+      mode === "passphrase" ? generatePassphrase(passphraseOptions) : generatePassword(options)
+    );
     setCopied(false);
-  }, [options]);
+  }, [mode, options, passphraseOptions]);
 
   useEffect(() => {
     return () => {
@@ -81,12 +104,19 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
     };
   }, []);
 
-  const strength = useMemo(() => calculatePasswordStrength(password), [password]);
+  const strength = useMemo(
+    () =>
+      mode === "passphrase"
+        ? calculatePassphraseStrength(passphraseOptions)
+        : calculatePasswordStrength(password),
+    [mode, passphraseOptions, password]
+  );
 
   const activePoolSize = useMemo(() => {
+    if (mode === "passphrase") return PASSPHRASE_WORDLIST.length;
     const sum = CHAR_SETS.reduce((acc, s) => acc + (options[s.key] ? s.poolSize : 0), 0);
     return sum > 0 ? sum : 36; // matches generatePassword fallback (lower + numbers)
-  }, [options]);
+  }, [mode, options]);
 
   const strengthLabel = (() => {
     switch (strength.label) {
@@ -106,7 +136,9 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
   })();
 
   const handleRegenerate = () => {
-    setPassword(generatePassword(options));
+    setPassword(
+      mode === "passphrase" ? generatePassphrase(passphraseOptions) : generatePassword(options)
+    );
     setCopied(false);
   };
 
@@ -138,6 +170,33 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
             {t("gen.subtitle")}
           </p>
+        </div>
+
+        {/* Mode Switcher: Password vs Passphrase */}
+        <div
+          role="tablist"
+          aria-label={t("gen.title")}
+          className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 shrink-0"
+        >
+          {(["password", "passphrase"] as const).map((tabMode) => {
+            const isSelected = mode === tabMode;
+            return (
+              <button
+                key={tabMode}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => setMode(tabMode)}
+                className={`px-3.5 h-8 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  isSelected
+                    ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
+                    : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+                }`}
+              >
+                {tabMode === "password" ? t("gen.modePassword") : t("gen.modePassphrase")}
+              </button>
+            );
+          })}
         </div>
       </header>
 
@@ -208,67 +267,184 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                 {t("gen.configHeading")}
               </h3>
 
-              {/* Length Slider */}
-              <div className="flex flex-col gap-2.5">
-                <div className="flex items-center justify-between text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                  <span>{t("gen.lengthMobile")}</span>
-                  <span className="font-mono tabular-nums text-sm font-semibold text-zinc-950 dark:text-white">
-                    {t("gen.chars", { count: options.length })}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="8"
-                  max="64"
-                  value={options.length}
-                  onChange={(e) => setOptions({ ...options, length: Number(e.target.value) })}
-                  className="w-full h-1.5 bg-zinc-200 dark:bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-zinc-900 dark:accent-zinc-100"
-                />
-              </div>
-
-              {/* Quick Length Presets */}
-              <div className="flex flex-col gap-2">
-                <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                  {t("gen.presetsLabel")}
-                </span>
-                <div className="grid grid-cols-5 gap-1.5 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
-                  {LENGTH_PRESETS.map((len) => {
-                    const active = options.length === len;
-                    return (
-                      <button
-                        key={len}
-                        type="button"
-                        onClick={() => setOptions({ ...options, length: len })}
-                        className={`py-1.5 rounded-lg text-xs font-mono font-semibold tabular-nums transition-colors duration-150 cursor-pointer ${
-                          active
-                            ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
-                            : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
-                        }`}
-                      >
-                        {len}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 2x2 Character Set Checkboxes */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {CHAR_SETS.map(({ key, labelKey }) => (
-                  <label
-                    key={key}
-                    className="flex items-center justify-between gap-2.5 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors"
-                  >
-                    <span className="font-medium truncate">{t(labelKey)}</span>
+              {mode === "password" ? (
+                <>
+                  {/* Length Slider */}
+                  <div className="flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                      <span>{t("gen.lengthMobile")}</span>
+                      <span className="font-mono tabular-nums text-sm font-semibold text-zinc-950 dark:text-white">
+                        {t("gen.chars", { count: options.length })}
+                      </span>
+                    </div>
                     <input
-                      type="checkbox"
-                      checked={options[key]}
-                      onChange={(e) => setOptions({ ...options, [key]: e.target.checked })}
-                      className="w-4 h-4 shrink-0 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 focus:ring-0 cursor-pointer"
+                      type="range"
+                      min="8"
+                      max="64"
+                      value={options.length}
+                      onChange={(e) => setOptions({ ...options, length: Number(e.target.value) })}
+                      className="w-full h-1.5 bg-zinc-200 dark:bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-zinc-900 dark:accent-zinc-100"
                     />
-                  </label>
-                ))}
-              </div>
+                  </div>
+
+                  {/* Quick Length Presets */}
+                  <div className="flex flex-col gap-2">
+                    <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                      {t("gen.presetsLabel")}
+                    </span>
+                    <div className="grid grid-cols-5 gap-1.5 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
+                      {LENGTH_PRESETS.map((len) => {
+                        const active = options.length === len;
+                        return (
+                          <button
+                            key={len}
+                            type="button"
+                            onClick={() => setOptions({ ...options, length: len })}
+                            className={`py-1.5 rounded-lg text-xs font-mono font-semibold tabular-nums transition-colors duration-150 cursor-pointer ${
+                              active
+                                ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
+                                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
+                            }`}
+                          >
+                            {len}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 2x2 Character Set Checkboxes */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {CHAR_SETS.map(({ key, labelKey }) => (
+                      <label
+                        key={key}
+                        className="flex items-center justify-between gap-2.5 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors"
+                      >
+                        <span className="font-medium truncate">{t(labelKey)}</span>
+                        <input
+                          type="checkbox"
+                          checked={options[key]}
+                          onChange={(e) => setOptions({ ...options, [key]: e.target.checked })}
+                          className="w-4 h-4 shrink-0 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 focus:ring-0 cursor-pointer"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Word Count Slider */}
+                  <div className="flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                      <span>{t("gen.wordCount")}</span>
+                      <span className="font-mono tabular-nums text-sm font-semibold text-zinc-950 dark:text-white">
+                        {passphraseOptions.wordCount}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="4"
+                      max="10"
+                      value={passphraseOptions.wordCount}
+                      onChange={(e) =>
+                        setPassphraseOptions({
+                          ...passphraseOptions,
+                          wordCount: Number(e.target.value),
+                        })
+                      }
+                      className="w-full h-1.5 bg-zinc-200 dark:bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-zinc-900 dark:accent-zinc-100"
+                    />
+                  </div>
+
+                  {/* Quick Word Count Presets */}
+                  <div className="flex flex-col gap-2">
+                    <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                      {t("gen.presetsLabel")}
+                    </span>
+                    <div className="grid grid-cols-5 gap-1.5 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
+                      {WORD_PRESETS.map((cnt) => {
+                        const active = passphraseOptions.wordCount === cnt;
+                        return (
+                          <button
+                            key={cnt}
+                            type="button"
+                            onClick={() =>
+                              setPassphraseOptions({ ...passphraseOptions, wordCount: cnt })
+                            }
+                            className={`py-1.5 rounded-lg text-xs font-mono font-semibold tabular-nums transition-colors duration-150 cursor-pointer ${
+                              active
+                                ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
+                                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
+                            }`}
+                          >
+                            {cnt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Separator Selector */}
+                  <div className="flex flex-col gap-2">
+                    <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                      {t("gen.separator")}
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {SEPARATOR_CHOICES.map(({ value, labelKey }) => {
+                        const activeSep = passphraseOptions.separator === value;
+                        return (
+                          <button
+                            key={labelKey}
+                            type="button"
+                            onClick={() =>
+                              setPassphraseOptions({ ...passphraseOptions, separator: value })
+                            }
+                            className={`px-2.5 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                              activeSep
+                                ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white"
+                                : "bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700"
+                            }`}
+                          >
+                            {t(labelKey)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Passphrase Toggles */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label className="flex items-center justify-between gap-2.5 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors">
+                      <span className="font-medium truncate">{t("gen.capitalize")}</span>
+                      <input
+                        type="checkbox"
+                        checked={passphraseOptions.capitalize}
+                        onChange={(e) =>
+                          setPassphraseOptions({
+                            ...passphraseOptions,
+                            capitalize: e.target.checked,
+                          })
+                        }
+                        className="w-4 h-4 shrink-0 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 focus:ring-0 cursor-pointer"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2.5 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors">
+                      <span className="font-medium truncate">{t("gen.includeNumber")}</span>
+                      <input
+                        type="checkbox"
+                        checked={passphraseOptions.includeNumber}
+                        onChange={(e) =>
+                          setPassphraseOptions({
+                            ...passphraseOptions,
+                            includeNumber: e.target.checked,
+                          })
+                        }
+                        className="w-4 h-4 shrink-0 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 focus:ring-0 cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                </>
+              )}
             </section>
 
             {/* Right Column: Live Strength Metrics & Security Note */}
