@@ -12,11 +12,15 @@ import { Tooltip } from "./Tooltip";
 import logoBlack from "../../../assets/brand/PassVisor_Logo-Minimal-Black.svg";
 import logoWhite from "../../../assets/brand/PassVisor_Logo-Minimal-White.svg";
 
+export interface TitleBarProps {
+  onOpenShortcuts?: () => void;
+}
+
 // ----------------------------------------------------------------------------
 // 1. TitleBar
 // - Desktop window frame providing window movement and minimize/maximize/close.
 // ----------------------------------------------------------------------------
-export const TitleBar: React.FC = () => {
+export const TitleBar: React.FC<TitleBarProps> = ({ onOpenShortcuts }) => {
   const { t } = useI18n();
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -128,6 +132,30 @@ export const TitleBar: React.FC = () => {
 
       {/* Right Window Control Buttons */}
       <div className="flex items-center h-full shrink-0 pointer-events-auto">
+        {onOpenShortcuts && (
+          <>
+            <Tooltip content={t("shortcuts.tooltip")} placement="bottom">
+              <button
+                type="button"
+                onClick={onOpenShortcuts}
+                aria-label={t("shortcuts.tooltip")}
+                className="w-10 h-8 flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                <span
+                  aria-hidden="true"
+                  className="inline-block text-[15px] font-medium leading-none scale-x-110 select-none"
+                >
+                  ?
+                </span>
+              </button>
+            </Tooltip>
+            <span
+              aria-hidden="true"
+              className="w-px h-3.5 bg-zinc-300/80 dark:bg-zinc-800 mx-0.5 shrink-0"
+            />
+          </>
+        )}
+
         {/* Minimize Button */}
         <Tooltip content={t("window.minimize")} placement="bottom">
           <button

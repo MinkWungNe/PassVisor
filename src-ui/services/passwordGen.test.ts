@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { calculatePasswordStrength, generatePassword } from "./passwordGen";
+import {
+  calculatePassphraseStrength,
+  calculatePasswordStrength,
+  generatePassphrase,
+  generatePassword,
+} from "./passwordGen";
+import { PASSPHRASE_WORDLIST } from "./effWordlist";
 
 describe("passwordGen", () => {
   it("generates password with requested length and guaranteed character sets", () => {
@@ -52,5 +58,30 @@ describe("passwordGen", () => {
     const veryStrong = calculatePasswordStrength("Abcdefgh1234!@#$"); // 16 * log2(95) = 105 bits
     expect(veryStrong.label).toBe("Very Strong");
     expect(veryStrong.score).toBe(4);
+  });
+
+  it("generates diceware passphrases with word count, separator, capitalization, and number", () => {
+    expect(PASSPHRASE_WORDLIST.length).toBe(512);
+
+    const phrase = generatePassphrase({
+      wordCount: 6,
+      separator: "-",
+      capitalize: true,
+      includeNumber: true,
+    });
+
+    const parts = phrase.split("-");
+    expect(parts).toHaveLength(6);
+    expect(parts.every((w) => /^[A-Z][a-z]+\d*$/.test(w))).toBe(true);
+    expect(parts.some((w) => /\d+$/.test(w))).toBe(true);
+
+    const strength = calculatePassphraseStrength({
+      wordCount: 6,
+      separator: "-",
+      capitalize: true,
+      includeNumber: true,
+    });
+    expect(strength.entropy).toBeGreaterThanOrEqual(60);
+    expect(strength.score).toBeGreaterThanOrEqual(2);
   });
 });

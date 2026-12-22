@@ -233,7 +233,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </Tooltip>
           </div>
 
-          {(isCustomExpanded || isCollapsed) && (
+          {(isCustomExpanded || isCollapsed) && customCategories.length > 0 && (
             <div className="relative flex-1 min-h-0 -mx-0.5 overflow-hidden">
               <RubberBandGlowBars axis="y" startRef={startGlowRef} endRef={endGlowRef} />
               <div

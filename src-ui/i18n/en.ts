@@ -592,7 +592,7 @@ export const en = {
   "tray.disabledToast": "PassVisor will quit when you close the window.",
   "tray.errSave": "Could not save this setting.",
   "ext.cardTitle": "Browser Extension",
-  "ext.cardDesc": "Connect directly to Chrome, Edge, or Brave on this computer.",
+  "ext.cardDesc": "Connect directly to Chrome, Edge, Brave, or Firefox on this computer.",
   "ext.statusRegistered": "Connected",
   "ext.statusUnregistered": "Not connected",
   "ext.portableNote": "Portable mode never changes Windows settings automatically. Clicking Connect only enables it on this computer.",
@@ -604,6 +604,35 @@ export const en = {
   "ext.unregisteredToast": "Disconnected the browser extension.",
   "ext.errInvalidId": "Extension ID must be 32 lowercase letters from a to p.",
   "ext.errAction": "Could not update browser extension connection.",
+
+  // Keyboard shortcuts modal (v0.6.0)
+  "shortcuts.tooltip": "Keyboard Shortcuts (Ctrl+/)",
+  "shortcuts.title": "Keyboard Shortcuts",
+  "shortcuts.groupNavigation": "Navigation",
+  "shortcuts.groupVault": "Vault & Actions",
+  "shortcuts.groupGeneral": "General",
+  "shortcuts.search": "Quick search vault",
+  "shortcuts.searchAlt": "Focus search bar",
+  "shortcuts.generator": "Open Password Generator",
+  "shortcuts.settings": "Open Settings",
+  "shortcuts.newItem": "Create new item",
+  "shortcuts.copyPassword": "Copy selected password",
+  "shortcuts.copyUsername": "Copy selected username",
+  "shortcuts.lockVault": "Lock vault immediately",
+  "shortcuts.toggleModal": "Show or hide shortcuts",
+  "shortcuts.closeModal": "Close active dialog",
+
+  // Passphrase generator (v0.6.0)
+  "gen.modePassword": "Password",
+  "gen.modePassphrase": "Passphrase",
+  "gen.wordCount": "Words",
+  "gen.separator": "Separator",
+  "gen.sepHyphen": "Hyphen (-)",
+  "gen.sepSpace": "Space",
+  "gen.sepDot": "Dot (.)",
+  "gen.sepUnderscore": "Underscore (_)",
+  "gen.capitalize": "Capitalize words",
+  "gen.includeNumber": "Include number",
 } as const;
 
 export type TranslationKey = keyof typeof en;

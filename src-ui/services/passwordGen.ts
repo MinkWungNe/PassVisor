@@ -4,12 +4,24 @@
 //              entropy calculation utilizing Web Crypto CSPRNG.
 // ============================================================================
 
+import { PASSPHRASE_WORDLIST } from "./effWordlist";
+
+export type GeneratorMode = "password" | "passphrase";
+export type PassphraseSeparator = "-" | " " | "." | "_";
+
 export interface GeneratorOptions {
   length: number;
   uppercase: boolean;
   lowercase: boolean;
   numbers: boolean;
   symbols: boolean;
+}
+
+export interface PassphraseOptions {
+  wordCount: number;
+  separator: PassphraseSeparator;
+  capitalize: boolean;
+  includeNumber: boolean;
 }
 
 export interface StrengthResult {
@@ -37,17 +49,15 @@ const CHAR_SYMBOLS = "!@#$%^&*()_+-=[]{}|;:,.<>?";
 // ----------------------------------------------------------------------------
 function getRandomInt(max: number): number {
   if (max <= 1) return 0;
-  if (max > 256) {
-    throw new Error("getRandomInt currently requires max <= 256 for Uint8Array CSPRNG sampling");
-  }
-  const range = 256 - (256 % max);
-  const randomByte = new Uint8Array(1);
+  const maxUint32 = 0x100000000;
+  const range = maxUint32 - (maxUint32 % max);
+  const randomBuf = new Uint32Array(1);
 
   // Rejection sampling to prevent modulo bias
   while (true) {
-    window.crypto.getRandomValues(randomByte);
-    if (randomByte[0] < range) {
-      return randomByte[0] % max;
+    window.crypto.getRandomValues(randomBuf);
+    if (randomBuf[0] < range) {
+      return randomBuf[0] % max;
     }
   }
 }
@@ -110,39 +120,47 @@ export function generatePassword(options: GeneratorOptions): string {
 }
 
 // ----------------------------------------------------------------------------
-// 3. calculatePasswordStrength
-// - Computes password Shannon entropy bits and returns visual rating score.
+// 3. generatePassphrase
+// - Generates a Diceware-style memorable passphrase using Web Crypto CSPRNG.
 //
 // Args:
-//   - password: Input password string to evaluate.
+//   - options: Word count, separator, capitalization, and numeric suffix flags.
 //
 // Return:
-//   - StrengthResult: Calculated entropy, numeric score, label, and style.
+//   - string: Cryptographically random passphrase string.
 // ----------------------------------------------------------------------------
-export function calculatePasswordStrength(password: string): StrengthResult {
-  if (!password) {
-    return {
-      entropy: 0,
-      score: 0,
-      label: "Empty",
-      colorClass: "bg-zinc-600",
-      badgeClass: "text-zinc-500 bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700",
-    };
+export function generatePassphrase(options: PassphraseOptions): string {
+  const count = Math.min(10, Math.max(4, Math.floor(options.wordCount)));
+  const words: string[] = [];
+
+  for (let i = 0; i < count; i++) {
+    let word = PASSPHRASE_WORDLIST[getRandomInt(PASSPHRASE_WORDLIST.length)] || "key";
+    if (options.capitalize) {
+      word = word.charAt(0).toUpperCase() + word.slice(1);
+    }
+    words.push(word);
   }
 
-  // Step 1. Determine size of character pool (R)
-  let poolSize = 0;
-  if (/[a-z]/.test(password)) poolSize += 26;
-  if (/[A-Z]/.test(password)) poolSize += 26;
-  if (/[0-9]/.test(password)) poolSize += 10;
-  if (/[^a-zA-Z0-9]/.test(password)) poolSize += 33;
+  if (options.includeNumber && words.length > 0) {
+    const targetIdx = getRandomInt(words.length);
+    const num = getRandomInt(100);
+    words[targetIdx] = `${words[targetIdx]}${num}`;
+  }
 
-  if (poolSize === 0) poolSize = 26;
+  return words.join(options.separator);
+}
 
-  // Step 2. Compute Entropy E = L * log2(R)
-  const entropy = Math.round(password.length * Math.log2(poolSize));
-
-  // Step 3. Map entropy to security tiers
+// ----------------------------------------------------------------------------
+// 4. strengthFromEntropy
+// - Maps an entropy bit estimate into PassVisor's 0..4 visual strength scale.
+//
+// Args:
+//   - entropy: Rounded entropy bits.
+//
+// Return:
+//   - StrengthResult: Score tier, label, and color styling classes.
+// ----------------------------------------------------------------------------
+function strengthFromEntropy(entropy: number): StrengthResult {
   if (entropy < 36) {
     return {
       entropy,
@@ -184,4 +202,58 @@ export function calculatePasswordStrength(password: string): StrengthResult {
       badgeClass: "text-cyan-600 dark:text-cyan-400 bg-cyan-500/10 border-cyan-500/20",
     };
   }
+}
+
+// ----------------------------------------------------------------------------
+// 5. calculatePassphraseStrength
+// - Computes exact Diceware entropy bits based on wordlist size and word count.
+//
+// Args:
+//   - options: Active passphrase configuration.
+//
+// Return:
+//   - StrengthResult: Calculated entropy, numeric score, label, and style.
+// ----------------------------------------------------------------------------
+export function calculatePassphraseStrength(options: PassphraseOptions): StrengthResult {
+  const count = Math.min(10, Math.max(4, Math.floor(options.wordCount)));
+  const wordBits = count * Math.log2(PASSPHRASE_WORDLIST.length);
+  const numberBits = options.includeNumber ? Math.log2(count * 100) : 0;
+  return strengthFromEntropy(Math.round(wordBits + numberBits));
+}
+
+// ----------------------------------------------------------------------------
+// 6. calculatePasswordStrength
+// - Computes password Shannon entropy bits and returns visual rating score.
+//
+// Args:
+//   - password: Input password string to evaluate.
+//
+// Return:
+//   - StrengthResult: Calculated entropy, numeric score, label, and style.
+// ----------------------------------------------------------------------------
+export function calculatePasswordStrength(password: string): StrengthResult {
+  if (!password) {
+    return {
+      entropy: 0,
+      score: 0,
+      label: "Empty",
+      colorClass: "bg-zinc-600",
+      badgeClass: "text-zinc-500 bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700",
+    };
+  }
+
+  // Step 1. Determine size of character pool (R)
+  let poolSize = 0;
+  if (/[a-z]/.test(password)) poolSize += 26;
+  if (/[A-Z]/.test(password)) poolSize += 26;
+  if (/[0-9]/.test(password)) poolSize += 10;
+  if (/[^a-zA-Z0-9]/.test(password)) poolSize += 33;
+
+  if (poolSize === 0) poolSize = 26;
+
+  // Step 2. Compute Entropy E = L * log2(R)
+  const entropy = Math.round(password.length * Math.log2(poolSize));
+
+  // Step 3. Map entropy to security tiers
+  return strengthFromEntropy(entropy);
 }

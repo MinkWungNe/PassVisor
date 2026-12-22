@@ -24,6 +24,7 @@ import { CreateCategoryModal } from "./components/dashboard/CreateCategoryModal"
 import { RenameCategoryModal } from "./components/dashboard/RenameCategoryModal";
 import { PasswordGeneratorModal } from "./components/generator/PasswordGeneratorModal";
 import { TitleBar } from "./components/common/TitleBar";
+import { KeyboardShortcutsModal } from "./components/common/KeyboardShortcutsModal";
 import { Toast } from "./components/common/Toast";
 import { Modal } from "./components/common/Modal";
 import { Button } from "./components/common/Button";
@@ -157,6 +158,7 @@ export function App() {
   const [purgeCandidateId, setPurgeCandidateId] = useState<string | null>(null);
   const [isEmptyTrashConfirmOpen, setIsEmptyTrashConfirmOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [renameCategoryCandidate, setRenameCategoryCandidate] =
     useState<CustomCategory | null>(null);
   const [deleteCategoryCandidate, setDeleteCategoryCandidate] =
@@ -299,34 +301,94 @@ export function App() {
 
   // Global Keyboard Shortcuts (Desktop environment)
   useEffect(() => {
+    if (isMobile) return;
+
+    const isEditableElement = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
       const isCtrl = e.ctrlKey || e.metaKey;
-      if (!isCtrl) return;
+      if (!isCtrl || !isUnlocked) return;
 
-      if (e.key === "f" || e.key === "F") {
+      const key = e.key.toLowerCase();
+
+      if (key === "/" && !e.shiftKey && !e.altKey) {
         e.preventDefault();
-        if (isUnlocked) {
-          setIsSettingsOpen(false);
+        setIsShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      if (key === "l" && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        lock();
+        return;
+      }
+
+      if ((key === "f" || key === "k") && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        setIsSettingsOpen(false);
+        setIsAuthenticatorOpen(false);
+        setIsSecurityAuditOpen(false);
+        setIsGeneratorViewOpen(false);
+        setIsShortcutsOpen(false);
+        window.requestAnimationFrame(() => {
           searchInputRef.current?.focus();
           searchInputRef.current?.select();
-        }
-      } else if (e.key === "n" || e.key === "N") {
+        });
+        return;
+      }
+
+      if (isFormOpen || isEditableElement(e.target)) {
+        return;
+      }
+
+      if (key === "n" && !e.shiftKey && !e.altKey) {
         e.preventDefault();
-        if (isUnlocked) {
-          setIsSettingsOpen(false);
-          handleAddNew();
-        }
-      } else if (e.key === "l" || e.key === "L") {
+        setIsSettingsOpen(false);
+        setIsAuthenticatorOpen(false);
+        setIsSecurityAuditOpen(false);
+        setIsGeneratorViewOpen(false);
+        setIsShortcutsOpen(false);
+        handleAddNew();
+      } else if (key === "g" && !e.shiftKey && !e.altKey) {
         e.preventDefault();
-        if (isUnlocked) {
-          lock();
+        setIsSettingsOpen(false);
+        setIsAuthenticatorOpen(false);
+        setIsSecurityAuditOpen(false);
+        setIsShortcutsOpen(false);
+        setIsGeneratorViewOpen(true);
+      } else if (e.key === "," && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        setIsAuthenticatorOpen(false);
+        setIsSecurityAuditOpen(false);
+        setIsGeneratorViewOpen(false);
+        setIsShortcutsOpen(false);
+        setIsSettingsOpen(true);
+      } else if (key === "c" && e.shiftKey && !e.altKey && selectedEntry) {
+        const pwdField = selectedEntry.fields.find(
+          (f) => f.field_type === "concealed" && f.value.length > 0
+        );
+        if (pwdField) {
+          e.preventDefault();
+          copyToClipboard(pwdField.value, pwdField.id, true);
+        }
+      } else if (key === "u" && e.shiftKey && !e.altKey && selectedEntry) {
+        const userField = selectedEntry.fields.find(
+          (f) => f.field_type === "text" && f.value.trim().length > 0
+        );
+        if (userField) {
+          e.preventDefault();
+          copyToClipboard(userField.value, userField.id, false);
         }
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isUnlocked, lock]);
+  }, [isMobile, isUnlocked, isFormOpen, selectedEntry, lock, copyToClipboard]);
 
   // Clear transient modal/form states and sensitive clipboard when vault locks
   useEffect(() => {
@@ -334,6 +396,7 @@ export function App() {
       setIsAuthenticatorOpen(false);
       setIsSecurityAuditOpen(false);
       setIsGeneratorViewOpen(false);
+      setIsShortcutsOpen(false);
       setIsSettingsOpen(false);
       setIsFormOpen(false);
       setEditingEntry(null);
@@ -879,6 +942,11 @@ export function App() {
         </form>
       </Modal>
 
+      <KeyboardShortcutsModal
+        isOpen={isShortcutsOpen}
+        onClose={() => setIsShortcutsOpen(false)}
+      />
+
       <Modal
         isOpen={Boolean(deleteCandidate)}
         onClose={() => setDeleteCandidate(null)}
@@ -1180,6 +1248,7 @@ export function App() {
           onRefreshSyncStatus={async () => {
             await refreshSyncStatus();
           }}
+          onOpenShortcuts={() => setIsShortcutsOpen(true)}
           sharedOverlays={sharedOverlays}
         />
       )}

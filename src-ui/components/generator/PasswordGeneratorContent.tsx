@@ -8,9 +8,14 @@ import React, { useEffect, useRef, useState } from "react";
 import { Copy, Check, RefreshCw, KeyRound } from "lucide-react";
 import { Button } from "../common/Button";
 import {
+  calculatePassphraseStrength,
   calculatePasswordStrength,
+  generatePassphrase,
   generatePassword,
+  GeneratorMode,
   GeneratorOptions,
+  PassphraseOptions,
+  PassphraseSeparator,
 } from "../../services/passwordGen";
 import { TranslationKey, useI18n } from "../../i18n";
 import { Tooltip } from "../common/Tooltip";
@@ -34,6 +39,13 @@ const CHAR_SET_FIELDS: Array<{
   { key: "symbols", modalKey: "gen.symbols", mobileKey: "gen.symbolsMobile" },
 ];
 
+const SEPARATOR_CHOICES: Array<{ value: PassphraseSeparator; labelKey: TranslationKey }> = [
+  { value: "-", labelKey: "gen.sepHyphen" },
+  { value: " ", labelKey: "gen.sepSpace" },
+  { value: ".", labelKey: "gen.sepDot" },
+  { value: "_", labelKey: "gen.sepUnderscore" },
+];
+
 export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> = ({
   active = true,
   variant = "modal",
@@ -42,12 +54,19 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
   onClose,
 }) => {
   const { t } = useI18n();
+  const [mode, setMode] = useState<GeneratorMode>("password");
   const [options, setOptions] = useState<GeneratorOptions>({
     length: 16,
     uppercase: true,
     lowercase: true,
     numbers: true,
     symbols: true,
+  });
+  const [passphraseOptions, setPassphraseOptions] = useState<PassphraseOptions>({
+    wordCount: 5,
+    separator: "-",
+    capitalize: true,
+    includeNumber: true,
   });
   const [password, setPassword] = useState("");
   const [copied, setCopied] = useState(false);
@@ -56,16 +75,20 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
   const isMobile = variant === "mobile";
 
   const handleRegenerate = () => {
-    setPassword(generatePassword(options));
+    setPassword(
+      mode === "passphrase" ? generatePassphrase(passphraseOptions) : generatePassword(options)
+    );
     setCopied(false);
   };
 
   useEffect(() => {
     if (active) {
-      setPassword(generatePassword(options));
+      setPassword(
+        mode === "passphrase" ? generatePassphrase(passphraseOptions) : generatePassword(options)
+      );
       setCopied(false);
     }
-  }, [active, options]);
+  }, [active, mode, options, passphraseOptions]);
 
   useEffect(() => {
     return () => {
@@ -75,7 +98,10 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
     };
   }, []);
 
-  const strength = calculatePasswordStrength(password);
+  const strength =
+    mode === "passphrase"
+      ? calculatePassphraseStrength(passphraseOptions)
+      : calculatePasswordStrength(password);
 
   const strengthLabel = (() => {
     switch (strength.label) {
@@ -113,6 +139,33 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
 
   return (
     <div className="flex flex-col gap-5 text-left">
+      {/* Mode Switcher: Password vs Passphrase */}
+      <div
+        role="tablist"
+        aria-label={t("gen.title")}
+        className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 select-none"
+      >
+        {(["password", "passphrase"] as const).map((tabMode) => {
+          const isSelected = mode === tabMode;
+          return (
+            <button
+              key={tabMode}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              onClick={() => setMode(tabMode)}
+              className={`h-8 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                isSelected
+                  ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
+                  : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+              }`}
+            >
+              {tabMode === "password" ? t("gen.modePassword") : t("gen.modePassphrase")}
+            </button>
+          );
+        })}
+      </div>
+
       {/* Output Display Box */}
       <div className="bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 flex flex-col gap-2">
         <div className="flex items-center justify-between gap-3">
@@ -189,45 +242,120 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
       )}
 
       {/* Configuration Sliders & Toggles */}
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-2">
-          <div className="flex justify-between text-xs font-medium text-zinc-700 dark:text-zinc-300">
-            <span>{isMobile ? t("gen.lengthMobile") : t("gen.length")}</span>
-            <span className="font-mono tabular-nums text-zinc-900 dark:text-white font-semibold">
-              {t("gen.chars", { count: options.length })}
-            </span>
+      {mode === "password" ? (
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-2">
+            <div className="flex justify-between text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              <span>{isMobile ? t("gen.lengthMobile") : t("gen.length")}</span>
+              <span className="font-mono tabular-nums text-zinc-900 dark:text-white font-semibold">
+                {t("gen.chars", { count: options.length })}
+              </span>
+            </div>
+            <input
+              type="range"
+              min="8"
+              max="64"
+              value={options.length}
+              onChange={(e) => setOptions({ ...options, length: Number(e.target.value) })}
+              className="w-full h-1.5 bg-zinc-200 dark:bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-zinc-800 dark:accent-zinc-200"
+            />
           </div>
-          <input
-            type="range"
-            min="8"
-            max="64"
-            value={options.length}
-            onChange={(e) => setOptions({ ...options, length: Number(e.target.value) })}
-            className="w-full h-1.5 bg-zinc-200 dark:bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-zinc-800 dark:accent-zinc-200"
-          />
-        </div>
 
-        {/* Character Set Checkboxes */}
-        <div className={`grid ${isMobile ? "grid-cols-1" : "grid-cols-2"} gap-2.5 select-none`}>
-          {CHAR_SET_FIELDS.map(({ key, modalKey, mobileKey }) => {
-            const checked = options[key];
-            return (
-              <label
-                key={key}
-                className="flex items-center justify-between gap-2.5 p-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors"
-              >
-                <span className="font-medium">{t(isMobile ? mobileKey : modalKey)}</span>
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={(e) => setOptions({ ...options, [key]: e.target.checked })}
-                  className="w-4 h-4 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 focus:ring-0 cursor-pointer"
-                />
-              </label>
-            );
-          })}
+          {/* Character Set Checkboxes */}
+          <div className={`grid ${isMobile ? "grid-cols-1" : "grid-cols-2"} gap-2.5 select-none`}>
+            {CHAR_SET_FIELDS.map(({ key, modalKey, mobileKey }) => {
+              const checked = options[key];
+              return (
+                <label
+                  key={key}
+                  className="flex items-center justify-between gap-2.5 p-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors"
+                >
+                  <span className="font-medium">{t(isMobile ? mobileKey : modalKey)}</span>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => setOptions({ ...options, [key]: e.target.checked })}
+                    className="w-4 h-4 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 focus:ring-0 cursor-pointer"
+                  />
+                </label>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-2">
+            <div className="flex justify-between text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              <span>{t("gen.wordCount")}</span>
+              <span className="font-mono tabular-nums text-zinc-900 dark:text-white font-semibold">
+                {passphraseOptions.wordCount}
+              </span>
+            </div>
+            <input
+              type="range"
+              min="4"
+              max="10"
+              value={passphraseOptions.wordCount}
+              onChange={(e) =>
+                setPassphraseOptions({ ...passphraseOptions, wordCount: Number(e.target.value) })
+              }
+              className="w-full h-1.5 bg-zinc-200 dark:bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-zinc-800 dark:accent-zinc-200"
+            />
+          </div>
+
+          {/* Separator Selector */}
+          <div className="flex flex-col gap-2">
+            <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              {t("gen.separator")}
+            </span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 select-none">
+              {SEPARATOR_CHOICES.map(({ value, labelKey }) => {
+                const activeSep = passphraseOptions.separator === value;
+                return (
+                  <button
+                    key={labelKey}
+                    type="button"
+                    onClick={() => setPassphraseOptions({ ...passphraseOptions, separator: value })}
+                    className={`px-2.5 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                      activeSep
+                        ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white"
+                        : "bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700"
+                    }`}
+                  >
+                    {t(labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Passphrase Toggles */}
+          <div className={`grid ${isMobile ? "grid-cols-1" : "grid-cols-2"} gap-2.5 select-none`}>
+            <label className="flex items-center justify-between gap-2.5 p-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors">
+              <span className="font-medium">{t("gen.capitalize")}</span>
+              <input
+                type="checkbox"
+                checked={passphraseOptions.capitalize}
+                onChange={(e) =>
+                  setPassphraseOptions({ ...passphraseOptions, capitalize: e.target.checked })
+                }
+                className="w-4 h-4 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 focus:ring-0 cursor-pointer"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2.5 p-2.5 rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors">
+              <span className="font-medium">{t("gen.includeNumber")}</span>
+              <input
+                type="checkbox"
+                checked={passphraseOptions.includeNumber}
+                onChange={(e) =>
+                  setPassphraseOptions({ ...passphraseOptions, includeNumber: e.target.checked })
+                }
+                className="w-4 h-4 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 focus:ring-0 cursor-pointer"
+              />
+            </label>
+          </div>
+        </div>
+      )}
 
       {/* Modal Actions */}
       {!isMobile && onClose && (

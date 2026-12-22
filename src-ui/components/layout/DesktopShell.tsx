@@ -81,6 +81,7 @@ export interface DesktopShellProps {
   isSyncing?: boolean;
   onSyncNow?: () => Promise<void> | void;
   onRefreshSyncStatus?: () => Promise<void> | void;
+  onOpenShortcuts?: () => void;
   sharedOverlays: React.ReactNode;
 }
 
@@ -147,6 +148,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   isSyncing = false,
   onSyncNow,
   onRefreshSyncStatus,
+  onOpenShortcuts,
   sharedOverlays,
 }) => {
   const {
@@ -166,7 +168,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
 
   return (
     <>
-      <TitleBar />
+      <TitleBar onOpenShortcuts={onOpenShortcuts} />
 
       <div className="relative flex-1 flex overflow-hidden">
         <Sidebar
