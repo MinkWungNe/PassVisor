@@ -5,10 +5,11 @@
 // ============================================================================
 
 import React, { useState } from "react";
-import { Fingerprint, KeyRound, Unlock } from "lucide-react";
+import { AlertTriangle, Fingerprint, Unlock } from "lucide-react";
 import { Button } from "../common/Button";
 import { FormErrorSlot } from "../common/FormErrorSlot";
 import { Input } from "../common/Input";
+import { Modal } from "../common/Modal";
 import { RecoveryUnlockModal } from "./RecoveryUnlockModal";
 import { useFormError } from "../../hooks/useFormError";
 import { useI18n } from "../../i18n";
@@ -195,25 +196,67 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             </div>
           )}
 
-          {recoveryKeyAvailable && onRecovered && (
+          <div className="mt-3 flex justify-end">
             <button
               type="button"
               onClick={() => setIsRecoveryOpen(true)}
-              className="mt-4 inline-flex items-center justify-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer"
+              className="text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer"
             >
-              <KeyRound size={13} />
-              <span>{t("recovery.forgotLink")}</span>
+              {t("recovery.forgotLink")}
             </button>
-          )}
+          </div>
         </form>
       </div>
 
-      {recoveryKeyAvailable && onRecovered && (
+      {recoveryKeyAvailable && onRecovered ? (
         <RecoveryUnlockModal
           isOpen={isRecoveryOpen}
           onClose={() => setIsRecoveryOpen(false)}
           onRecovered={onRecovered}
         />
+      ) : (
+        <Modal
+          isOpen={isRecoveryOpen}
+          onClose={() => setIsRecoveryOpen(false)}
+          title={t("recovery.notSetTitle")}
+          maxWidth="sm"
+        >
+          <div className="flex flex-col items-center text-center gap-4 pt-1">
+            <AlertTriangle
+              size={28}
+              className="text-rose-600 dark:text-rose-400 shrink-0"
+              aria-hidden="true"
+            />
+
+            <div className="flex flex-col gap-1.5 max-w-xs">
+              <p className="text-sm font-semibold text-rose-600 dark:text-rose-400 text-balance">
+                {t("recovery.notSetHeadline")}
+              </p>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed whitespace-pre-line text-balance">
+                {t("recovery.notSetDesc")}
+              </p>
+            </div>
+
+            <div className="w-full border-t border-zinc-200/80 dark:border-zinc-800/80 pt-3 flex flex-col gap-1">
+              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                {t("recovery.notSetTipLabel")}
+              </span>
+              <span className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                {t("recovery.notSetTipPath")}
+              </span>
+            </div>
+
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              className="w-full"
+              onClick={() => setIsRecoveryOpen(false)}
+            >
+              {t("recovery.notSetCloseBtn")}
+            </Button>
+          </div>
+        </Modal>
       )}
     </div>
   );
