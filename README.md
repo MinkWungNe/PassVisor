@@ -12,7 +12,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Android](https://img.shields.io/badge/Android-API_26%2B-3DDC84?logo=android&logoColor=000)](https://developer.android.com/)
-[![Release](https://img.shields.io/badge/Release-v0.4.0-2ea44f)](https://github.com/MinkWungNe/PassVisor/releases/tag/v0.4.0)
+[![Release](https://img.shields.io/badge/Release-v0.5.0-2ea44f)](https://github.com/MinkWungNe/PassVisor/releases/tag/v0.5.0)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
 [Overview](#overview--key-features) · [Architecture](#system-architecture) · [Security](#security-architecture) · [Tech Stack](#tech-stack) · [Structure](#project-structure) · [Getting Started](#getting-started) · [Testing & Builds](#testing--production-builds) · [Contributing](#contributing--community)
@@ -32,7 +32,8 @@
 - **Hardware Biometric Unlock (`Windows Hello` & `Android BiometricPrompt`):** Unlocks your vault in native RAM via **Windows Hello** (TPM 2.0 CNG RSA-OAEP / DPAPI fallback) and **Android `BiometricPrompt` + `AndroidKeyStore`** (AES-256-GCM Class 3), storing only wrapped keys in SQLite `key_slots`, blocking activation in True Portable Mode, and auto-revoking slots on master password rotation or enrollment changes.
 - **Android Native `AutofillService` (API 26+):** Auto-fills credentials in Chrome and Android apps (`android_packages`) with strict **eTLD+1** anti-phishing & HTTP anti-downgrade domain matching, hardware Biometric / Master Password verification (`AutofillAuthActivity` with `FLAG_SECURE`), manual fallback search, and sensitive TOTP clipboard copy.
 - **Vault Security Health & Opt-In Leak Check:** Offline Rust streaming audit flagging weak passwords, reused passwords (via per-scan CSPRNG HMAC-SHA256), stale logins (`>= 180` days), and missing 2FA, paired with a strict user-triggered Rust `k-Anonymity` HaveIBeenPwned range check (`Add-Padding: true`) keeping the WebView CSP 100% offline.
-- **30-Day Trash, Password History & Encrypted `.pvbackup`:** Soft-delete Trash with automatic 30-day expiry purge (`auto_purge_expired_trash`), automatic 10-item password history per card, offline XChaCha20-Poly1305 `.pvbackup` export/import, and Bitwarden / Chrome / Edge importers.
+- **30-Day Trash, Password History, Recovery Key & Backups:** Soft-delete Trash with automatic 30-day expiry purge (`auto_purge_expired_trash`), automatic 10-item password history per card, one-time 256-bit offline **Recovery Key** (`key_slots` + AAD-bound wrapping), offline XChaCha20-Poly1305 `.pvbackup` export/import, and Bitwarden / Chrome / Edge / Firefox / 1Password importers.
+- **Windows System Tray & Chromium Browser Extension (MV3):** Optional minimize-to-tray background mode with quick Open/Lock/Quit actions, plus a **PassVisor** Chromium MV3 extension (`browser-extension/`) connecting strictly over Native Messaging + Windows Named Pipe (`--native-host`, zero open HTTP ports) with `eTLD+1` matching, in-popup Vault Search, and quick Add Login.
 - **Streaming Deep Search & Adaptive UX:** Pre-filters by category/title before single-row decryption inside `spawn_blocking`, zeroizes each payload per iteration, excludes `concealed` and `totp` fields from deep search, and adapts across full-canvas Desktop views (`True Portable` / NSIS / MSI) and 2-tier Android mobile shells (`VaultFabSpeedDial`, `TotpFabSpeedDial`, `AndroidAppPickerModal`) with EN/VI localization and Light/Dark/System themes.
 
 ---
@@ -130,7 +131,7 @@ For vulnerability reporting instructions and release verification steps, see [SE
 | **Local Database** | SQLite (`rusqlite` bundled, WAL mode, Schema `v2`) | Encrypted entry BLOB storage, `key_slots`, 30-day Trash tombstones, `sync_state`, categories, atomic backup & key rotation |
 | **Android Native** | Kotlin, `androidx.biometric:biometric`, `AndroidKeyStore`, CameraX + MLKit, Google Play Services Auth, `AutofillService` (API 26+) | Class 3 BiometricPrompt key wrapping, native `QrScannerActivity`, `GoogleDriveAuthManager`, `PassVisorAutofillService`, `AutofillAuthActivity` (`FLAG_SECURE`), AssistStructure parser |
 | **Frontend UI** | React 19, TypeScript 6, Tailwind CSS v4, Lucide Icons, `jsqr`, Vite 8 | Full-canvas Desktop workspace, 2-tier Mobile shell, Google Auth-style 2FA Hub, Security Audit, Cloud Sync modals, Biometric & Autofill settings, EN/VI i18n, SVG spotlight |
-| **Testing** | Cargo Test (`91` unit tests), Vitest + Testing Library + Happy DOM (`90` tests across `29` files) | Crypto/TOTP vectors, BYOS delta/checkpoint/merge sync, `.pvbackup` & importers, Trash/history, health/k-Anonymity, biometric slots, `eTLD+1`/autofill matching, hooks & UI components |
+| **Testing** | Cargo Test (`98` unit tests), Vitest + Testing Library + Happy DOM (`92` tests across `29` files) | Crypto/TOTP/Recovery vectors, BYOS delta/checkpoint/merge sync, `.pvbackup` & importers, Trash/history, health/k-Anonymity, biometric slots, `eTLD+1`/autofill & Native Messaging matching, hooks & UI components |
 
 ---
 
@@ -221,10 +222,10 @@ Run the full verification suite before opening a PR or cutting a release:
 # 1. Type-check frontend
 npx tsc --noEmit
 
-# 2. Run Vitest frontend test suite (90 tests across 29 files)
+# 2. Run Vitest frontend test suite (92 tests across 29 files)
 npm test
 
-# 3. Run Rust backend crypto, db, sync, health, biometric, autofill & IPC tests (91 tests)
+# 3. Run Rust backend crypto, db, sync, health, biometric, autofill, native_host & IPC tests (98 tests)
 cargo test --manifest-path src-tauri/Cargo.toml
 
 # 4. Build frontend bundle and verify mockApi is excluded from dist/
