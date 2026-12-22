@@ -22,7 +22,7 @@ pub use backup::{
     BackupPreview, ConflictMode, ImportResult, VaultBackupPayload,
 };
 pub use categories::{
-    create_category, delete_category, list_categories, validate_category_name,
+    create_category, delete_category, list_categories, rename_category, validate_category_name,
     MAX_CATEGORY_NAME_LEN,
 };
 pub use entries::{
@@ -39,8 +39,9 @@ pub use health::{
     STALE_PASSWORD_THRESHOLD_SECS,
 };
 pub use importers::{
-    parse_bitwarden_csv, parse_bitwarden_json, parse_chrome_csv, parse_third_party_import,
-    ParsedImportBatch, ThirdPartyFormat, ThirdPartyPreview,
+    parse_bitwarden_csv, parse_bitwarden_json, parse_chrome_csv, parse_firefox_csv,
+    parse_onepassword_csv, parse_third_party_import, ParsedImportBatch, ThirdPartyFormat,
+    ThirdPartyPreview,
 };
 pub use key_slots::{
     delete_key_slot_by_type, get_valid_key_slot, has_valid_key_slot,
@@ -48,8 +49,8 @@ pub use key_slots::{
 };
 pub use schema::{init_schema, SCHEMA_VERSION, VERIFIER_TOKEN_V1};
 pub use settings::{
-    get_auto_lock_timeout_secs, get_or_create_local_device_id, set_auto_lock_timeout_secs,
-    ALLOWED_AUTO_LOCK_TIMEOUTS_SECS,
+    get_auto_lock_timeout_secs, get_minimize_to_tray, get_or_create_local_device_id, get_setting,
+    set_auto_lock_timeout_secs, set_minimize_to_tray, set_setting, ALLOWED_AUTO_LOCK_TIMEOUTS_SECS,
 };
 pub use sync::{
     clear_sync_state, count_pending_changes, get_decrypted_sync_config, get_sync_state,
@@ -2197,6 +2198,75 @@ mod tests {
 
         mark_synced_revisions(&conn, &[("sync-rev-1".to_string(), 2)], &[]).unwrap();
         assert_eq!(count_pending_changes(&conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn test_rename_category_updates_entries_and_enforces_uniqueness() {
+        let conn = setup_test_db();
+        let key = [0x77u8; 32];
+        let salt = kdf::generate_salt();
+        initialize_vault(&conn, &key, &salt, &KdfParams::default()).unwrap();
+
+        let work = create_category(&conn, "Work").unwrap();
+        let _personal = create_category(&conn, "Personal").unwrap();
+
+        let entry = VaultEntry {
+            id: "cat-rename-1".to_string(),
+            title: "Company VPN".to_string(),
+            category: "Work".to_string(),
+            is_favorite: false,
+            fields: vec![],
+            notes: None,
+            password_history: vec![],
+            password_updated_at: None,
+            android_packages: vec![],
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        create_entry(&conn, &key, &entry).unwrap();
+
+        // Collision with another active category (case-insensitive) must fail
+        assert!(matches!(
+            rename_category(&conn, &work.id, "personal"),
+            Err(DbError::CategoryAlreadyExists(_))
+        ));
+        // Reserved category name must fail
+        assert!(matches!(
+            rename_category(&conn, &work.id, "login"),
+            Err(DbError::InvalidCategoryName(_))
+        ));
+
+        // Valid rename updates category & referencing entries atomically
+        let renamed = rename_category(&conn, &work.id, "Office").unwrap();
+        assert_eq!(renamed.name, "Office");
+        let loaded = get_entry_by_id(&conn, &key, "cat-rename-1").unwrap().unwrap();
+        assert_eq!(loaded.category, "Office");
+        let dirty: i64 = conn
+            .query_row("SELECT sync_dirty FROM entries WHERE id = 'cat-rename-1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(dirty, 1);
+    }
+
+    #[test]
+    fn test_firefox_and_onepassword_csv_importers() {
+        let ff_csv = "url,username,password,httpRealm,formActionOrigin,guid\n\
+                      https://github.com,alice,s3cr3t,,https://github.com,guid-1\n\
+                      chrome://FirefoxAccounts,sync,ignored,,,guid-2\n";
+        let ff = parse_third_party_import(ff_csv, ThirdPartyFormat::FirefoxCsv).unwrap();
+        assert_eq!(ff.entries.len(), 1);
+        assert_eq!(ff.skipped_rows, 1);
+        assert_eq!(ff.entries[0].title, "github.com");
+        assert!(ff.entries[0].fields.iter().any(|f| f.field_type == FieldType::Concealed && f.value == "s3cr3t"));
+
+        let op_csv = "Title,Url,Username,Password,OTPAuth,Notes,Type,Tags\n\
+                      GitLab,https://gitlab.com,bob,Pass!123,otpauth://totp/GitLab:bob?secret=JBSWY3DPEHPK3PXP,Work token,Login,\"DevOps,Work\"\n\
+                      WiFi, , , , ,home-key,Secure Note,\n";
+        let op = parse_third_party_import(op_csv, ThirdPartyFormat::OnePasswordCsv).unwrap();
+        assert_eq!(op.entries.len(), 2);
+        assert_eq!(op.categories.len(), 1);
+        assert_eq!(op.categories[0].name, "DevOps");
+        assert!(op.entries[0].fields.iter().any(|f| f.field_type == FieldType::Totp));
+        assert_eq!(op.entries[1].category, "note");
     }
 }
 

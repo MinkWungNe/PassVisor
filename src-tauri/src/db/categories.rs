@@ -80,19 +80,28 @@ pub fn list_categories(conn: &Connection) -> Result<Vec<CustomCategory>, DbError
     Ok(categories)
 }
 
+fn ensure_category_name_unique(
+    conn: &Connection,
+    display_name: &str,
+    normalized: &str,
+    exclude_id: Option<&str>,
+) -> Result<(), DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT name FROM categories WHERE deleted_at IS NULL AND (?1 IS NULL OR id != ?1)",
+    )?;
+    let rows = stmt.query_map(params![exclude_id], |row| row.get::<_, String>(0))?;
+    for existing in rows {
+        if existing?.to_lowercase() == normalized {
+            return Err(DbError::CategoryAlreadyExists(display_name.to_string()));
+        }
+    }
+    Ok(())
+}
+
 /// Validates, deduplicates (Unicode case-insensitive among active categories), and inserts a custom category.
 pub fn create_category(conn: &Connection, raw_name: &str) -> Result<CustomCategory, DbError> {
     let (name, normalized) = validate_category_name(raw_name)?;
-
-    {
-        let mut stmt = conn.prepare("SELECT name FROM categories WHERE deleted_at IS NULL")?;
-        let existing_names = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        for existing in existing_names {
-            if existing?.to_lowercase() == normalized {
-                return Err(DbError::CategoryAlreadyExists(name));
-            }
-        }
-    }
+    ensure_category_name_unique(conn, &name, &normalized, None)?;
 
     let id = uuid_v4();
     let now = current_unix_timestamp();
@@ -144,4 +153,53 @@ pub fn delete_category(conn: &Connection, id: &str) -> Result<bool, DbError> {
     tx.commit()?;
 
     Ok(true)
+}
+
+/// Atomically renames an active custom category and updates all referencing active entries.
+pub fn rename_category(
+    conn: &Connection,
+    id: &str,
+    raw_new_name: &str,
+) -> Result<CustomCategory, DbError> {
+    let (new_name, normalized) = validate_category_name(raw_new_name)?;
+
+    let existing_row: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT name, created_at FROM categories WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+
+    let (old_name, created_at) = match existing_row {
+        Some(row) => row,
+        None => return Err(DbError::InvalidOperation("Category not found.".to_string())),
+    };
+
+    // Enforce Unicode case-insensitive uniqueness among OTHER active categories
+    ensure_category_name_unique(conn, &new_name, &normalized, Some(id))?;
+
+    let now = current_unix_timestamp();
+    let device_id = super::settings::get_or_create_local_device_id(conn)?;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE categories
+         SET name = ?1, updated_at = ?2, revision = revision + 1, updated_by = ?3, sync_dirty = 1
+         WHERE id = ?4 AND deleted_at IS NULL",
+        params![new_name, now, device_id, id],
+    )?;
+    tx.execute(
+        "UPDATE entries
+         SET category = ?1, updated_at = ?2, revision = revision + 1, updated_by = ?3, sync_dirty = 1
+         WHERE deleted_at IS NULL AND LOWER(category) = LOWER(?4)",
+        params![new_name, now, device_id, old_name],
+    )?;
+    tx.commit()?;
+
+    Ok(CustomCategory {
+        id: id.to_string(),
+        name: new_name,
+        created_at,
+        updated_at: now,
+    })
 }

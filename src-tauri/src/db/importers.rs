@@ -19,6 +19,8 @@ pub enum ThirdPartyFormat {
     BitwardenJson,
     BitwardenCsv,
     ChromeCsv,
+    FirefoxCsv,
+    OnePasswordCsv,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -270,15 +272,43 @@ pub fn parse_bitwarden_json(raw: &str) -> Result<ParsedImportBatch, DbError> {
     })
 }
 
-/// Parses a Bitwarden CSV export into categories and VaultEntry items.
-pub fn parse_bitwarden_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
+fn open_csv_reader<'a>(raw: &'a str, label: &str) -> Result<(csv::Reader<&'a [u8]>, csv::StringRecord), DbError> {
     let mut reader = csv::ReaderBuilder::new()
         .flexible(true)
         .from_reader(raw.as_bytes());
     let headers = reader
         .headers()
-        .map_err(|e| DbError::InvalidBackupFormat(format!("Invalid Bitwarden CSV header: {}", e)))?
+        .map_err(|e| DbError::InvalidBackupFormat(format!("Invalid {} CSV header: {}", label, e)))?
         .clone();
+    Ok((reader, headers))
+}
+
+fn build_imported_entry(
+    title: String,
+    category: String,
+    is_favorite: bool,
+    fields: Vec<CustomField>,
+    notes: Option<String>,
+    now: i64,
+) -> VaultEntry {
+    VaultEntry {
+        id: generate_uuid_v4(),
+        title,
+        category,
+        is_favorite,
+        fields,
+        notes,
+        password_history: Vec::new(),
+        password_updated_at: None,
+        android_packages: Vec::new(),
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// Parses a Bitwarden CSV export into categories and VaultEntry items.
+pub fn parse_bitwarden_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
+    let (mut reader, headers) = open_csv_reader(raw, "Bitwarden")?;
 
     let col = |name: &str| headers.iter().position(|h| h.trim().eq_ignore_ascii_case(name));
     let idx_type = col("type");
@@ -355,19 +385,7 @@ pub fn parse_bitwarden_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
             .map(|v| matches!(v.trim().to_lowercase().as_str(), "1" | "true" | "yes"))
             .unwrap_or(false);
 
-        entries.push(VaultEntry {
-            id: generate_uuid_v4(),
-            title,
-            category,
-            is_favorite,
-            fields,
-            notes,
-            password_history: Vec::new(),
-            password_updated_at: None,
-            android_packages: Vec::new(),
-            created_at: now,
-            updated_at: now,
-        });
+        entries.push(build_imported_entry(title, category, is_favorite, fields, notes, now));
     }
 
     Ok(ParsedImportBatch {
@@ -379,13 +397,7 @@ pub fn parse_bitwarden_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
 
 /// Parses a Chrome or Edge Password Manager CSV export (`name,url,username,password,note`).
 pub fn parse_chrome_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
-    let mut reader = csv::ReaderBuilder::new()
-        .flexible(true)
-        .from_reader(raw.as_bytes());
-    let headers = reader
-        .headers()
-        .map_err(|e| DbError::InvalidBackupFormat(format!("Invalid CSV header: {}", e)))?
-        .clone();
+    let (mut reader, headers) = open_csv_reader(raw, "Chrome/Edge")?;
 
     let col = |name: &str| headers.iter().position(|h| h.trim().eq_ignore_ascii_case(name));
     let idx_name = col("name");
@@ -437,23 +449,163 @@ pub fn parse_chrome_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
             hostname_from_url(raw_url).unwrap_or_else(|| "Untitled".to_string())
         };
 
-        entries.push(VaultEntry {
-            id: generate_uuid_v4(),
-            title,
-            category: "login".to_string(),
-            is_favorite: false,
-            fields,
-            notes,
-            password_history: Vec::new(),
-            password_updated_at: None,
-            android_packages: Vec::new(),
-            created_at: now,
-            updated_at: now,
-        });
+        entries.push(build_imported_entry(title, "login".to_string(), false, fields, notes, now));
     }
 
     Ok(ParsedImportBatch {
         categories: Vec::new(),
+        entries,
+        skipped_rows,
+    })
+}
+
+/// Parses a Mozilla Firefox Password Manager CSV export (`url,username,password,httpRealm,...`).
+pub fn parse_firefox_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
+    let (mut reader, headers) = open_csv_reader(raw, "Firefox")?;
+
+    let col = |name: &str| headers.iter().position(|h| h.trim().eq_ignore_ascii_case(name));
+    let idx_url = col("url");
+    let idx_user = col("username");
+    let idx_pwd = col("password");
+    let idx_realm = col("httpRealm");
+    let idx_origin = col("formActionOrigin");
+
+    if idx_url.is_none() || (idx_user.is_none() && idx_pwd.is_none()) {
+        return Err(DbError::InvalidBackupFormat(
+            "CSV does not match Firefox password format (expected url, username, password).".to_string(),
+        ));
+    }
+
+    let now = current_unix_timestamp();
+    let mut entries = Vec::new();
+    let mut skipped_rows = 0usize;
+
+    for record_res in reader.records() {
+        let record = match record_res {
+            Ok(r) => r,
+            Err(_) => {
+                skipped_rows += 1;
+                continue;
+            }
+        };
+        let get_col = |idx: Option<usize>| idx.and_then(|i| record.get(i));
+
+        let raw_url = get_col(idx_url).map(str::trim).unwrap_or("");
+        // Skip Firefox's internal chrome:// sync metadata entries
+        if raw_url.starts_with("chrome://") || raw_url.starts_with("about:") {
+            skipped_rows += 1;
+            continue;
+        }
+
+        let mut fields = Vec::new();
+        push_non_empty_field(&mut fields, "Username", FieldType::Text, get_col(idx_user));
+        push_non_empty_field(&mut fields, "Password", FieldType::Concealed, get_col(idx_pwd));
+        push_non_empty_field(&mut fields, "Website", FieldType::Url, Some(raw_url));
+
+        if fields.is_empty() {
+            skipped_rows += 1;
+            continue;
+        }
+
+        let notes = get_col(idx_realm)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|r| format!("Realm: {}", r))
+            .or_else(|| {
+                get_col(idx_origin)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && *s != raw_url)
+                    .map(|o| format!("Origin: {}", o))
+            });
+
+        let title = hostname_from_url(raw_url).unwrap_or_else(|| "Untitled".to_string());
+        entries.push(build_imported_entry(title, "login".to_string(), false, fields, notes, now));
+    }
+
+    Ok(ParsedImportBatch {
+        categories: Vec::new(),
+        entries,
+        skipped_rows,
+    })
+}
+
+/// Parses a 1Password CSV export (`Title,Url,Username,Password,OTPAuth,Notes,Type,Tags`).
+pub fn parse_onepassword_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
+    let (mut reader, headers) = open_csv_reader(raw, "1Password")?;
+
+    let col = |name: &str| headers.iter().position(|h| h.trim().eq_ignore_ascii_case(name));
+    let idx_title = col("title");
+    let idx_url = col("url").or_else(|| col("website"));
+    let idx_user = col("username");
+    let idx_pwd = col("password");
+    let idx_totp = col("otpauth").or_else(|| col("one-time password"));
+    let idx_notes = col("notes").or_else(|| col("note"));
+    let idx_type = col("type");
+    let idx_tags = col("tags");
+
+    if idx_title.is_none() || (idx_user.is_none() && idx_pwd.is_none() && idx_url.is_none()) {
+        return Err(DbError::InvalidBackupFormat(
+            "CSV does not match 1Password format (expected Title and Url/Username/Password).".to_string(),
+        ));
+    }
+
+    let now = current_unix_timestamp();
+    let mut seen_cats: HashMap<String, CustomCategory> = HashMap::new();
+    let mut entries = Vec::new();
+    let mut skipped_rows = 0usize;
+
+    for record_res in reader.records() {
+        let record = match record_res {
+            Ok(r) => r,
+            Err(_) => {
+                skipped_rows += 1;
+                continue;
+            }
+        };
+        let get_col = |idx: Option<usize>| idx.and_then(|i| record.get(i));
+
+        let item_type = get_col(idx_type).unwrap_or("Login").trim().to_lowercase();
+        let default_cat = match item_type.as_str() {
+            "secure note" | "note" => "note",
+            "credit card" | "card" => "card",
+            _ => "login",
+        };
+
+        let first_tag = get_col(idx_tags)
+            .and_then(|t| t.split(',').next())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let category = register_folder_category(first_tag, default_cat, now, &mut seen_cats);
+
+        let raw_url = get_col(idx_url).map(str::trim).unwrap_or("");
+        let mut fields = Vec::new();
+        push_non_empty_field(&mut fields, "Username", FieldType::Text, get_col(idx_user));
+        push_non_empty_field(&mut fields, "Password", FieldType::Concealed, get_col(idx_pwd));
+        push_non_empty_field(&mut fields, "Website", FieldType::Url, Some(raw_url));
+        push_non_empty_field(&mut fields, "TOTP", FieldType::Totp, get_col(idx_totp));
+
+        let notes = get_col(idx_notes)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        let raw_title = get_col(idx_title).map(str::trim).unwrap_or("");
+
+        if raw_title.is_empty() && fields.is_empty() && notes.is_none() {
+            skipped_rows += 1;
+            continue;
+        }
+
+        let title = if !raw_title.is_empty() {
+            raw_title.to_string()
+        } else {
+            hostname_from_url(raw_url).unwrap_or_else(|| "Untitled".to_string())
+        };
+
+        entries.push(build_imported_entry(title, category, false, fields, notes, now));
+    }
+
+    Ok(ParsedImportBatch {
+        categories: seen_cats.into_values().collect(),
         entries,
         skipped_rows,
     })
@@ -468,5 +620,7 @@ pub fn parse_third_party_import(
         ThirdPartyFormat::BitwardenJson => parse_bitwarden_json(raw),
         ThirdPartyFormat::BitwardenCsv => parse_bitwarden_csv(raw),
         ThirdPartyFormat::ChromeCsv => parse_chrome_csv(raw),
+        ThirdPartyFormat::FirefoxCsv => parse_firefox_csv(raw),
+        ThirdPartyFormat::OnePasswordCsv => parse_onepassword_csv(raw),
     }
 }

@@ -49,3 +49,23 @@ pub async fn exec_delete_category(state: &AppState, id: String) -> Result<bool, 
 pub async fn delete_category(state: State<'_, AppState>, id: String) -> Result<bool, CommandError> {
     exec_delete_category(&state, id).await
 }
+
+/// Validates and renames an active custom category while keeping entries in sync.
+pub async fn exec_rename_category(
+    state: &AppState,
+    id: String,
+    name: String,
+) -> Result<CustomCategory, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::rename_category(&conn, &id, &name)?)
+}
+
+#[tauri::command]
+pub async fn rename_category(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<CustomCategory, CommandError> {
+    exec_rename_category(&state, id, name).await
+}
