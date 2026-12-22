@@ -8,9 +8,11 @@ pub mod autofill;
 pub mod backup;
 pub mod biometric;
 pub mod categories;
+pub mod desktop;
 pub mod entries;
 pub mod error;
 pub mod health;
+pub mod recovery;
 pub mod state;
 pub mod sync;
 pub mod totp;
@@ -33,7 +35,11 @@ pub use biometric::{
 };
 pub use categories::{
     create_category, delete_category, exec_create_category, exec_delete_category,
-    exec_list_categories, list_categories,
+    exec_list_categories, exec_rename_category, list_categories, rename_category,
+};
+pub use desktop::{
+    get_browser_extension_status, get_minimize_to_tray, register_browser_host,
+    set_minimize_to_tray, unregister_browser_host, BrowserExtensionStatus,
 };
 pub use entries::{
     create_entry, empty_trash, exec_create_entry,
@@ -47,6 +53,11 @@ pub use error::CommandError;
 pub use health::{
     analyze_vault_health, check_vault_breaches, exec_analyze_vault_health,
     exec_check_vault_breaches,
+};
+pub use recovery::{
+    exec_generate_recovery_key, exec_get_recovery_key_status, exec_recover_vault_with_key,
+    exec_revoke_recovery_key, generate_recovery_key, get_recovery_key_status,
+    recover_vault_with_key, revoke_recovery_key, GeneratedRecoveryKey, RecoveryKeyStatus,
 };
 pub use state::{
     AppState, KdfFlightGuard, SyncFlightGuard, VaultSession, DEFAULT_AUTO_LOCK_TIMEOUT_SECS,
@@ -1341,6 +1352,86 @@ mod tests {
             assert_eq!(status_a.pending_changes, 0);
 
             let _ = std::fs::remove_dir_all(&dir_b);
+        });
+    }
+
+    #[test]
+    fn test_recovery_key_lifecycle_and_one_time_revocation() {
+        tauri::async_runtime::block_on(async {
+            let state = setup_test_app_state(300);
+            exec_init_vault(&state, Zeroizing::new("OldMaster!123".to_string()))
+                .await
+                .unwrap();
+
+            // Initially no recovery key configured
+            let st0 = exec_get_recovery_key_status(&state).await.unwrap();
+            assert!(!st0.enabled);
+
+            // Create entry and generate recovery key
+            exec_create_entry(
+                &state,
+                VaultEntry {
+                    id: "rec-1".to_string(),
+                    title: "Secret Note".to_string(),
+                    category: "note".to_string(),
+                    is_favorite: false,
+                    fields: vec![CustomField {
+                        id: "f1".to_string(),
+                        label: "Code".to_string(),
+                        field_type: FieldType::Concealed,
+                        value: "424242".to_string(),
+                    }],
+                    notes: None,
+                    password_history: vec![],
+                    password_updated_at: None,
+                    android_packages: vec![],
+                    created_at: 1000,
+                    updated_at: 1000,
+                },
+            )
+            .await
+            .unwrap();
+            let generated = exec_generate_recovery_key(&state).await.unwrap();
+            assert!(generated.recovery_key.starts_with("PV-"));
+
+            // Lock vault; status remains readable while locked
+            exec_lock_vault(&state).await.unwrap();
+            let st1 = exec_get_recovery_key_status(&state).await.unwrap();
+            assert!(st1.enabled);
+            assert_eq!(st1.hint.as_deref(), Some(generated.hint.as_str()));
+
+            // Wrong recovery key must fail
+            assert!(exec_recover_vault_with_key(
+                &state,
+                Zeroizing::new("PV-AAAA-BBBB".to_string()),
+                Zeroizing::new("NewMaster!456".to_string()),
+            )
+            .await
+            .is_err());
+
+            // Valid recovery key resets password, unlocks vault, keeps entry readable, revokes used key
+            exec_recover_vault_with_key(
+                &state,
+                Zeroizing::new(generated.recovery_key.clone()),
+                Zeroizing::new("NewMaster!456".to_string()),
+            )
+            .await
+            .unwrap();
+
+            let loaded = exec_get_entry(&state, "rec-1".to_string()).await.unwrap().unwrap();
+            assert_eq!(loaded.fields[0].value, "424242");
+
+            let st2 = exec_get_recovery_key_status(&state).await.unwrap();
+            assert!(!st2.enabled);
+
+            // Old password fails, new password succeeds
+            exec_lock_vault(&state).await.unwrap();
+            assert!(exec_unlock_vault(&state, Zeroizing::new("OldMaster!123".to_string()))
+                .await
+                .is_err());
+            exec_unlock_vault(&state, Zeroizing::new("NewMaster!456".to_string()))
+                .await
+                .unwrap();
         });
     }
 }

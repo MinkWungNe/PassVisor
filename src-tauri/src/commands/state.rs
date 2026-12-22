@@ -107,6 +107,7 @@ pub struct AppState {
     pub storage_mode: StorageMode,
     kdf_in_flight: AtomicBool,
     sync_in_flight: AtomicBool,
+    minimize_to_tray: AtomicBool,
     pub pending_join_oauth: Mutex<Option<Zeroizing<SyncConfig>>>,
     pub pending_replace_sync: Mutex<Option<Zeroizing<SyncConfig>>>,
 }
@@ -164,6 +165,7 @@ impl AppState {
             storage_mode,
             kdf_in_flight: AtomicBool::new(false),
             sync_in_flight: AtomicBool::new(false),
+            minimize_to_tray: AtomicBool::new(false),
             pending_join_oauth: Mutex::new(None),
             pending_replace_sync: Mutex::new(None),
         }
@@ -191,6 +193,14 @@ impl AppState {
 
     pub fn is_sync_in_flight(&self) -> bool {
         self.sync_in_flight.load(Ordering::Acquire)
+    }
+
+    pub fn minimize_to_tray(&self) -> bool {
+        self.minimize_to_tray.load(Ordering::Acquire)
+    }
+
+    pub fn set_minimize_to_tray_flag(&self, enabled: bool) {
+        self.minimize_to_tray.store(enabled, Ordering::Release);
     }
 
     pub(crate) fn write_session(&self) -> Result<RwLockWriteGuard<'_, VaultSession>, CommandError> {

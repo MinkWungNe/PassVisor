@@ -12,6 +12,8 @@ pub mod commands;
 pub mod crypto;
 pub mod db;
 pub mod models;
+#[cfg(not(mobile))]
+pub mod native_host;
 pub mod storage;
 pub mod sync;
 pub(crate) mod util;
@@ -19,6 +21,15 @@ pub(crate) mod util;
 use std::time::Duration;
 use rusqlite::Connection;
 use tauri::Manager;
+
+#[cfg(not(mobile))]
+pub(crate) fn show_main_window(app_handle: &tauri::AppHandle) {
+    if let Some(win) = app_handle.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+}
 
 // ----------------------------------------------------------------------------
 // 1. run
@@ -88,11 +99,67 @@ pub fn run() {
                 commands::DEFAULT_AUTO_LOCK_TIMEOUT_SECS,
             )
             .unwrap_or(commands::DEFAULT_AUTO_LOCK_TIMEOUT_SECS);
+            let saved_minimize_to_tray = db::get_minimize_to_tray(&conn).unwrap_or(false);
             let app_state =
                 commands::AppState::with_timeout_and_mode(conn, saved_timeout, location.mode);
+            app_state.set_minimize_to_tray_flag(saved_minimize_to_tray);
             app.manage(app_state);
 
-            // Step 5. Periodically purge expired session keys from RAM even without IPC calls
+            // Step 5. Configure desktop System Tray & Native Messaging Named Pipe server
+            #[cfg(not(mobile))]
+            {
+                use tauri::menu::{Menu, MenuItem};
+                use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+                if let Ok(open_item) = MenuItem::with_id(app, "open", "Open PassVisor", true, None::<&str>) {
+                    if let (Ok(lock_item), Ok(quit_item)) = (
+                        MenuItem::with_id(app, "lock", "Lock Vault Now", true, None::<&str>),
+                        MenuItem::with_id(app, "quit", "Quit PassVisor", true, None::<&str>),
+                    ) {
+                        if let Ok(menu) = Menu::with_items(app, &[&open_item, &lock_item, &quit_item]) {
+                            let mut tray_builder = TrayIconBuilder::with_id("passvisor-tray")
+                                .tooltip("PassVisor")
+                                .menu(&menu)
+                                .show_menu_on_left_click(false)
+                                .on_menu_event(|app_handle, event| match event.id().as_ref() {
+                                    "open" => show_main_window(app_handle),
+                                    "lock" => {
+                                        let state = app_handle.state::<commands::AppState>();
+                                        if let Ok(mut session) = state.write_session() {
+                                            session.lock();
+                                        };
+                                    }
+                                    "quit" => {
+                                        let state = app_handle.state::<commands::AppState>();
+                                        if let Ok(mut session) = state.write_session() {
+                                            session.lock();
+                                        };
+                                        app_handle.exit(0);
+                                    }
+                                    _ => {}
+                                })
+                                .on_tray_icon_event(|tray, event| {
+                                    if let TrayIconEvent::Click {
+                                        button: MouseButton::Left,
+                                        button_state: MouseButtonState::Up,
+                                        ..
+                                    } = event
+                                    {
+                                        show_main_window(tray.app_handle());
+                                    }
+                                });
+                            if let Some(icon) = app.default_window_icon() {
+                                tray_builder = tray_builder.icon(icon.clone());
+                            }
+                            let _ = tray_builder.build(app);
+                        }
+                    }
+                }
+
+                native_host::spawn_named_pipe_server(app.handle().clone());
+            }
+
+            // Step 6. Periodically purge expired session keys from RAM even without IPC calls
             let sweep_handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(15));
@@ -101,6 +168,20 @@ pub fn run() {
             });
 
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            #[cfg(not(mobile))]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<commands::AppState>();
+                if state.minimize_to_tray() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                } else if let Ok(mut session) = state.write_session() {
+                    session.lock();
+                };
+            }
+            #[cfg(mobile)]
+            let _ = (window, event);
         })
         .invoke_handler(tauri::generate_handler![
             commands::vault::get_vault_status,
@@ -124,6 +205,7 @@ pub fn run() {
             commands::entries::empty_trash,
             commands::categories::list_categories,
             commands::categories::create_category,
+            commands::categories::rename_category,
             commands::categories::delete_category,
             commands::backup::export_vault_backup,
             commands::backup::preview_vault_backup,
@@ -137,6 +219,15 @@ pub fn run() {
             commands::totp::scan_android_qr_code,
             commands::health::analyze_vault_health,
             commands::health::check_vault_breaches,
+            commands::recovery::get_recovery_key_status,
+            commands::recovery::generate_recovery_key,
+            commands::recovery::revoke_recovery_key,
+            commands::recovery::recover_vault_with_key,
+            commands::desktop::get_minimize_to_tray,
+            commands::desktop::set_minimize_to_tray,
+            commands::desktop::get_browser_extension_status,
+            commands::desktop::register_browser_host,
+            commands::desktop::unregister_browser_host,
             commands::biometric::get_biometric_status,
             commands::biometric::enable_biometric_unlock,
             commands::biometric::disable_biometric_unlock,
