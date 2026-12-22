@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PassVisor</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <img src="icons/icon-32.png" alt="PassVisor" class="logo" />
+        <span class="title">PassVisor</span>
+      </div>
+      <div class="header-right">
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch theme"></button>
+        <button id="lang-toggle" class="lang-btn" type="button" aria-label="Switch language">EN</button>
+      </div>
+    </header>
+
+    <div class="content-viewport">
+      <div id="rb-top" class="rb-edge rb-top" aria-hidden="true">
+        <div class="rb-ambient rb-ambient-top"></div>
+        <div class="rb-beam rb-beam-top"></div>
+      </div>
+      <div id="rb-bottom" class="rb-edge rb-bottom" aria-hidden="true">
+        <div class="rb-ambient rb-ambient-bottom"></div>
+        <div class="rb-beam rb-beam-bottom"></div>
+      </div>
+      <main id="content-scroll" class="content">
+        <div id="content" class="content-inner"></div>
+      </main>
+    </div>
+
+    <footer class="footer">
+      <span id="domain-label" class="domain">v0.5.0</span>
+      <span id="toast" class="toast" role="status" aria-live="polite"></span>
+    </footer>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

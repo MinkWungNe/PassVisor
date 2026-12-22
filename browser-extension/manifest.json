@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "PassVisor",
+  "version": "0.5.0",
+  "description": "Fill your saved passwords from PassVisor Desktop safely on this computer.",
+  "permissions": [
+    "activeTab",
+    "nativeMessaging",
+    "scripting"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "PassVisor",
+    "default_icon": {
+      "32": "icons/icon-32.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "32": "icons/icon-32.png",
+    "128": "icons/icon-128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}
