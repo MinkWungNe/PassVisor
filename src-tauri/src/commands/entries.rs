@@ -24,11 +24,11 @@ use super::state::AppState;
 // ----------------------------------------------------------------------------
 pub async fn exec_list_entry_headers(state: &AppState) -> Result<Vec<VaultEntryHeader>, CommandError> {
     // Step 1. Guard against locked or expired session
-    let _key = state.get_active_session_key()?;
+    let key = state.get_active_session_key()?;
 
-    // Step 2. Query SQLite for headers sorted by favorite and updated timestamp
+    // Step 2. Query SQLite for headers with decrypted categories and template
     let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
-    let headers = db::list_entry_headers(&conn)?;
+    let headers = db::list_entry_headers_with_meta(&conn, &key)?;
 
     Ok(headers)
 }
@@ -297,5 +297,73 @@ pub async fn exec_empty_trash(state: &AppState) -> Result<usize, CommandError> {
 #[tauri::command]
 pub async fn empty_trash(state: State<'_, AppState>) -> Result<usize, CommandError> {
     exec_empty_trash(&state).await
+}
+
+/// Duplicates an active vault entry with a new UUID and "(Copy)" suffix.
+pub async fn exec_duplicate_entry(state: &AppState, id: String) -> Result<VaultEntry, CommandError> {
+    let key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::duplicate_entry(&conn, &key, &id)?)
+}
+
+#[tauri::command]
+pub async fn duplicate_entry(state: State<'_, AppState>, id: String) -> Result<VaultEntry, CommandError> {
+    exec_duplicate_entry(&state, id).await
+}
+
+/// Atomically moves multiple active entries to another category.
+pub async fn exec_bulk_move_category(
+    state: &AppState,
+    ids: Vec<String>,
+    category: String,
+) -> Result<usize, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::bulk_move_category(&conn, &ids, &category)?)
+}
+
+#[tauri::command]
+pub async fn bulk_move_category(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    category: String,
+) -> Result<usize, CommandError> {
+    exec_bulk_move_category(&state, ids, category).await
+}
+
+/// Atomically soft-deletes multiple active entries into Trash.
+pub async fn exec_bulk_soft_delete_entries(
+    state: &AppState,
+    ids: Vec<String>,
+) -> Result<usize, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::bulk_soft_delete_entries(&conn, &ids)?)
+}
+
+#[tauri::command]
+pub async fn bulk_soft_delete_entries(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> Result<usize, CommandError> {
+    exec_bulk_soft_delete_entries(&state, ids).await
+}
+
+/// Atomically restores multiple trashed entries back to the active vault.
+pub async fn exec_bulk_restore_entries(
+    state: &AppState,
+    ids: Vec<String>,
+) -> Result<usize, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::bulk_restore_entries(&conn, &ids)?)
+}
+
+#[tauri::command]
+pub async fn bulk_restore_entries(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> Result<usize, CommandError> {
+    exec_bulk_restore_entries(&state, ids).await
 }
 

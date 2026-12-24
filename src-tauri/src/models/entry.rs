@@ -22,6 +22,7 @@ pub enum FieldType {
     Note,
     Url,
     Totp,
+    Date,
 }
 
 /// An individual field within a vault item with custom label, order, and type.
@@ -98,6 +99,14 @@ pub struct VaultItemPayload {
     #[zeroize(skip)]
     #[serde(default)]
     pub android_packages: Vec<String>,
+
+    #[zeroize(skip)]
+    #[serde(default)]
+    pub categories: Vec<String>,
+
+    #[zeroize(skip)]
+    #[serde(default)]
+    pub template: Option<String>,
 }
 
 impl Default for VaultItemPayload {
@@ -109,7 +118,33 @@ impl Default for VaultItemPayload {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         }
+    }
+}
+
+/// Built-in item template identifiers that define field structure and system behavior.
+pub fn is_builtin_template(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_lowercase().as_str(),
+        "login" | "card" | "note" | "identity" | "wifi" | "ssh_key" | "bank" | "totp"
+    )
+}
+
+/// Resolves an entry's effective item template, falling back to `category` for legacy v0.1–v0.6 records.
+pub fn resolve_entry_template(template: Option<&str>, category: &str) -> String {
+    if let Some(tpl) = template {
+        let norm = tpl.trim().to_lowercase();
+        if is_builtin_template(&norm) {
+            return norm;
+        }
+    }
+    let cat_norm = category.trim().to_lowercase();
+    if is_builtin_template(&cat_norm) {
+        cat_norm
+    } else {
+        "custom".to_string()
     }
 }
 
@@ -145,6 +180,14 @@ pub struct VaultEntry {
     pub android_packages: Vec<String>,
 
     #[zeroize(skip)]
+    #[serde(default)]
+    pub categories: Vec<String>,
+
+    #[zeroize(skip)]
+    #[serde(default)]
+    pub template: Option<String>,
+
+    #[zeroize(skip)]
     pub created_at: i64, // UTC Unix timestamp in seconds
 
     #[zeroize(skip)]
@@ -163,6 +206,7 @@ impl std::fmt::Debug for VaultEntry {
             .field("password_history_count", &self.password_history.len())
             .field("password_updated_at", &self.password_updated_at)
             .field("android_packages_count", &self.android_packages.len())
+            .field("categories_count", &self.categories.len())
             .field("created_at", &self.created_at)
             .field("updated_at", &self.updated_at)
             .finish()
@@ -179,6 +223,10 @@ pub struct VaultEntryHeader {
     pub updated_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<i64>,
+    #[serde(default)]
+    pub categories: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
 }
 
 /// Application vault lifecycle and unlock state.

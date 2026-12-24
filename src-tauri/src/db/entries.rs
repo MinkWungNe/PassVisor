@@ -21,6 +21,7 @@ use super::settings::get_or_create_local_device_id;
 
 pub const MAX_PASSWORD_HISTORY_ITEMS: usize = 10;
 pub const TRASH_RETENTION_SECS: i64 = 30 * 24 * 60 * 60;
+pub const MAX_CATEGORIES_PER_ENTRY: usize = 20;
 
 // Internal borrowed payload structure to serialize dynamic fields without heap cloning.
 #[derive(Serialize)]
@@ -31,6 +32,8 @@ struct VaultItemPayloadRef<'a> {
     password_history: &'a [PasswordHistoryItem],
     password_updated_at: Option<i64>,
     android_packages: &'a [String],
+    categories: &'a [String],
+    template: Option<&'a str>,
 }
 
 fn has_non_empty_concealed(fields: &[CustomField]) -> bool {
@@ -50,6 +53,48 @@ fn sanitize_android_packages(packages: &[String]) -> Vec<String> {
         }
     }
     normalized
+}
+
+/// Normalizes an entry's many-to-many category list, ensuring `primary` is always first and unique.
+pub fn sanitize_entry_categories(primary: &str, extra: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut normalized = Vec::new();
+    let primary_trimmed = primary.trim();
+    if !primary_trimmed.is_empty() && seen.insert(primary_trimmed.to_lowercase()) {
+        normalized.push(primary_trimmed.to_string());
+    }
+    for raw in extra {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+            continue;
+        }
+        if seen.insert(trimmed.to_lowercase()) {
+            normalized.push(trimmed.to_string());
+            if normalized.len() >= MAX_CATEGORIES_PER_ENTRY {
+                break;
+            }
+        }
+    }
+    normalized
+}
+
+fn is_builtin_category(lower_cat: &str) -> bool {
+    crate::models::entry::is_builtin_template(lower_cat)
+}
+
+fn normalize_optional_template(template: Option<&str>, category: &str) -> Option<String> {
+    if let Some(raw) = template {
+        let norm = raw.trim().to_lowercase();
+        if crate::models::entry::is_builtin_template(&norm) {
+            return Some(norm);
+        }
+    }
+    let cat_norm = category.trim().to_lowercase();
+    if crate::models::entry::is_builtin_template(&cat_norm) {
+        Some(cat_norm)
+    } else {
+        None
+    }
 }
 
 /// Encrypts and persists a new dynamic vault item into SQLite database.
@@ -73,6 +118,8 @@ pub fn create_entry(
         }
     });
     let normalized_packages = sanitize_android_packages(&entry.android_packages);
+    let normalized_categories = sanitize_entry_categories(&entry.category, &entry.categories);
+    let resolved_template = normalize_optional_template(entry.template.as_deref(), &entry.category);
     let payload = VaultItemPayloadRef {
         payload_version: PAYLOAD_VERSION_V1,
         fields: &entry.fields,
@@ -80,6 +127,8 @@ pub fn create_entry(
         password_history: &entry.password_history,
         password_updated_at: initial_pwd_ts,
         android_packages: &normalized_packages,
+        categories: &normalized_categories,
+        template: resolved_template.as_deref(),
     };
 
     let json_bytes = Zeroizing::new(serde_json::to_vec(&payload)?);
@@ -141,19 +190,26 @@ pub fn get_entry_by_id(
     let decrypted_bytes = cipher::decrypt(master_key, &encrypted_data)?;
     let mut payload: VaultItemPayload = serde_json::from_slice(&decrypted_bytes)?;
 
-    Ok(Some(VaultEntry {
-        id: item_id,
-        title,
-        category,
-        is_favorite: is_fav == 1,
-        fields: std::mem::take(&mut payload.fields),
-        notes: payload.notes.take(),
-        password_history: std::mem::take(&mut payload.password_history),
-        password_updated_at: payload.password_updated_at,
-        android_packages: std::mem::take(&mut payload.android_packages),
-        created_at,
-        updated_at,
-    }))
+        let resolved_template = payload
+            .template
+            .take()
+            .or_else(|| normalize_optional_template(None, &category));
+        let resolved_categories = sanitize_entry_categories(&category, &payload.categories);
+        Ok(Some(VaultEntry {
+            id: item_id,
+            title,
+            category,
+            is_favorite: is_fav == 1,
+            fields: std::mem::take(&mut payload.fields),
+            notes: payload.notes.take(),
+            password_history: std::mem::take(&mut payload.password_history),
+            password_updated_at: payload.password_updated_at,
+            android_packages: std::mem::take(&mut payload.android_packages),
+            categories: resolved_categories,
+            template: resolved_template,
+            created_at,
+            updated_at,
+        }))
 }
 
 /// Retrieves lightweight summary headers for all active entries without decrypting payloads.
@@ -174,12 +230,71 @@ pub fn list_entry_headers(conn: &Connection) -> Result<Vec<VaultEntryHeader>, Db
             is_favorite: is_fav == 1,
             updated_at: row.get(4)?,
             deleted_at: None,
+            categories: Vec::new(),
+            template: None,
         })
     })?;
 
     let mut headers = Vec::new();
     for row in rows {
         headers.push(row?);
+    }
+
+    Ok(headers)
+}
+
+/// Streams active entries to populate lightweight headers together with decrypted categories and template,
+/// zeroizing each decrypted payload immediately at loop scope end.
+pub fn list_entry_headers_with_meta(
+    conn: &Connection,
+    master_key: &[u8; 32],
+) -> Result<Vec<VaultEntryHeader>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, title, category, is_favorite, encrypted_data, updated_at
+         FROM entries
+         WHERE deleted_at IS NULL
+         ORDER BY is_favorite DESC, updated_at DESC",
+    )?;
+
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, Vec<u8>>(4)?,
+            row.get::<_, i64>(5)?,
+        ))
+    })?;
+
+    let mut headers = Vec::new();
+    for row in rows {
+        let (id, title, category, is_fav, encrypted_data, updated_at) = row?;
+        let (categories, template) = if encrypted_data.is_empty() {
+            (
+                sanitize_entry_categories(&category, &[]),
+                normalize_optional_template(None, &category),
+            )
+        } else {
+            let decrypted_bytes = cipher::decrypt(master_key, &encrypted_data)?;
+            let mut payload: VaultItemPayload = serde_json::from_slice(&decrypted_bytes)?;
+            let tpl = payload
+                .template
+                .take()
+                .or_else(|| normalize_optional_template(None, &category));
+            let cats = sanitize_entry_categories(&category, &payload.categories);
+            (cats, tpl)
+        };
+        headers.push(VaultEntryHeader {
+            id,
+            title,
+            category,
+            is_favorite: is_fav == 1,
+            updated_at,
+            deleted_at: None,
+            categories,
+            template,
+        });
     }
 
     Ok(headers)
@@ -285,6 +400,11 @@ pub fn update_entry(
     };
 
     let merged_android_packages = sanitize_android_packages(&entry.android_packages);
+    let merged_categories = sanitize_entry_categories(&entry.category, &entry.categories);
+    let merged_template = normalize_optional_template(
+        entry.template.as_deref().or(existing.template.as_deref()),
+        &entry.category,
+    );
 
     let payload = VaultItemPayloadRef {
         payload_version: PAYLOAD_VERSION_V1,
@@ -293,6 +413,8 @@ pub fn update_entry(
         password_history: &merged_history,
         password_updated_at: merged_password_updated_at,
         android_packages: &merged_android_packages,
+        categories: &merged_categories,
+        template: merged_template.as_deref(),
     };
     let json_bytes = Zeroizing::new(serde_json::to_vec(&payload)?);
     let encrypted_data = cipher::encrypt(master_key, &json_bytes)?;
@@ -357,6 +479,8 @@ pub fn list_trashed_entries(conn: &Connection) -> Result<Vec<VaultEntryHeader>, 
             is_favorite: is_fav == 1,
             updated_at: row.get(4)?,
             deleted_at: row.get(5)?,
+            categories: Vec::new(),
+            template: None,
         })
     })?;
 
@@ -384,7 +508,7 @@ pub fn restore_entry(conn: &Connection, id: &str) -> Result<bool, DbError> {
     };
 
     let lower_cat = raw_category.trim().to_lowercase();
-    let is_builtin = matches!(lower_cat.as_str(), "login" | "card" | "note" | "totp");
+    let is_builtin = is_builtin_category(&lower_cat);
     let target_category = if is_builtin {
         lower_cat
     } else {
@@ -431,6 +555,126 @@ fn purge_trash_before(conn: &Connection, cutoff: Option<i64>) -> Result<usize, D
         params![now, device_id, cutoff],
     )?;
     Ok(rows_affected)
+}
+
+/// Duplicates an active vault entry with a new UUID and "(Copy)" suffix, excluding password history.
+pub fn duplicate_entry(
+    conn: &Connection,
+    master_key: &[u8; 32],
+    id: &str,
+) -> Result<VaultEntry, DbError> {
+    let source = get_entry_by_id(conn, master_key, id)?
+        .ok_or_else(|| DbError::EntryNotFound(id.to_string()))?;
+
+    let now = current_unix_timestamp();
+    let mut copy_fields = Vec::with_capacity(source.fields.len());
+    for f in &source.fields {
+        copy_fields.push(CustomField {
+            id: generate_uuid_v4(),
+            label: f.label.clone(),
+            field_type: f.field_type,
+            value: f.value.clone(),
+        });
+    }
+
+    let duplicated = VaultEntry {
+        id: generate_uuid_v4(),
+        title: format!("{} (Copy)", source.title.trim()),
+        category: source.category.clone(),
+        is_favorite: false,
+        fields: copy_fields,
+        notes: source.notes.clone(),
+        password_history: Vec::new(),
+        password_updated_at: if has_non_empty_concealed(&source.fields) {
+            Some(now)
+        } else {
+            None
+        },
+        android_packages: source.android_packages.clone(),
+        categories: source.categories.clone(),
+        template: source.template.clone(),
+        created_at: now,
+        updated_at: now,
+    };
+
+    create_entry(conn, master_key, &duplicated)?;
+    Ok(duplicated)
+}
+
+/// Atomically moves multiple active entries to a target built-in or custom category.
+pub fn bulk_move_category(
+    conn: &Connection,
+    ids: &[String],
+    target_category: &str,
+) -> Result<usize, DbError> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+
+    let trimmed = target_category.trim();
+    let lower = trimmed.to_lowercase();
+    let resolved_category = if is_builtin_category(&lower) && lower != "totp" {
+        lower
+    } else {
+        let active_custom: Option<String> = conn
+            .query_row(
+                "SELECT name FROM categories WHERE deleted_at IS NULL AND LOWER(name) = LOWER(?1)",
+                params![trimmed],
+                |row| row.get(0),
+            )
+            .optional()?;
+        active_custom.ok_or_else(|| {
+            DbError::InvalidCategoryName(format!("Target category '{}' does not exist.", trimmed))
+        })?
+    };
+
+    let now = current_unix_timestamp();
+    let device_id = get_or_create_local_device_id(conn)?;
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let mut moved = 0usize;
+    for id in ids {
+        let affected = tx.execute(
+            "UPDATE entries
+             SET category = ?1, updated_at = ?2, revision = revision + 1, updated_by = ?3, sync_dirty = 1
+             WHERE id = ?4 AND deleted_at IS NULL AND purged_at IS NULL AND LOWER(category) != 'totp'",
+            params![resolved_category, now, device_id, id],
+        )?;
+        moved += affected;
+    }
+    tx.commit()?;
+    Ok(moved)
+}
+
+/// Atomically soft-deletes multiple active entries into Trash.
+pub fn bulk_soft_delete_entries(conn: &Connection, ids: &[String]) -> Result<usize, DbError> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let mut deleted = 0usize;
+    for id in ids {
+        if soft_delete_entry(&tx, id)? {
+            deleted += 1;
+        }
+    }
+    tx.commit()?;
+    Ok(deleted)
+}
+
+/// Atomically restores multiple trashed entries back to the active vault.
+pub fn bulk_restore_entries(conn: &Connection, ids: &[String]) -> Result<usize, DbError> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let mut restored = 0usize;
+    for id in ids {
+        if restore_entry(&tx, id)? {
+            restored += 1;
+        }
+    }
+    tx.commit()?;
+    Ok(restored)
 }
 
 /// Permanently scrubs all entries currently in Trash into purged sync tombstones.
@@ -523,6 +767,8 @@ pub fn search_entry_headers(
             is_favorite: is_fav == 1,
             updated_at: row.get(4)?,
             deleted_at: None,
+            categories: Vec::new(),
+            template: None,
         })
     })?;
 
@@ -534,7 +780,49 @@ pub fn search_entry_headers(
     Ok(headers)
 }
 
+/// Syncs many-to-many `payload.categories` across active entries when a custom category is renamed or deleted.
+pub fn sync_payload_categories_change(
+    conn: &Connection,
+    master_key: &[u8; 32],
+    old_name: &str,
+    new_name: Option<&str>,
+) -> Result<usize, DbError> {
+    let headers = list_entry_headers_with_meta(conn, master_key)?;
+    let old_lower = old_name.to_lowercase();
+    let mut updated_count = 0usize;
+    for h in headers {
+        if !h.categories.iter().any(|c| c.to_lowercase() == old_lower) {
+            continue;
+        }
+        if let Some(mut entry) = get_entry_by_id(conn, master_key, &h.id)? {
+            let mut next_cats: Vec<String> = entry
+                .categories
+                .iter()
+                .filter_map(|c| {
+                    if c.to_lowercase() == old_lower {
+                        new_name.map(String::from)
+                    } else {
+                        Some(c.clone())
+                    }
+                })
+                .collect();
+            if next_cats.is_empty() {
+                next_cats.push("note".to_string());
+            }
+            entry.category = next_cats[0].clone();
+            entry.categories = next_cats;
+            entry.updated_at = current_unix_timestamp();
+            update_entry(conn, master_key, &entry)?;
+            updated_count += 1;
+        }
+    }
+    Ok(updated_count)
+}
+
 fn payload_matches_query(payload: &VaultItemPayload, query_lower: &str) -> bool {
+    if payload.categories.iter().any(|c| c.to_lowercase().contains(query_lower)) {
+        return true;
+    }
     if let Some(ref note) = payload.notes {
         if note.to_lowercase().contains(query_lower) {
             return true;
@@ -819,13 +1107,15 @@ pub fn search_entry_headers_deep(
             }
         }
 
-        let header = VaultEntryHeader {
+        let mut header = VaultEntryHeader {
             id,
             title,
             category: entry_category,
             is_favorite: is_fav == 1,
             updated_at,
             deleted_at: None,
+            categories: Vec::new(),
+            template: None,
         };
 
         if header.title.to_lowercase().contains(&query_lower) {
@@ -835,8 +1125,13 @@ pub fn search_entry_headers_deep(
 
         // Decrypt and inspect only this single entry's payload; Zeroizing & ZeroizeOnDrop clear RAM at scope end.
         let decrypted_bytes = cipher::decrypt(master_key, &encrypted_data)?;
-        let payload: VaultItemPayload = serde_json::from_slice(&decrypted_bytes)?;
+        let mut payload: VaultItemPayload = serde_json::from_slice(&decrypted_bytes)?;
         if payload_matches_query(&payload, &query_lower) {
+            header.categories = sanitize_entry_categories(&header.category, &payload.categories);
+            header.template = payload
+                .template
+                .take()
+                .or_else(|| normalize_optional_template(None, &header.category));
             headers.push(header);
         }
     }

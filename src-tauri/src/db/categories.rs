@@ -11,7 +11,19 @@ use crate::util::{unix_now_secs as current_unix_timestamp, uuid_v4};
 use super::error::DbError;
 
 pub const MAX_CATEGORY_NAME_LEN: usize = 32;
-const RESERVED_CATEGORIES: &[&str] = &["all", "favorites", "login", "card", "note", "totp", "trash"];
+const RESERVED_CATEGORIES: &[&str] = &[
+    "all",
+    "favorites",
+    "login",
+    "card",
+    "note",
+    "identity",
+    "wifi",
+    "ssh_key",
+    "bank",
+    "totp",
+    "trash",
+];
 
 /// Sanitizes and enforces whitelist + reserved-name checks for custom categories.
 pub fn validate_category_name(raw: &str) -> Result<(String, String), DbError> {

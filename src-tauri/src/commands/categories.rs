@@ -38,11 +38,21 @@ pub async fn create_category(
     exec_create_category(&state, name).await
 }
 
-/// Deletes a custom category and reassigns its entries to 'note'.
+/// Deletes a custom category and removes it from all entries' category lists.
 pub async fn exec_delete_category(state: &AppState, id: String) -> Result<bool, CommandError> {
-    let _key = state.get_active_session_key()?;
+    let key = state.get_active_session_key()?;
     let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
-    Ok(db::delete_category(&conn, &id)?)
+    let existing_name = db::list_categories(&conn)?
+        .into_iter()
+        .find(|c| c.id == id)
+        .map(|c| c.name);
+    let deleted = db::delete_category(&conn, &id)?;
+    if deleted {
+        if let Some(old_name) = existing_name {
+            let _ = db::sync_payload_categories_change(&conn, &key, &old_name, None);
+        }
+    }
+    Ok(deleted)
 }
 
 #[tauri::command]
@@ -56,9 +66,17 @@ pub async fn exec_rename_category(
     id: String,
     name: String,
 ) -> Result<CustomCategory, CommandError> {
-    let _key = state.get_active_session_key()?;
+    let key = state.get_active_session_key()?;
     let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
-    Ok(db::rename_category(&conn, &id, &name)?)
+    let existing_name = db::list_categories(&conn)?
+        .into_iter()
+        .find(|c| c.id == id)
+        .map(|c| c.name);
+    let renamed = db::rename_category(&conn, &id, &name)?;
+    if let Some(old_name) = existing_name {
+        let _ = db::sync_payload_categories_change(&conn, &key, &old_name, Some(&renamed.name));
+    }
+    Ok(renamed)
 }
 
 #[tauri::command]
