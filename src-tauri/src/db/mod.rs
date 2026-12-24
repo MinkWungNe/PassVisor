@@ -4,6 +4,7 @@
 //              schema migration, dynamic card CRUD, verification, and tests.
 // ============================================================================
 
+pub mod attachments;
 pub mod backup;
 pub mod categories;
 pub mod entries;
@@ -16,20 +17,30 @@ pub mod settings;
 pub mod sync;
 pub mod vault;
 
+pub use attachments::{
+    add_entry_attachment, attachment_aad, delete_entry_attachment, get_entry_attachment_bytes,
+    infer_mime_type, list_all_attachments, list_dirty_attachments, list_entry_attachments,
+    mark_synced_attachment_revisions, sanitize_attachment_filename, AttachmentMeta,
+    RawAttachmentRow, MAX_ATTACHMENTS_PER_ENTRY, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_FILENAME_LEN,
+};
 pub use backup::{
-    apply_vault_import, collect_vault_backup_payload, open_backup_envelope,
-    parse_backup_envelope, preview_entries_against_vault, seal_backup_payload, BackupEnvelope,
-    BackupPreview, ConflictMode, ImportResult, VaultBackupPayload,
+    apply_vault_import, apply_vault_import_with_attachments, collect_vault_backup_payload,
+    open_backup_envelope, parse_backup_envelope, preview_entries_against_vault,
+    seal_backup_payload, seal_encrypted_json_payload, serialize_vault_plaintext_csv,
+    BackupAttachment, BackupEnvelope, BackupPreview, ConflictMode, ExportFormat, ImportResult,
+    VaultBackupPayload,
 };
 pub use categories::{
     create_category, delete_category, list_categories, rename_category, validate_category_name,
     MAX_CATEGORY_NAME_LEN,
 };
 pub use entries::{
-    auto_purge_expired_trash, create_entry, empty_trash, get_entry_by_id,
-    link_totp_to_entry, list_entry_headers, list_totp_summaries, list_trashed_entries, purge_entry,
-    restore_entry, search_entry_headers, search_entry_headers_deep, soft_delete_entry,
-    toggle_favorite, update_entry, TotpItemSummary, MAX_PASSWORD_HISTORY_ITEMS,
+    auto_purge_expired_trash, bulk_move_category, bulk_restore_entries, bulk_soft_delete_entries,
+    create_entry, duplicate_entry, empty_trash, get_entry_by_id, link_totp_to_entry,
+    list_entry_headers, list_entry_headers_with_meta, list_totp_summaries, list_trashed_entries,
+    purge_entry, restore_entry, sanitize_entry_categories, search_entry_headers,
+    search_entry_headers_deep, soft_delete_entry, sync_payload_categories_change, toggle_favorite,
+    update_entry, TotpItemSummary, MAX_CATEGORIES_PER_ENTRY, MAX_PASSWORD_HISTORY_ITEMS,
     TRASH_RETENTION_SECS,
 };
 pub use error::DbError;
@@ -39,9 +50,10 @@ pub use health::{
     STALE_PASSWORD_THRESHOLD_SECS,
 };
 pub use importers::{
-    parse_bitwarden_csv, parse_bitwarden_json, parse_chrome_csv, parse_firefox_csv,
-    parse_onepassword_csv, parse_third_party_import, ParsedImportBatch, ThirdPartyFormat,
-    ThirdPartyPreview,
+    parse_apple_csv, parse_bitwarden_csv, parse_bitwarden_json, parse_chrome_csv,
+    parse_firefox_csv, parse_google_csv, parse_keepass_xml, parse_onepassword_1pux,
+    parse_onepassword_csv, parse_third_party_import, parse_third_party_import_bytes,
+    ParsedImportBatch, ThirdPartyFormat, ThirdPartyPreview,
 };
 pub use key_slots::{
     delete_key_slot_by_type, get_valid_key_slot, has_valid_key_slot,
@@ -195,6 +207,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         create_entry(&conn, &master_key, &entry).expect("Create entry failed");
@@ -264,6 +278,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         create_entry(&conn, &master_key, &card_entry).unwrap();
@@ -298,6 +314,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         create_entry(&conn, &master_key, &entry).unwrap();
@@ -331,6 +349,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         create_entry(&conn, &master_key, &entry).unwrap();
@@ -358,6 +378,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
         let newer_entry = VaultEntry {
             id: "fav-02".to_string(),
@@ -371,6 +393,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         create_entry(&conn, &master_key, &older_entry).unwrap();
@@ -418,6 +442,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         let item2 = VaultEntry {
@@ -437,6 +463,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         create_entry(&conn, &master_key, &item1).unwrap();
@@ -480,6 +508,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         create_entry(&conn, &master_key, &entry).unwrap();
@@ -519,6 +549,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         let entry2 = VaultEntry {
@@ -533,6 +565,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         create_entry(&conn, &master_key, &entry1).unwrap();
@@ -573,6 +607,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         let entry2 = VaultEntry {
@@ -587,6 +623,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         let entry3 = VaultEntry {
@@ -601,6 +639,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         create_entry(&conn, &master_key, &entry1).unwrap();
@@ -640,6 +680,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
         let entry2 = VaultEntry {
             id: "esc-2".to_string(),
@@ -653,6 +695,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         create_entry(&conn, &master_key, &entry1).unwrap();
@@ -716,6 +760,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
         create_entry(&conn, &master_key, &entry).unwrap();
 
@@ -769,6 +815,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
         create_entry(&conn, &master_key, &entry).unwrap();
 
@@ -796,6 +844,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
         let entry_other_cat = VaultEntry {
             id: "skip-cat".to_string(),
@@ -809,6 +859,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
         let entry_body_match = VaultEntry {
             id: "decrypt-hit".to_string(),
@@ -822,6 +874,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
 
         create_entry(&conn, &master_key, &entry_title_match).unwrap();
@@ -891,6 +945,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
         let entry2 = VaultEntry {
             id: "rot-2".to_string(),
@@ -904,6 +960,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
         create_entry(&conn, &old_key, &entry1).unwrap();
         create_entry(&conn, &old_key, &entry2).unwrap();
@@ -963,6 +1021,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
         let entry2 = VaultEntry {
             id: "rb-2".to_string(),
@@ -976,6 +1036,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
         create_entry(&conn, &old_key, &entry1).unwrap();
         create_entry(&conn, &old_key, &entry2).unwrap();
@@ -1032,6 +1094,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
             },
         )
         .unwrap();
@@ -1215,6 +1279,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
             },
         )
         .unwrap();
@@ -1270,6 +1336,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
             },
         )
         .unwrap();
@@ -1294,6 +1362,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
             },
         )
         .unwrap();
@@ -1318,6 +1388,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
             },
         )
         .unwrap();
@@ -1377,6 +1449,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
         };
         create_entry(&conn, &key, &solo_renamed).unwrap();
         let with_override = list_totp_summaries(&conn, &key).unwrap();
@@ -1432,6 +1506,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
                 created_at: 1000,
                 updated_at: 1000,
             },
@@ -1450,6 +1526,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
                 created_at: 1000,
                 updated_at: 1000,
             },
@@ -1504,6 +1582,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
             },
         )
         .unwrap();
@@ -1578,6 +1658,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
                 created_at: 1000,
                 updated_at: 1000,
             },
@@ -1596,6 +1678,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
                 created_at: 1000,
                 updated_at: 1000,
             },
@@ -1665,6 +1749,8 @@ mod tests {
                 password_history: vec![hist_item.clone()],
                 password_updated_at: Some(1775000000),
                 android_packages: vec!["com.github.android".to_string()],
+                categories: vec![],
+            template: None,
                 created_at: 1000,
                 updated_at: 2000,
             },
@@ -1713,6 +1799,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
                 created_at: 1000,
                 updated_at: 1000,
             },
@@ -1755,6 +1843,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
                 created_at: 1000,
                 updated_at: 1000,
             },
@@ -1816,6 +1906,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: None,
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
             created_at: 1000,
             updated_at: 1000,
         };
@@ -1885,6 +1977,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: Some(old_ts),
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
                 created_at: old_ts,
                 updated_at: now, // Even though title/notes updated recently, password_updated_at is stale!
             },
@@ -1918,6 +2012,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: Some(now),
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
                 created_at: now,
                 updated_at: now,
             },
@@ -1943,6 +2039,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
                 created_at: now,
                 updated_at: now,
             },
@@ -1968,6 +2066,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
                 created_at: now,
                 updated_at: now,
             },
@@ -1993,6 +2093,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
                 created_at: now,
                 updated_at: now,
             },
@@ -2044,6 +2146,8 @@ mod tests {
                     password_history: Vec::new(),
                     password_updated_at: None,
                     android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: None,
                     created_at: 1000,
                     updated_at: 1000,
                 },
@@ -2185,6 +2289,8 @@ mod tests {
             password_history: vec![],
             password_updated_at: None,
             android_packages: vec![],
+            categories: vec![],
+            template: None,
         };
         create_entry(&conn, &new_key, &entry).unwrap();
         assert_eq!(count_pending_changes(&conn).unwrap(), 1);
@@ -2220,6 +2326,8 @@ mod tests {
             password_history: vec![],
             password_updated_at: None,
             android_packages: vec![],
+            categories: vec![],
+            template: None,
             created_at: 1000,
             updated_at: 1000,
         };
@@ -2267,6 +2375,255 @@ mod tests {
         assert_eq!(op.categories[0].name, "DevOps");
         assert!(op.entries[0].fields.iter().any(|f| f.field_type == FieldType::Totp));
         assert_eq!(op.entries[1].category, "note");
+    }
+
+    #[test]
+    fn test_v070_tags_duplicate_and_bulk_actions() {
+        let conn = setup_test_db();
+        let key = [0x61u8; 32];
+        let salt = kdf::generate_salt();
+        initialize_vault(&conn, &key, &salt, &KdfParams::default()).unwrap();
+
+        let e1 = VaultEntry {
+            id: "v070-1".to_string(),
+            title: "Production SSH".to_string(),
+            category: "ssh_key".to_string(),
+            is_favorite: true,
+            fields: vec![CustomField {
+                id: "f1".to_string(),
+                label: "Private Key".to_string(),
+                field_type: FieldType::Concealed,
+                value: "ssh-ed25519-secret-key".to_string(),
+            }],
+            notes: Some("Primary prod server".to_string()),
+            password_history: vec![PasswordHistoryItem {
+                field_label: "Private Key".to_string(),
+                value: "old-key".to_string(),
+                changed_at: 1000,
+            }],
+            password_updated_at: Some(2000),
+            android_packages: vec![],
+            categories: vec!["note".to_string(), "Work".to_string(), "work".to_string(), "DevOps".to_string()],
+            template: Some("ssh_key".to_string()),
+            created_at: 1000,
+            updated_at: 2000,
+        };
+        create_entry(&conn, &key, &e1).unwrap();
+
+        let loaded = get_entry_by_id(&conn, &key, "v070-1").unwrap().unwrap();
+        assert_eq!(loaded.categories, vec!["ssh_key".to_string(), "note".to_string(), "Work".to_string(), "DevOps".to_string()]);
+
+        let headers = list_entry_headers_with_meta(&conn, &key).unwrap();
+        assert_eq!(headers.len(), 1);
+        assert_eq!(headers[0].categories, vec!["ssh_key".to_string(), "note".to_string(), "Work".to_string(), "DevOps".to_string()]);
+
+        // Deep search matches categories
+        let cat_hits = search_entry_headers_deep(&conn, &key, "devops", None).unwrap();
+        assert_eq!(cat_hits.len(), 1);
+        assert_eq!(cat_hits[0].id, "v070-1");
+
+        // Duplicate creates new UUID, Copy title, copies categories & template, strips password_history
+        let dup = duplicate_entry(&conn, &key, "v070-1").unwrap();
+        assert_ne!(dup.id, "v070-1");
+        assert_eq!(dup.title, "Production SSH (Copy)");
+        assert_eq!(dup.categories, loaded.categories);
+        assert_eq!(dup.template.as_deref(), Some("ssh_key"));
+        assert!(dup.password_history.is_empty());
+
+        // Moving a login card into a custom folder preserves template="login" and Vault Health still audits it
+        let work_cat = create_category(&conn, "Work").unwrap();
+        let moved = bulk_move_category(&conn, &["v070-1".to_string(), dup.id.clone()], &work_cat.name).unwrap();
+        assert_eq!(moved, 2);
+        let moved_entry = get_entry_by_id(&conn, &key, "v070-1").unwrap().unwrap();
+        assert_eq!(moved_entry.category, "Work");
+        assert_eq!(moved_entry.template.as_deref(), Some("ssh_key"));
+
+        let deleted = bulk_soft_delete_entries(&conn, &["v070-1".to_string(), dup.id.clone()]).unwrap();
+        assert_eq!(deleted, 2);
+        assert!(list_entry_headers(&conn).unwrap().is_empty());
+
+        let restored = bulk_restore_entries(&conn, &["v070-1".to_string(), dup.id.clone()]).unwrap();
+        assert_eq!(restored, 2);
+        assert_eq!(list_entry_headers(&conn).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn test_v070_date_field_and_expiration_health() {
+        let conn = setup_test_db();
+        let key = [0x62u8; 32];
+        let salt = kdf::generate_salt();
+        initialize_vault(&conn, &key, &salt, &KdfParams::default()).unwrap();
+
+        let now = crate::util::unix_now_secs();
+        // Format a date 10 days in the future using simple UTC conversion via health::parse_expiry_timestamp check
+        let expired_entry = VaultEntry {
+            id: "exp-1".to_string(),
+            title: "Old Passport".to_string(),
+            category: "identity".to_string(),
+            is_favorite: false,
+            fields: vec![
+                CustomField {
+                    id: "d1".to_string(),
+                    label: "Expiration Date".to_string(),
+                    field_type: FieldType::Date,
+                    value: "2020-01-15".to_string(),
+                },
+                CustomField {
+                    id: "d2".to_string(),
+                    label: "Birth Date".to_string(),
+                    field_type: FieldType::Date,
+                    value: "1990-05-01".to_string(),
+                },
+            ],
+            notes: None,
+            password_history: vec![],
+            password_updated_at: None,
+            android_packages: vec![],
+            categories: vec![],
+            template: None,
+            created_at: now,
+            updated_at: now,
+        };
+        create_entry(&conn, &key, &expired_entry).unwrap();
+
+        let report = analyze_vault_health(&conn, &key).unwrap();
+        assert_eq!(report.expired.len(), 1);
+        assert_eq!(report.expired[0].entry_id, "exp-1");
+        assert_eq!(report.expired[0].field_label.as_deref(), Some("Expiration Date"));
+        assert!(report.score < 100);
+        // Birth Date must NOT trigger expired alert
+        assert!(health::parse_expiry_timestamp("2028-02-29", false).is_some());
+        assert!(health::parse_expiry_timestamp("2027-02-29", false).is_none());
+        assert!(health::parse_expiry_timestamp("12/29", true).is_some());
+    }
+
+    #[test]
+    fn test_v070_encrypted_attachments_crud_backup_and_rotation() {
+        let conn = setup_test_db();
+        let key = [0x63u8; 32];
+        let salt = kdf::generate_salt();
+        initialize_vault(&conn, &key, &salt, &KdfParams::default()).unwrap();
+
+        let entry = VaultEntry {
+            id: "att-entry-1".to_string(),
+            title: "SSH Server".to_string(),
+            category: "ssh_key".to_string(),
+            is_favorite: false,
+            fields: vec![],
+            notes: None,
+            password_history: vec![],
+            password_updated_at: None,
+            android_packages: vec![],
+            categories: vec![],
+            template: None,
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        create_entry(&conn, &key, &entry).unwrap();
+
+        let secret_file = b"-----BEGIN OPENSSH PRIVATE KEY-----\nSECRET\n-----END OPENSSH PRIVATE KEY-----";
+        let meta = add_entry_attachment(&conn, &key, "att-entry-1", "id_ed25519.pem", None, secret_file).unwrap();
+        assert_eq!(meta.filename, "id_ed25519.pem");
+        assert_eq!(meta.size_bytes, secret_file.len());
+        assert_eq!(list_entry_attachments(&conn, "att-entry-1").unwrap().len(), 1);
+
+        let (_m, decrypted) = get_entry_attachment_bytes(&conn, &key, &meta.id).unwrap().unwrap();
+        assert_eq!(&*decrypted, secret_file);
+
+        // Rotate master key and verify attachment survives re-encryption
+        let new_key = [0x64u8; 32];
+        let new_salt = kdf::generate_salt();
+        rotate_master_key(&conn, &key, &new_key, &new_salt, &KdfParams::default()).unwrap();
+        let (_m2, decrypted2) = get_entry_attachment_bytes(&conn, &new_key, &meta.id).unwrap().unwrap();
+        assert_eq!(&*decrypted2, secret_file);
+
+        // Backup & restore into fresh DB preserves attachments
+        let (payload, b_salt, b_params) = collect_vault_backup_payload(&conn, &new_key).unwrap();
+        assert_eq!(payload.attachments.len(), 1);
+        let sealed = seal_backup_payload(&payload, &new_key, b_salt, b_params).unwrap();
+        let env = parse_backup_envelope(&sealed).unwrap();
+        let opened = open_backup_envelope(&env, None, &new_key).unwrap();
+
+        let conn2 = setup_test_db();
+        initialize_vault(&conn2, &new_key, &new_salt, &KdfParams::default()).unwrap();
+        apply_vault_import_with_attachments(
+            &conn2,
+            &new_key,
+            &opened.categories,
+            &opened.entries,
+            &opened.attachments,
+            ConflictMode::Skip,
+        )
+        .unwrap();
+        let restored_atts = list_entry_attachments(&conn2, "att-entry-1").unwrap();
+        assert_eq!(restored_atts.len(), 1);
+        assert_eq!(restored_atts[0].filename, "id_ed25519.pem");
+
+        // Delete attachment creates tombstone
+        assert!(delete_entry_attachment(&conn, &meta.id).unwrap());
+        assert!(list_entry_attachments(&conn, "att-entry-1").unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_v070_importers_keepass_xml_1pux_google_apple_and_exports() {
+        let kp_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+            <KeePassFile><Root><Group><Name>Root</Name>
+                <Group><Name>Servers</Name>
+                    <Entry>
+                        <String><Key>Title</Key><Value>Prod &amp; Staging</Value></String>
+                        <String><Key>UserName</Key><Value>root</Value></String>
+                        <String><Key>Password</Key><Value Protected="True">KpSecret!9</Value></String>
+                        <String><Key>URL</Key><Value>https://prod.example.com</Value></String>
+                        <Tags>infra,prod</Tags>
+                    </Entry>
+                </Group>
+            </Group></Root></KeePassFile>"#;
+        let kp = parse_keepass_xml(kp_xml).unwrap();
+        assert_eq!(kp.entries.len(), 1);
+        assert_eq!(kp.entries[0].title, "Prod & Staging");
+        assert_eq!(kp.entries[0].category, "servers");
+        assert_eq!(kp.categories[0].name, "Servers");
+
+        let apple_csv = "Title,URL,Username,Password,Notes,OTPAuth\n\
+                         iCloud,https://icloud.com,me@icloud.com,AppPass!1,Apple note,otpauth://totp/Apple:me?secret=JBSWY3DPEHPK3PXP\n";
+        let ap = parse_apple_csv(apple_csv).unwrap();
+        assert_eq!(ap.entries.len(), 1);
+        assert!(ap.entries[0].fields.iter().any(|f| f.field_type == FieldType::Totp));
+
+        let google_csv = "name,url,username,password,note\nGmail,https://mail.google.com,user@gmail.com,GPass!2,Mail\n";
+        let gg = parse_google_csv(google_csv).unwrap();
+        assert_eq!(gg.entries.len(), 1);
+
+        let onepux_json = r#"{"accounts":[{"vaults":[{"attrs":{"name":"Work"},"items":[{
+            "categoryUuid":"001","favIndex":1,"state":"active",
+            "overview":{"title":"Linear","url":"https://linear.app","tags":["team"]},
+            "details":{"loginFields":[
+                {"designation":"username","value":"dev@co.io"},
+                {"designation":"password","value":"LinPass!3"}
+            ],"notesPlain":"Work tracker","sections":[]}
+        }]}]}]}"#;
+        let op = parse_onepassword_1pux(onepux_json.as_bytes()).unwrap();
+        assert_eq!(op.entries.len(), 1);
+        assert_eq!(op.entries[0].title, "Linear");
+        assert!(op.entries[0].is_favorite);
+
+        // Encrypted JSON envelope & Plaintext CSV export
+        let csv_bytes = serialize_vault_plaintext_csv(&op.entries).unwrap();
+        let csv_str = std::str::from_utf8(&csv_bytes).unwrap();
+        assert!(csv_str.contains("Linear") && csv_str.contains("LinPass!3"));
+
+        let key = [0x65u8; 32];
+        let payload = VaultBackupPayload {
+            exported_at: 1000,
+            categories: vec![],
+            entries: op.entries,
+            attachments: vec![],
+        };
+        let enc_json = seal_encrypted_json_payload(&payload, &key, [0x11u8; 16], KdfParams::default()).unwrap();
+        let env = parse_backup_envelope(&enc_json).unwrap();
+        assert_eq!(env.format, "passvisor-encrypted-json");
+        let reopened = open_backup_envelope(&env, None, &key).unwrap();
+        assert_eq!(reopened.entries.len(), 1);
     }
 }
 

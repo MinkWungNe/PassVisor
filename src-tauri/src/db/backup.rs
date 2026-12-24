@@ -23,7 +23,16 @@ use super::settings::get_or_create_local_device_id;
 use super::vault::{get_vault_kdf_params, get_vault_salt};
 
 pub const BACKUP_FORMAT_ID: &str = "passvisor-backup";
+pub const ENCRYPTED_JSON_FORMAT_ID: &str = "passvisor-encrypted-json";
 pub const BACKUP_FORMAT_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFormat {
+    PvBackup,
+    EncryptedJson,
+    PlaintextCsv,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,11 +54,32 @@ pub struct BackupEnvelope {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct BackupAttachment {
+    #[zeroize(skip)]
+    pub id: String,
+    #[zeroize(skip)]
+    pub entry_id: String,
+    #[zeroize(skip)]
+    pub filename: String,
+    #[zeroize(skip)]
+    pub mime_type: String,
+    #[zeroize(skip)]
+    pub size_bytes: usize,
+    pub data_b64: String,
+    #[zeroize(skip)]
+    pub created_at: i64,
+    #[zeroize(skip)]
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct VaultBackupPayload {
     pub exported_at: i64,
     #[zeroize(skip)]
     pub categories: Vec<CustomCategory>,
     pub entries: Vec<VaultEntry>,
+    #[serde(default)]
+    pub attachments: Vec<BackupAttachment>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -85,8 +115,25 @@ pub fn collect_vault_backup_payload(
     let headers = list_entry_headers(conn)?;
 
     let mut entries = Vec::with_capacity(headers.len());
+    let mut attachments = Vec::new();
     for header in headers {
         if let Some(entry) = get_entry_by_id(conn, master_key, &header.id)? {
+            for meta in super::attachments::list_entry_attachments(conn, &entry.id)? {
+                if let Some((m, bytes)) =
+                    super::attachments::get_entry_attachment_bytes(conn, master_key, &meta.id)?
+                {
+                    attachments.push(BackupAttachment {
+                        id: m.id,
+                        entry_id: m.entry_id,
+                        filename: m.filename,
+                        mime_type: m.mime_type,
+                        size_bytes: m.size_bytes,
+                        data_b64: crate::sync::encoding::base64_encode(&bytes),
+                        created_at: m.created_at,
+                        updated_at: m.updated_at,
+                    });
+                }
+            }
             entries.push(entry);
         }
     }
@@ -96,6 +143,7 @@ pub fn collect_vault_backup_payload(
             exported_at: current_unix_timestamp(),
             categories,
             entries,
+            attachments,
         },
         salt,
         params,
@@ -109,11 +157,31 @@ pub fn seal_backup_payload(
     salt: [u8; 16],
     params: KdfParams,
 ) -> Result<Vec<u8>, DbError> {
-    let plaintext = Zeroizing::new(serde_json::to_vec(payload)?);
+    seal_envelope_with_format(BACKUP_FORMAT_ID, payload, backup_key, salt, params)
+}
+
+/// Encrypts a VaultBackupPayload into an Encrypted JSON envelope (`passvisor-encrypted-json` v1).
+pub fn seal_encrypted_json_payload(
+    payload: &VaultBackupPayload,
+    backup_key: &[u8; 32],
+    salt: [u8; 16],
+    params: KdfParams,
+) -> Result<Vec<u8>, DbError> {
+    seal_envelope_with_format(ENCRYPTED_JSON_FORMAT_ID, payload, backup_key, salt, params)
+}
+
+fn seal_envelope_with_format(
+    format_id: &str,
+    payload: &VaultBackupPayload,
+    backup_key: &[u8; 32],
+    salt: [u8; 16],
+    params: KdfParams,
+) -> Result<Vec<u8>, DbError> {
+    let plaintext = Zeroizing::new(serde_json::to_vec_pretty(payload)?);
     let ciphertext = cipher::encrypt(backup_key, &plaintext)?;
 
     let envelope = BackupEnvelope {
-        format: BACKUP_FORMAT_ID.to_string(),
+        format: format_id.to_string(),
         version: BACKUP_FORMAT_VERSION,
         kdf_memory_kib: params.memory_kib,
         kdf_iterations: params.iterations,
@@ -125,10 +193,73 @@ pub fn seal_backup_payload(
     Ok(serde_json::to_vec_pretty(&envelope)?)
 }
 
+/// Serializes vault entries into a plaintext CSV byte vector (caller must verify Master Password first).
+pub fn serialize_vault_plaintext_csv(entries: &[VaultEntry]) -> Result<Zeroizing<Vec<u8>>, DbError> {
+    let mut wtr = csv::Writer::from_writer(Vec::new());
+    wtr.write_record([
+        "title",
+        "category",
+        "is_favorite",
+        "categories",
+        "username",
+        "password",
+        "url",
+        "totp",
+        "notes",
+        "extra_fields",
+    ])
+    .map_err(|e| DbError::InvalidOperation(format!("CSV header error: {}", e)))?;
+
+    for entry in entries {
+        if entry.category.eq_ignore_ascii_case("totp") {
+            continue;
+        }
+        let mut username = String::new();
+        let mut password = String::new();
+        let mut url = String::new();
+        let mut totp = String::new();
+        let mut extras = Vec::new();
+
+        for f in &entry.fields {
+            if f.value.is_empty() {
+                continue;
+            }
+            match f.field_type {
+                crate::models::FieldType::Text if username.is_empty() => username = f.value.clone(),
+                crate::models::FieldType::Concealed if password.is_empty() => password = f.value.clone(),
+                crate::models::FieldType::Url if url.is_empty() => url = f.value.clone(),
+                crate::models::FieldType::Totp if totp.is_empty() => totp = f.value.clone(),
+                _ => extras.push(format!("{}: {}", f.label, f.value)),
+            }
+        }
+
+        wtr.write_record([
+            entry.title.as_str(),
+            entry.category.as_str(),
+            if entry.is_favorite { "true" } else { "false" },
+            &entry.categories.join(", "),
+            username.as_str(),
+            password.as_str(),
+            url.as_str(),
+            totp.as_str(),
+            entry.notes.as_deref().unwrap_or(""),
+            &extras.join(" | "),
+        ])
+        .map_err(|e| DbError::InvalidOperation(format!("CSV row error: {}", e)))?;
+    }
+
+    let bytes = wtr
+        .into_inner()
+        .map_err(|e| DbError::InvalidOperation(format!("CSV finalize error: {}", e)))?;
+    Ok(Zeroizing::new(bytes))
+}
+
 /// Parses and validates `.pvbackup` envelope headers & KDF cost bounds before key derivation.
 pub fn parse_backup_envelope(raw: &[u8]) -> Result<BackupEnvelope, DbError> {
     let envelope: BackupEnvelope = serde_json::from_slice(raw)?;
-    if envelope.format != BACKUP_FORMAT_ID || envelope.version != BACKUP_FORMAT_VERSION {
+    if (envelope.format != BACKUP_FORMAT_ID && envelope.format != ENCRYPTED_JSON_FORMAT_ID)
+        || envelope.version != BACKUP_FORMAT_VERSION
+    {
         return Err(DbError::InvalidBackupFormat(format!(
             "Unsupported backup format '{}' v{}.",
             envelope.format, envelope.version
@@ -213,9 +344,23 @@ pub fn apply_vault_import(
     entries: &[VaultEntry],
     conflict_mode: ConflictMode,
 ) -> Result<ImportResult, DbError> {
+    apply_vault_import_with_attachments(conn, master_key, categories, entries, &[], conflict_mode)
+}
+
+/// Atomically imports categories, entries, and optional decrypted attachments inside one transaction.
+pub fn apply_vault_import_with_attachments(
+    conn: &Connection,
+    master_key: &[u8; 32],
+    categories: &[CustomCategory],
+    entries: &[VaultEntry],
+    attachments: &[BackupAttachment],
+    conflict_mode: ConflictMode,
+) -> Result<ImportResult, DbError> {
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
 
-    let mut valid_categories: HashMap<String, String> = ["login", "card", "note", "totp"]
+    let mut valid_categories: HashMap<String, String> = [
+        "login", "card", "note", "identity", "wifi", "ssh_key", "bank", "totp",
+    ]
         .iter()
         .map(|s| ((*s).to_string(), (*s).to_string()))
         .collect();
@@ -271,8 +416,10 @@ pub fn apply_vault_import(
     let mut imported = 0usize;
     let mut overwritten = 0usize;
     let mut skipped = 0usize;
+    let mut old_to_new_entry_id: HashMap<String, String> = HashMap::new();
 
     for raw_entry in entries {
+        let orig_entry_id = raw_entry.id.clone();
         let mut entry = raw_entry.clone();
         if entry.title.trim().is_empty() {
             entry.title = "Untitled".to_string();
@@ -305,6 +452,9 @@ pub fn apply_vault_import(
                 ConflictMode::Overwrite => {
                     entry.id = existing_id;
                     update_entry(&tx, master_key, &entry)?;
+                    if !orig_entry_id.is_empty() {
+                        old_to_new_entry_id.insert(orig_entry_id, entry.id.clone());
+                    }
                     overwritten += 1;
                 }
                 ConflictMode::KeepBoth => {
@@ -313,6 +463,9 @@ pub fn apply_vault_import(
                     }
                     create_entry(&tx, master_key, &entry)?;
                     all_id_map.insert(entry.id.clone());
+                    if !orig_entry_id.is_empty() {
+                        old_to_new_entry_id.insert(orig_entry_id, entry.id.clone());
+                    }
                     imported += 1;
                 }
             },
@@ -323,8 +476,28 @@ pub fn apply_vault_import(
                 create_entry(&tx, master_key, &entry)?;
                 all_id_map.insert(entry.id.clone());
                 key_to_id.insert(norm_key, entry.id.clone());
+                if !orig_entry_id.is_empty() {
+                    old_to_new_entry_id.insert(orig_entry_id, entry.id.clone());
+                }
                 imported += 1;
             }
+        }
+    }
+
+    for att in attachments {
+        let Some(target_entry_id) = old_to_new_entry_id.get(&att.entry_id) else {
+            continue;
+        };
+        if let Ok(raw_bytes) = crate::sync::encoding::base64_decode(&att.data_b64) {
+            let raw_bytes = Zeroizing::new(raw_bytes);
+            let _ = super::attachments::add_entry_attachment(
+                &tx,
+                master_key,
+                target_entry_id,
+                &att.filename,
+                Some(&att.mime_type),
+                &raw_bytes,
+            );
         }
     }
 

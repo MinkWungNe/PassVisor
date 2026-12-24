@@ -14,7 +14,8 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{kdf, KdfParams};
 use crate::db::{
-    self, BackupPreview, ConflictMode, ImportResult, ThirdPartyFormat, ThirdPartyPreview,
+    self, BackupPreview, ConflictMode, ExportFormat, ImportResult, ThirdPartyFormat,
+    ThirdPartyPreview,
 };
 use super::error::CommandError;
 use super::state::AppState;
@@ -110,6 +111,99 @@ pub async fn exec_export_vault_backup_bytes(
     .map_err(|e| CommandError::InternalError(e.to_string()))?
 }
 
+/// Exports the vault in `.pvbackup`, Encrypted JSON, or Plaintext CSV after verifying Master Password.
+pub async fn exec_export_vault_with_reauth_bytes(
+    state: &AppState,
+    format: ExportFormat,
+    master_password: Zeroizing<String>,
+    backup_password: Option<Zeroizing<String>>,
+) -> Result<Zeroizing<Vec<u8>>, CommandError> {
+    if master_password.is_empty() {
+        return Err(CommandError::InvalidMasterPassword);
+    }
+    if let Some(ref pwd) = backup_password {
+        if pwd.len() < 4 {
+            return Err(CommandError::InvalidInput(
+                "Backup password must be at least 4 characters.".to_string(),
+            ));
+        }
+    }
+
+    let _kdf_guard = state.acquire_kdf_guard()?;
+    let active_key = state.get_active_session_key()?;
+    let db = Arc::clone(&state.db);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        // Step 1. Re-verify current Master Password against vault_meta salt + verifier
+        let (vault_salt, vault_params) = {
+            let conn = db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+            (db::get_vault_salt(&conn)?, db::get_vault_kdf_params(&conn)?)
+        };
+        let candidate_key = kdf::derive_key_with_params(master_password, &vault_salt, &vault_params)?;
+        {
+            let conn = db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+            if !db::verify_master_key(&conn, &candidate_key)? {
+                return Err(CommandError::InvalidMasterPassword);
+            }
+        }
+
+        // Step 2. Collect decrypted vault payload
+        let (payload, salt, params) = {
+            let conn = db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+            db::collect_vault_backup_payload(&conn, &active_key)?
+        };
+
+        // Step 3. Serialize in requested format
+        match format {
+            ExportFormat::PlaintextCsv => Ok(db::serialize_vault_plaintext_csv(&payload.entries)?),
+            ExportFormat::PvBackup | ExportFormat::EncryptedJson => {
+                let (key_to_use, use_salt, use_params) = if let Some(pwd) = backup_password {
+                    let fresh_salt = kdf::generate_salt();
+                    let fresh_params = KdfParams::default();
+                    let derived = kdf::derive_key_with_params(pwd, &fresh_salt, &fresh_params)?;
+                    (derived, fresh_salt, fresh_params)
+                } else {
+                    (active_key, salt, params)
+                };
+                let bytes = match format {
+                    ExportFormat::PvBackup => {
+                        db::seal_backup_payload(&payload, &key_to_use, use_salt, use_params)?
+                    }
+                    ExportFormat::EncryptedJson => {
+                        db::seal_encrypted_json_payload(&payload, &key_to_use, use_salt, use_params)?
+                    }
+                    ExportFormat::PlaintextCsv => unreachable!(),
+                };
+                Ok(Zeroizing::new(bytes))
+            }
+        }
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))?
+}
+
+/// Tauri IPC command for re-authenticated vault export (`.pvbackup`, Encrypted JSON, or Plaintext CSV).
+#[tauri::command]
+pub async fn export_vault_with_reauth(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    file_path: String,
+    format: ExportFormat,
+    master_password: String,
+    backup_password: Option<String>,
+) -> Result<usize, CommandError> {
+    let bytes = exec_export_vault_with_reauth_bytes(
+        &state,
+        format,
+        Zeroizing::new(master_password),
+        normalize_optional_password(backup_password),
+    )
+    .await?;
+    let byte_len = bytes.len();
+    write_user_selected_bytes(&app, &file_path, &bytes)?;
+    Ok(byte_len)
+}
+
 /// Exports all vault categories and entries into an encrypted `.pvbackup` file.
 #[tauri::command]
 pub async fn export_vault_backup(
@@ -191,11 +285,12 @@ pub async fn exec_import_vault_backup_bytes(
         let envelope = db::parse_backup_envelope(&raw_bytes)?;
         let payload = db::open_backup_envelope(&envelope, backup_password, &active_key)?;
         let conn = db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
-        Ok(db::apply_vault_import(
+        Ok(db::apply_vault_import_with_attachments(
             &conn,
             &active_key,
             &payload.categories,
             &payload.entries,
+            &payload.attachments,
             conflict_mode,
         )?)
     })
@@ -250,7 +345,7 @@ pub async fn exec_preview_third_party_bytes(
     .map_err(|e| CommandError::InternalError(e.to_string()))?
 }
 
-/// Previews a Bitwarden JSON/CSV or Chrome/Edge CSV file before importing.
+/// Previews a third-party import file (UTF-8 text or binary `.1pux` ZIP) before importing.
 #[tauri::command]
 pub async fn preview_third_party_import(
     app: AppHandle,
@@ -258,12 +353,27 @@ pub async fn preview_third_party_import(
     file_path: String,
     format: ThirdPartyFormat,
 ) -> Result<ThirdPartyPreview, CommandError> {
-    let bytes = Zeroizing::new(read_user_selected_bytes(&app, &file_path)?);
-    let text = Zeroizing::new(
-        String::from_utf8(bytes.to_vec())
-            .map_err(|_| CommandError::InvalidInput("Import file must be valid UTF-8.".to_string()))?,
-    );
-    exec_preview_third_party_bytes(&state, text, format).await
+    let raw_bytes = Zeroizing::new(read_user_selected_bytes(&app, &file_path)?);
+    let _key = state.get_active_session_key()?;
+    let db = Arc::clone(&state.db);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let batch = db::parse_third_party_import_bytes(&raw_bytes, format)?;
+        drop(raw_bytes);
+        let conn = db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+        let (new_entries, conflicts) =
+            db::preview_entries_against_vault(&conn, &batch.entries)?;
+
+        Ok(ThirdPartyPreview {
+            format,
+            total_entries: batch.entries.len(),
+            new_entries,
+            conflicts,
+            skipped_rows: batch.skipped_rows,
+        })
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))?
 }
 
 /// Parses and atomically commits a Bitwarden JSON/CSV or Chrome/Edge CSV payload into SQLite.
@@ -292,7 +402,7 @@ pub async fn exec_import_third_party_bytes(
     .map_err(|e| CommandError::InternalError(e.to_string()))?
 }
 
-/// Imports a Bitwarden JSON/CSV or Chrome/Edge CSV file into the unlocked vault.
+/// Imports a third-party file (UTF-8 text or binary `.1pux` ZIP) into the unlocked vault.
 #[tauri::command]
 pub async fn import_third_party(
     app: AppHandle,
@@ -301,10 +411,22 @@ pub async fn import_third_party(
     format: ThirdPartyFormat,
     conflict_mode: ConflictMode,
 ) -> Result<ImportResult, CommandError> {
-    let bytes = Zeroizing::new(read_user_selected_bytes(&app, &file_path)?);
-    let text = Zeroizing::new(
-        String::from_utf8(bytes.to_vec())
-            .map_err(|_| CommandError::InvalidInput("Import file must be valid UTF-8.".to_string()))?,
-    );
-    exec_import_third_party_bytes(&state, text, format, conflict_mode).await
+    let raw_bytes = Zeroizing::new(read_user_selected_bytes(&app, &file_path)?);
+    let active_key = state.get_active_session_key()?;
+    let db = Arc::clone(&state.db);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let batch = db::parse_third_party_import_bytes(&raw_bytes, format)?;
+        drop(raw_bytes);
+        let conn = db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+        Ok(db::apply_vault_import(
+            &conn,
+            &active_key,
+            &batch.categories,
+            &batch.entries,
+            conflict_mode,
+        )?)
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))?
 }
