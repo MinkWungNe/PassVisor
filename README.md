@@ -212,6 +212,13 @@ npm run dev
 npm run tauri dev
 ```
 
+### Browser Extension Setup (Desktop & Portable)
+
+PassVisor includes a Manifest V3 browser extension in [`browser-extension/`](browser-extension/README.md) for **Chrome, Edge, Brave, and Firefox** communicating strictly over Native Messaging + Windows Named Pipe (zero open HTTP ports).
+
+- **Quick Setup:** Load [`browser-extension/`](browser-extension/README.md) into your browser, copy the 32-character Extension ID from the popup, then open **PassVisor Desktop → Settings → Browser Extension** and click **Connect**.
+- **True Portable Mode:** Portable builds never touch Windows Registry automatically — click **Connect** when using it on a machine (and re-click **Connect** if the Portable folder path changes, or **Disconnect** before leaving a shared PC). See the full step-by-step guide in [browser-extension/README.md](browser-extension/README.md).
+
 ---
 
 ## Testing & Production Builds
