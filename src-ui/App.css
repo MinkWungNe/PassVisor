@@ -148,10 +148,59 @@ html.dark #root {
   pointer-events: none;
 }
 
-/* Custom scrollbars (desktop hover glow) */
+/* Custom scrollbars (smooth @property fade on hover + stable gutter) */
+@property --sb-thumb {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+.overflow-y-auto:not(.scrollbar-none),
+.overflow-auto:not(.scrollbar-none) {
+  scrollbar-gutter: stable;
+}
+
+.overflow-y-auto:not(.scrollbar-none),
+.overflow-x-auto:not(.scrollbar-none),
+.overflow-auto:not(.scrollbar-none) {
+  --sb-thumb: transparent;
+  transition: --sb-thumb 220ms ease;
+}
+
+@media (hover: hover) {
+  .overflow-y-auto:not(.scrollbar-none):hover,
+  .overflow-x-auto:not(.scrollbar-none):hover,
+  .overflow-auto:not(.scrollbar-none):hover {
+    --sb-thumb: rgba(161, 161, 170, 0.34);
+  }
+
+  .dark .overflow-y-auto:not(.scrollbar-none):hover,
+  .dark .overflow-x-auto:not(.scrollbar-none):hover,
+  .dark .overflow-auto:not(.scrollbar-none):hover {
+    --sb-thumb: rgba(161, 161, 170, 0.3);
+  }
+}
+
+@media (hover: none) {
+  .overflow-y-auto:not(.scrollbar-none),
+  .overflow-x-auto:not(.scrollbar-none),
+  .overflow-auto:not(.scrollbar-none) {
+    --sb-thumb: rgba(161, 161, 170, 0.28);
+  }
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .overflow-y-auto:not(.scrollbar-none),
+  .overflow-x-auto:not(.scrollbar-none),
+  .overflow-auto:not(.scrollbar-none) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--sb-thumb) transparent;
+  }
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 11px;
+  height: 11px;
 }
 
 ::-webkit-scrollbar-track {
@@ -159,20 +208,20 @@ html.dark #root {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(161, 161, 170, 0.22);
+  background-color: var(--sb-thumb);
   border-radius: 9999px;
-  transition: background 0.2s ease, box-shadow 0.2s ease;
+  border: 2px solid transparent;
+  border-right-width: 3px;
+  background-clip: content-box;
 }
 
 @media (hover: hover) {
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(82, 82, 91, 0.55);
-    box-shadow: 0 0 8px rgba(24, 24, 27, 0.25);
+    background-color: rgba(82, 82, 91, 0.58);
   }
 
   .dark ::-webkit-scrollbar-thumb:hover {
-    background: rgba(244, 244, 245, 0.45);
-    box-shadow: 0 0 8px rgba(255, 255, 255, 0.35);
+    background-color: rgba(244, 244, 245, 0.48);
   }
 }
 

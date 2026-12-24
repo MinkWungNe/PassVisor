@@ -20,9 +20,10 @@ import {
   Shield,
   Upload,
 } from "lucide-react";
-import { ConflictMode, ThirdPartyFormat } from "../../types";
+import { ConflictMode, ExportFormat, ThirdPartyFormat } from "../../types";
 import {
   exportVaultBackup,
+  exportVaultWithReauth,
   importThirdParty,
   importVaultBackup,
   previewThirdPartyImport,
@@ -64,12 +65,16 @@ const IMPORT_SOURCES: Array<{
   extensions: string[];
   filterName: string;
 }> = [
-  { id: "pvbackup", labelKey: "backup.sourcePvbackup", extensions: ["pvbackup"], filterName: "PassVisor Backup" },
+  { id: "pvbackup", labelKey: "backup.sourcePvbackup", extensions: ["pvbackup", "json"], filterName: "PassVisor Backup" },
   { id: "bitwarden_json", labelKey: "backup.sourceBitwardenJson", extensions: ["json"], filterName: "Bitwarden JSON" },
   { id: "bitwarden_csv", labelKey: "backup.sourceBitwardenCsv", extensions: ["csv"], filterName: "Bitwarden CSV" },
   { id: "chrome_csv", labelKey: "backup.sourceChromeCsv", extensions: ["csv"], filterName: "Browser CSV" },
   { id: "firefox_csv", labelKey: "backup.sourceFirefoxCsv", extensions: ["csv"], filterName: "Firefox CSV" },
   { id: "one_password_csv", labelKey: "backup.sourceOnePasswordCsv", extensions: ["csv"], filterName: "1Password CSV" },
+  { id: "one_password_1pux", labelKey: "import.onePassword1Pux", extensions: ["1pux"], filterName: "1Password 1PUX" },
+  { id: "keepass_xml", labelKey: "import.keepassXml", extensions: ["xml"], filterName: "KeePass XML" },
+  { id: "google_csv", labelKey: "import.googleCsv", extensions: ["csv"], filterName: "Google Passwords CSV" },
+  { id: "apple_csv", labelKey: "import.appleCsv", extensions: ["csv"], filterName: "Apple Passwords CSV" },
 ];
 
 const CONFLICT_MODES: Array<{ id: ConflictMode; labelKey: TranslationKey }> = [
@@ -153,6 +158,8 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
   const [importStep, setImportStep] = useState<WizardStep>(1);
 
   // Export state
+  const [exportFormat, setExportFormat] = useState<ExportFormat>("pv_backup");
+  const [exportMasterPassword, setExportMasterPassword] = useState("");
   const [useCustomPassword, setUseCustomPassword] = useState(false);
   const [customPassword, setCustomPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -173,6 +180,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
 
   const resetFlowState = () => {
     inspectIdRef.current += 1;
+    setExportMasterPassword("");
     setCustomPassword("");
     setConfirmPassword("");
     setImportPassword("");
@@ -188,6 +196,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
       resetFlowState();
       setExportStep(1);
       setImportStep(1);
+      setExportFormat("pv_backup");
       setUseCustomPassword(false);
       setIsBusy(false);
     }
@@ -223,7 +232,13 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
     if (isBusy) return;
     setError(null);
 
-    if (useCustomPassword) {
+    const requiresMasterReauth = exportFormat !== "pv_backup";
+    if (requiresMasterReauth && !exportMasterPassword) {
+      setError(t("export.errEmptyMaster"));
+      return;
+    }
+
+    if (exportFormat !== "plaintext_csv" && useCustomPassword) {
       if (customPassword.length < 4) {
         setError(t("backup.errPwdShort"));
         return;
@@ -236,15 +251,32 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
 
     setIsBusy(true);
     try {
-      const targetPath = await pickSaveBackupPath("passvisor-backup.pvbackup");
+      const targetPath =
+        exportFormat === "encrypted_json"
+          ? await pickSaveBackupPath("passvisor-encrypted.json", "Encrypted JSON", ["json"])
+          : exportFormat === "plaintext_csv"
+            ? await pickSaveBackupPath("passvisor-plaintext.csv", "Plaintext CSV", ["csv"])
+            : await pickSaveBackupPath("passvisor-backup.pvbackup");
       if (!targetPath) {
         setIsBusy(false);
         return;
       }
 
-      await exportVaultBackup(targetPath, useCustomPassword ? customPassword : null);
+      if (requiresMasterReauth || exportMasterPassword) {
+        await exportVaultWithReauth(
+          targetPath,
+          exportFormat,
+          exportMasterPassword,
+          exportFormat !== "plaintext_csv" && useCustomPassword ? customPassword : null
+        );
+      } else {
+        await exportVaultBackup(targetPath, useCustomPassword ? customPassword : null);
+      }
       resetFlowState();
-      onNotify(t("backup.exportSuccess"), "info");
+      onNotify(
+        exportFormat === "pv_backup" ? t("backup.exportSuccess") : t("export.successToast"),
+        "info"
+      );
       onClose();
     } catch (err) {
       setError(mapBackendError(err));
@@ -420,6 +452,47 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
         {tab === "export" ? (
           exportStep === 1 ? (
             <div className="flex flex-col gap-4">
+              {/* Export Format Selector (v0.7.0) */}
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  {t("export.formatLabel")}
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: "pv_backup", label: ".pvbackup" },
+                      { id: "encrypted_json", label: "Encrypted JSON" },
+                      { id: "plaintext_csv", label: "CSV (Plaintext)" },
+                    ] as Array<{ id: ExportFormat; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setExportFormat(opt.id);
+                        if (opt.id === "plaintext_csv") setUseCustomPassword(false);
+                        setError(null);
+                      }}
+                      className={`px-2.5 py-2 rounded-xl text-[11px] font-semibold border transition-colors cursor-pointer ${
+                        exportFormat === opt.id
+                          ? opt.id === "plaintext_csv"
+                            ? "bg-rose-600 text-white border-rose-600"
+                            : "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100"
+                          : "bg-white dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {exportFormat === "plaintext_csv" ? (
+                <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300">
+                  <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+                  <p className="leading-relaxed font-medium">{t("export.csvWarning")}</p>
+                </div>
+              ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <button
                   type="button"
@@ -475,6 +548,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
                   </p>
                 </button>
               </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
                 <Button type="button" variant="ghost" size="sm" onClick={handleClose}>
@@ -496,7 +570,27 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
             </div>
           ) : (
             <form onSubmit={handleExport} className="flex flex-col gap-4">
-              {!useCustomPassword ? (
+              {exportFormat !== "pv_backup" && (
+                <Input
+                  label={t("export.masterPasswordLabel")}
+                  isPassword
+                  value={exportMasterPassword}
+                  onChange={(e) => {
+                    setExportMasterPassword(e.target.value);
+                    setError(null);
+                  }}
+                  placeholder={t("export.masterPasswordPlaceholder")}
+                  disabled={isBusy}
+                  spotlight
+                  autoFocus
+                />
+              )}
+              {exportFormat === "plaintext_csv" ? (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300">
+                  <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+                  <p className="leading-relaxed font-medium">{t("export.csvWarning")}</p>
+                </div>
+              ) : !useCustomPassword ? (
                 <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
                   {t("backup.masterConfirmDesc")}
                 </p>

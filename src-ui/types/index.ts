@@ -3,7 +3,21 @@
 // Description: Frontend TypeScript type definitions for vault entities and state.
 // ============================================================================
 
-export type FieldType = "text" | "concealed" | "note" | "url" | "totp";
+export type FieldType = "text" | "concealed" | "note" | "url" | "totp" | "date";
+
+export type EntrySortBy = "updated_desc" | "title_asc" | "title_desc" | "favorites_first";
+
+export type ExportFormat = "pv_backup" | "encrypted_json" | "plaintext_csv";
+
+export interface AttachmentMeta {
+  id: string;
+  entry_id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  created_at: number;
+  updated_at: number;
+}
 
 export interface CustomField {
   id: string;
@@ -18,10 +32,60 @@ export interface PasswordHistoryItem {
   changed_at: number; // UTC Unix timestamp in seconds
 }
 
+export const BUILTIN_TEMPLATES = [
+  "login",
+  "card",
+  "note",
+  "identity",
+  "wifi",
+  "ssh_key",
+  "bank",
+] as const;
+
+export type BuiltinTemplate = (typeof BUILTIN_TEMPLATES)[number];
+
+export function isBuiltinTemplate(raw?: string | null): boolean {
+  if (!raw) return false;
+  const norm = raw.trim().toLowerCase();
+  return (BUILTIN_TEMPLATES as readonly string[]).includes(norm) || norm === "totp";
+}
+
+export function getEntryTemplate(item: { template?: string | null; category: string }): string {
+  if (item.template && isBuiltinTemplate(item.template)) {
+    return item.template.trim().toLowerCase();
+  }
+  const catNorm = item.category.trim().toLowerCase();
+  if (isBuiltinTemplate(catNorm)) {
+    return catNorm;
+  }
+  return "custom";
+}
+
+export function getEntryCategories(item: { category: string; categories?: string[] }): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (raw?: string) => {
+    const trimmed = raw?.trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(trimmed);
+    }
+  };
+  add(item.category);
+  for (const c of item.categories ?? []) {
+    add(c);
+  }
+  return out;
+}
+
 export interface VaultEntry {
   id: string;
   title: string;
-  category: "login" | "card" | "note" | string;
+  category: "login" | "card" | "note" | "identity" | "wifi" | "ssh_key" | "bank" | string;
+  categories?: string[];
+  template?: string | null;
   is_favorite: boolean;
   fields: CustomField[];
   notes?: string;
@@ -35,7 +99,9 @@ export interface VaultEntry {
 export interface VaultEntryHeader {
   id: string;
   title: string;
-  category: "login" | "card" | "note" | string;
+  category: "login" | "card" | "note" | "identity" | "wifi" | "ssh_key" | "bank" | string;
+  categories?: string[];
+  template?: string | null;
   is_favorite: boolean;
   updated_at: number; // UTC Unix timestamp in seconds
   deleted_at?: number | null;
@@ -60,7 +126,11 @@ export type ThirdPartyFormat =
   | "bitwarden_csv"
   | "chrome_csv"
   | "firefox_csv"
-  | "one_password_csv";
+  | "one_password_csv"
+  | "keepass_xml"
+  | "one_password_1pux"
+  | "google_csv"
+  | "apple_csv";
 
 export interface BackupPreview {
   format: string;
@@ -133,6 +203,8 @@ export interface VaultHealthItem {
   reuse_group_size: number | null;
   age_days: number | null;
   breach_count: number | null;
+  days_until_expiry?: number | null;
+  expiry_date?: string | null;
 }
 
 export interface VaultHealthReport {
@@ -144,6 +216,8 @@ export interface VaultHealthReport {
   reused: VaultHealthItem[];
   stale: VaultHealthItem[];
   missing_2fa: VaultHealthItem[];
+  expiring_soon?: VaultHealthItem[];
+  expired?: VaultHealthItem[];
   analyzed_at: number;
 }
 

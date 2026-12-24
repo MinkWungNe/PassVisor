@@ -6,18 +6,31 @@
 // ============================================================================
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Plus, Trash2, Sparkles, Check, X, ChevronUp, ChevronDown, GripVertical, QrCode, Smartphone } from "lucide-react";
-import { CustomCategory, CustomField, FieldType, InstalledAndroidApp, VaultEntry } from "../../types";
+import { Plus, Trash2, Sparkles, Check, X, ChevronUp, ChevronDown, GripVertical, QrCode, Smartphone, ArrowLeft } from "lucide-react";
+import {
+  BuiltinTemplate,
+  CustomCategory,
+  CustomField,
+  FieldType,
+  getEntryCategories,
+  getEntryTemplate,
+  InstalledAndroidApp,
+  isBuiltinTemplate,
+  VaultEntry,
+} from "../../types";
+import { getCategoryIcon } from "../common/categoryIcon";
 import { Input } from "../common/Input";
 import { Button } from "../common/Button";
 import { FormErrorSlot } from "../common/FormErrorSlot";
 import { Tooltip } from "../common/Tooltip";
+import { Select } from "../common/Select";
 import { useI18n } from "../../i18n";
 import { useFormError } from "../../hooks/useFormError";
 import { usePointerSortable } from "../../hooks/usePointerSortable";
 import { isAndroidPlatform } from "../../utils/platform";
 import { QrScannerModal } from "./QrScannerModal";
 import { AndroidAppPickerModal } from "./AndroidAppPickerModal";
+import { LabelBar } from "./LabelBar";
 
 const ANDROID_PACKAGE_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
 
@@ -26,6 +39,8 @@ export const MAX_FIELDS_PER_ENTRY = 30;
 export interface EntryFormProps {
   initialEntry?: VaultEntry | null;
   initialCategory?: string;
+  initialTemplate?: BuiltinTemplate | null;
+  onChangeTemplate?: () => void;
   customCategories?: CustomCategory[];
   onSave: (entry: VaultEntry, isNew: boolean) => Promise<boolean>;
   onCancel: () => void;
@@ -40,6 +55,8 @@ export interface EntryFormProps {
 export const EntryForm: React.FC<EntryFormProps> = ({
   initialEntry,
   initialCategory,
+  initialTemplate,
+  onChangeTemplate,
   customCategories = [],
   onSave,
   onCancel,
@@ -53,7 +70,15 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   const { t } = useI18n();
   const showAndroidAppLinker = isAndroid ?? isAndroidPlatform();
   const [title, setTitle] = useState("");
-  const [category, setCategory] = useState<string>(initialCategory || "login");
+  const resolvedInitialTpl = initialTemplate
+    ? initialTemplate
+    : initialCategory && isBuiltinTemplate(initialCategory) && initialCategory !== "totp"
+      ? initialCategory
+      : "login";
+  const [template, setTemplate] = useState<string>(resolvedInitialTpl);
+  const [selectedLabels, setSelectedLabels] = useState<string[]>(() =>
+    initialCategory && !isBuiltinTemplate(initialCategory) ? [initialCategory] : []
+  );
   const [fields, setFields] = useState<CustomField[]>([]);
   const [notes, setNotes] = useState("");
   const [androidPackages, setAndroidPackages] = useState<string[]>([]);
@@ -103,6 +128,39 @@ export const EntryForm: React.FC<EntryFormProps> = ({
           { id: "expiry", label: t("form.tplExpiry"), field_type: "text", value: "" },
           { id: "cvv", label: t("form.tplCvv"), field_type: "concealed", value: "" },
         ];
+      case "identity":
+        return [
+          { id: "full_name", label: "Full Name", field_type: "text", value: "" },
+          { id: "id_number", label: "ID / Passport Number", field_type: "concealed", value: "" },
+          { id: "issue_date", label: "Issue Date", field_type: "date", value: "" },
+          { id: "expiry_date", label: "Expiration Date", field_type: "date", value: "" },
+          { id: "email", label: "Email", field_type: "text", value: "" },
+          { id: "phone", label: "Phone", field_type: "text", value: "" },
+        ];
+      case "wifi":
+        return [
+          { id: "ssid", label: "Network Name (SSID)", field_type: "text", value: "" },
+          { id: "wifi_password", label: "Password", field_type: "concealed", value: "" },
+          { id: "security", label: "Security (WPA2/WPA3)", field_type: "text", value: "WPA3" },
+          { id: "router_ip", label: "Router URL / IP", field_type: "url", value: "" },
+        ];
+      case "ssh_key":
+        return [
+          { id: "host", label: "Host / Service", field_type: "url", value: "" },
+          { id: "username", label: "Username / Key ID", field_type: "text", value: "" },
+          { id: "public_key", label: "Public Key", field_type: "text", value: "" },
+          { id: "private_key", label: "Private Key / API Token", field_type: "concealed", value: "" },
+          { id: "expiry_date", label: "Expiration Date", field_type: "date", value: "" },
+        ];
+      case "bank":
+        return [
+          { id: "bank_name", label: "Bank Name", field_type: "text", value: "" },
+          { id: "account_holder", label: "Account Holder", field_type: "text", value: "" },
+          { id: "account_number", label: "Account Number / IBAN", field_type: "concealed", value: "" },
+          { id: "routing", label: "Routing / SWIFT", field_type: "text", value: "" },
+          { id: "pin", label: "PIN", field_type: "concealed", value: "" },
+          { id: "expiry_date", label: "Expiration Date", field_type: "date", value: "" },
+        ];
       case "note":
         return [];
       default:
@@ -113,7 +171,11 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   useEffect(() => {
     if (initialEntry) {
       setTitle(initialEntry.title);
-      setCategory(initialEntry.category);
+      const resolvedTpl = getEntryTemplate(initialEntry);
+      setTemplate(resolvedTpl === "custom" || resolvedTpl === "totp" ? "login" : resolvedTpl);
+      setSelectedLabels(
+        getEntryCategories(initialEntry).filter((c) => !isBuiltinTemplate(c))
+      );
       setFields([...initialEntry.fields]);
       setNotes(initialEntry.notes || "");
       setAndroidPackages(initialEntry.android_packages ?? []);
@@ -123,10 +185,17 @@ export const EntryForm: React.FC<EntryFormProps> = ({
       const acc = initialEntry.fields.find((f) => f.field_type === "text")?.value ?? "";
       promotedAccountRef.current = isPromotingFromTotp ? acc : "";
     } else {
-      const startCat = initialCategory || "login";
+      const startTpl = initialTemplate
+        ? initialTemplate
+        : initialCategory && isBuiltinTemplate(initialCategory) && initialCategory !== "totp"
+          ? initialCategory
+          : "login";
+      const startLabels =
+        initialCategory && !isBuiltinTemplate(initialCategory) ? [initialCategory] : [];
       setTitle("");
-      setCategory(startCat);
-      setFields(getTemplateFields(startCat));
+      setTemplate(startTpl);
+      setSelectedLabels(startLabels);
+      setFields(getTemplateFields(startTpl));
       setNotes("");
       setAndroidPackages([]);
       setNewPackageInput("");
@@ -135,7 +204,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
       promotedAccountRef.current = "";
     }
     clearError();
-  }, [initialEntry, initialCategory, isPromotingFromTotp, clearError]);
+  }, [initialEntry, initialCategory, initialTemplate, isPromotingFromTotp, clearError]);
 
   useEffect(() => {
     if (generatedPassword) {
@@ -148,21 +217,44 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     }
   }, [generatedPassword, onConsumeGeneratedPassword]);
 
-  const handleCategoryChange = (newCat: string) => {
-    setCategory(newCat);
-    if (!initialEntry) {
-      setFields(getTemplateFields(newCat));
-    } else if (isPromotingFromTotp) {
-      setFields((prev) => {
-        const preservedTotp = prev.filter((f) => f.field_type === "totp");
-        const nextTemplates = getTemplateFields(newCat).map((f) =>
-          newCat === "login" && f.id === "username" && promotedAccountRef.current
-            ? { ...f, value: promotedAccountRef.current }
-            : f
-        );
-        return [...nextTemplates, ...preservedTotp];
-      });
+  const templateDisplayLabel = (tpl: string): string => {
+    switch (tpl) {
+      case "login":
+        return t("cat.login");
+      case "card":
+        return t("cat.card");
+      case "note":
+        return t("cat.note");
+      case "identity":
+        return t("tpl.identity");
+      case "wifi":
+        return t("tpl.wifi");
+      case "ssh_key":
+        return t("tpl.sshKey");
+      case "bank":
+        return t("tpl.bank");
+      default:
+        return tpl;
     }
+  };
+
+  const handleRequestChangeTemplate = () => {
+    // Clear all form inputs completely before switching template so no misformatted data leaks
+    setTitle("");
+    setFields([]);
+    setNotes("");
+    setSelectedLabels([]);
+    setAndroidPackages([]);
+    setNewPackageInput("");
+    setPackageError(null);
+    clearError();
+    onChangeTemplate?.();
+  };
+
+  const handleToggleLabel = (labelName: string) => {
+    setSelectedLabels((prev) =>
+      prev.includes(labelName) ? prev.filter((l) => l !== labelName) : [...prev, labelName]
+    );
   };
 
   const handleFieldChange = (id: string, value: string) => {
@@ -249,11 +341,15 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     setIsSaving(true);
     clearError();
 
+    const finalCategories = [template, ...selectedLabels];
+
     const now = Math.floor(Date.now() / 1000);
     const entryPayload: VaultEntry = {
       id: initialEntry ? initialEntry.id : crypto.randomUUID(),
       title: title.trim(),
-      category,
+      category: template,
+      categories: finalCategories,
+      template,
       is_favorite: initialEntry ? initialEntry.is_favorite : false,
       fields,
       notes: notes.trim() || undefined,
@@ -278,45 +374,80 @@ export const EntryForm: React.FC<EntryFormProps> = ({
         isMobilePage ? "p-4 pb-20" : ""
       }`}
     >
-      {/* Title and Category */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="flex-1">
-          <Input
-            label={t("form.titleLabel")}
-            value={title}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              if (error) clearError();
-            }}
-            placeholder={t("form.titlePlaceholder")}
-            autoFocus
-            required
-          />
-        </div>
-
-        <div className="flex flex-col gap-1.5 w-full sm:w-44">
-          <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-            {t("form.categoryLabel")}
-          </label>
-          <select
-            value={category}
-            onChange={(e) => handleCategoryChange(e.target.value)}
-            className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-xl px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-zinc-800 dark:focus:border-zinc-400 cursor-pointer"
+      {/* Active Template Banner + Change Template Button (new item only) */}
+      {!initialEntry && onChangeTemplate && (
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-100/80 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-zinc-600 dark:text-zinc-300 shrink-0">
+              {getCategoryIcon(template, 15)}
+            </span>
+            <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 truncate">
+              {templateDisplayLabel(template)}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleRequestChangeTemplate}
+            className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white px-2 py-1 rounded-lg hover:bg-zinc-200/70 dark:hover:bg-zinc-800 transition-colors cursor-pointer shrink-0"
           >
-            <option value="login">{t("cat.login")}</option>
-            <option value="card">{t("cat.card")}</option>
-            <option value="note">{t("cat.note")}</option>
-            {!["login", "card", "note"].includes(category) &&
-              !customCategories.some((c) => c.name === category) && (
-                <option value={category}>{category}</option>
-              )}
-            {customCategories.map((cat) => (
-              <option key={cat.id} value={cat.name}>
-                {cat.name}
-              </option>
-            ))}
-          </select>
+            <ArrowLeft size={12} />
+            <span>{t("tpl.changeBtn")}</span>
+          </button>
         </div>
+      )}
+
+      {/* Title & Many-to-Many Category Picker (built-in + custom categories) */}
+      <div className="flex flex-col gap-3">
+        <Input
+          label={t("form.titleLabel")}
+          value={title}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            if (error) clearError();
+          }}
+          placeholder={t("form.titlePlaceholder")}
+          spotlight
+          autoFocus
+          required
+        />
+
+        {isPromotingFromTotp ? (
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+              {t("form.categoryLabel")}
+            </label>
+            <Select
+              ariaLabel={t("form.categoryLabel")}
+              value={template}
+              spotlight
+              size="md"
+              className="w-full"
+              onChange={(nextCat) => {
+                setTemplate(nextCat);
+                setFields((prev) => {
+                  const preservedTotp = prev.filter((f) => f.field_type === "totp");
+                  const nextTemplates = getTemplateFields(nextCat).map((f) =>
+                    nextCat === "login" && f.id === "username" && promotedAccountRef.current
+                      ? { ...f, value: promotedAccountRef.current }
+                      : f
+                  );
+                  return [...nextTemplates, ...preservedTotp];
+                });
+              }}
+              options={[
+                { value: "login", label: t("cat.login") },
+                { value: "card", label: t("cat.card") },
+                { value: "note", label: t("cat.note") },
+              ]}
+            />
+          </div>
+        ) : (
+          <LabelBar
+            selectedLabels={selectedLabels}
+            availableLabels={customCategories}
+            onToggleLabel={handleToggleLabel}
+          />
+        )}
       </div>
 
       {/* Dynamic Fields Section */}
@@ -431,18 +562,22 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                     </button>
                   </Tooltip>
 
-                  <select
+                  <Select
+                    ariaLabel={field.label || t("form.fieldsLabel")}
                     value={field.field_type}
-                    onChange={(e) =>
-                      handleTypeChange(field.id, e.target.value as FieldType)
-                    }
-                    className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-lg px-2 py-1 text-[11px] text-zinc-700 dark:text-zinc-300 focus:outline-none cursor-pointer max-w-[100px] ml-1"
-                  >
-                    <option value="text">{t("form.typeText")}</option>
-                    <option value="concealed">{t("form.typePassword")}</option>
-                    <option value="url">{t("form.typeUrl")}</option>
-                    <option value="totp">{t("form.typeTotp")}</option>
-                  </select>
+                    onChange={(val) => handleTypeChange(field.id, val as FieldType)}
+                    size="xs"
+                    align="right"
+                    menuMinWidth={136}
+                    className="max-w-[112px] ml-1"
+                    options={[
+                      { value: "text", label: t("form.typeText") },
+                      { value: "concealed", label: t("form.typePassword") },
+                      { value: "url", label: t("form.typeUrl") },
+                      { value: "totp", label: t("form.typeTotp") },
+                      { value: "date", label: t("fieldType.date") },
+                    ]}
+                  />
 
                   {field.field_type === "concealed" && (
                     <Tooltip content={t("form.genForField")} placement="top">
@@ -485,7 +620,13 @@ export const EntryForm: React.FC<EntryFormProps> = ({
 
               {/* Value Input */}
               <Input
-                type={field.field_type === "concealed" || field.field_type === "totp" ? "password" : "text"}
+                type={
+                  field.field_type === "concealed" || field.field_type === "totp"
+                    ? "password"
+                    : field.field_type === "date"
+                      ? "date"
+                      : "text"
+                }
                 isPassword={field.field_type === "concealed" || field.field_type === "totp"}
                 value={field.value}
                 onChange={(e) => handleFieldChange(field.id, e.target.value)}
@@ -501,7 +642,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
       </div>
 
       {/* Linked Android Apps (Android only; hidden on Desktop while preserving array) */}
-      {showAndroidAppLinker && (category === "login" || androidPackages.length > 0) && (
+      {showAndroidAppLinker && (template === "login" || androidPackages.length > 0) && (
         <div className="flex flex-col gap-2.5">
           <div className="flex flex-col gap-0.5">
             <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">

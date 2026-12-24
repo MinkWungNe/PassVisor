@@ -16,6 +16,7 @@ import {
   Repeat,
   ShieldAlert,
   ShieldCheck,
+  Calendar,
 } from "lucide-react";
 import { BreachCheckReport, VaultHealthItem, VaultHealthReport } from "../../types";
 import { analyzeVaultHealth, checkVaultBreaches } from "../../services/tauriApi";
@@ -26,7 +27,7 @@ import { Button } from "../common/Button";
 import { SpotlightBorder } from "../common/SpotlightBorder";
 import { getCategoryIcon } from "../common/categoryIcon";
 
-type IssueKind = "weak" | "reused" | "stale" | "missing_2fa" | "breached";
+type IssueKind = "weak" | "reused" | "stale" | "missing_2fa" | "breached" | "expired" | "expiring_soon";
 type FilterTab = "all" | IssueKind;
 
 interface FlattenedIssue {
@@ -119,6 +120,12 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
       for (const item of report.missing_2fa) {
         out.push({ kind: "missing_2fa", item });
       }
+      for (const item of report.expired ?? []) {
+        out.push({ kind: "expired", item });
+      }
+      for (const item of report.expiring_soon ?? []) {
+        out.push({ kind: "expiring_soon", item });
+      }
     }
     return out;
   }, [report, breachReport]);
@@ -159,6 +166,16 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
       label: t("health.filterBreached"),
       count: breachReport?.breached.length ?? 0,
     },
+    {
+      id: "expired",
+      label: t("audit.expired"),
+      count: report?.expired?.length ?? 0,
+    },
+    {
+      id: "expiring_soon",
+      label: t("audit.expiringSoon"),
+      count: report?.expiring_soon?.length ?? 0,
+    },
   ];
 
   const renderIssueBadge = (entry: FlattenedIssue) => {
@@ -196,6 +213,22 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-rose-600/15 text-rose-700 dark:text-rose-300 border border-rose-500/30">
             <AlertTriangle size={11} />
             {t("health.badgeBreached", { count: entry.item.breach_count ?? 1 })}
+          </span>
+        );
+      case "expired":
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25">
+            <Calendar size={11} />
+            {t("audit.expiredDaysAgo", { days: Math.abs(entry.item.days_until_expiry ?? 0) })}
+          </span>
+        );
+      case "expiring_soon":
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+            <Calendar size={11} />
+            {(entry.item.days_until_expiry ?? 0) <= 0
+              ? t("audit.expiresToday")
+              : t("audit.expiresInDays", { days: entry.item.days_until_expiry ?? 0 })}
           </span>
         );
     }

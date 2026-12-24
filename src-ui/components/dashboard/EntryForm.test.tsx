@@ -246,7 +246,7 @@ describe("EntryForm", () => {
       updated_at: 1000,
     };
 
-    const { container } = render(
+    render(
       <EntryForm
         initialEntry={promotedEntry}
         isPromotingFromTotp={true}
@@ -256,11 +256,12 @@ describe("EntryForm", () => {
       />
     );
 
-    const categorySelect = container.querySelector("select") as HTMLSelectElement;
+    const categorySelect = screen.getByRole("combobox", { name: "Category" });
     expect(screen.getByRole("button", { name: "Create Item" })).toBeTruthy();
 
     // Switch to Card -> swaps login fields for Card template while keeping 2FA Authenticator
-    fireEvent.change(categorySelect, { target: { value: "card" } });
+    fireEvent.click(categorySelect);
+    fireEvent.click(screen.getByRole("option", { name: "Credit Cards" }));
     let labels = (screen.getAllByPlaceholderText("Field Label") as HTMLInputElement[]).map((i) => i.value);
     expect(labels).toEqual([
       "Cardholder Name",
@@ -271,12 +272,14 @@ describe("EntryForm", () => {
     ]);
 
     // Switch to Note -> keeps only 2FA Authenticator
-    fireEvent.change(categorySelect, { target: { value: "note" } });
+    fireEvent.click(categorySelect);
+    fireEvent.click(screen.getByRole("option", { name: "Secure Notes" }));
     labels = (screen.getAllByPlaceholderText("Field Label") as HTMLInputElement[]).map((i) => i.value);
     expect(labels).toEqual(["2FA Authenticator"]);
 
     // Switch back to Login -> restores promoted account hint into Username
-    fireEvent.change(categorySelect, { target: { value: "login" } });
+    fireEvent.click(categorySelect);
+    fireEvent.click(screen.getByRole("option", { name: "Logins" }));
     expect((screen.getByDisplayValue("alex@corp.io") as HTMLInputElement).value).toBe("alex@corp.io");
     expect((screen.getByDisplayValue("JBSWY3DPEHPK3PXP") as HTMLInputElement).value).toBe("JBSWY3DPEHPK3PXP");
   });
@@ -365,7 +368,7 @@ describe("EntryForm", () => {
   });
 
   it("pre-selects template fields from initialCategory", () => {
-    const { container } = render(
+    render(
       <EntryForm
         initialEntry={null}
         initialCategory="card"
@@ -375,8 +378,6 @@ describe("EntryForm", () => {
       />
     );
 
-    const categorySelect = container.querySelector("select") as HTMLSelectElement;
-    expect(categorySelect.value).toBe("card");
     const labels = (screen.getAllByPlaceholderText("Field Label") as HTMLInputElement[]).map((i) => i.value);
     expect(labels).toEqual([
       "Cardholder Name",

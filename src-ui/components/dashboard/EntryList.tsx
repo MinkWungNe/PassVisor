@@ -5,20 +5,27 @@
 //              styled with Neutral Monochromatic glassmorphism.
 // ============================================================================
 
-import React from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Plus,
   Star,
   Layers,
   Trash2,
+  ArrowUpDown,
+  CheckSquare,
+  Square,
+  RotateCcw,
 } from "lucide-react";
-import { VaultEntryHeader } from "../../types";
+import { CustomCategory, EntrySortBy, getEntryCategories, getEntryTemplate, isBuiltinTemplate, VaultEntryHeader } from "../../types";
 import { getCategoryIcon } from "../common/categoryIcon";
+import { LabelIcon } from "../common/LabelIcon";
+import { getLabelStyle, LABEL_COLOR_TOKENS, useLabelStylesVersion } from "../../services/labelStyles";
 import { SearchBar } from "../common/SearchBar";
 import { useI18n } from "../../i18n";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { SpotlightBorder } from "../common/SpotlightBorder";
+import { Select } from "../common/Select";
 import { getTrashDaysLeft } from "../../utils/trash";
 
 export interface EntryListProps {
@@ -35,7 +42,106 @@ export interface EntryListProps {
   afterSearch?: React.ReactNode;
   isTrashMode?: boolean;
   onEmptyTrash?: () => void;
+  sortBy?: EntrySortBy;
+  onSortChange?: (sort: EntrySortBy) => void;
+  customCategories?: CustomCategory[];
+  onBulkMoveCategory?: (ids: string[], category: string) => Promise<number>;
+  onBulkSoftDelete?: (ids: string[]) => Promise<number>;
+  onBulkRestore?: (ids: string[]) => Promise<number>;
 }
+
+let labelMeasureCtx: CanvasRenderingContext2D | null | undefined;
+
+function measureLabelChipWidth(label: string): number {
+  const CHROME_PX = 24; // 8px icon + 2px gap + 12px horizontal padding + 2px border
+  const MAX_CHIP_PX = 84;
+  if (labelMeasureCtx === undefined && typeof document !== "undefined") {
+    try {
+      const canvas = document.createElement("canvas");
+      labelMeasureCtx = canvas.getContext("2d");
+      if (labelMeasureCtx) {
+        labelMeasureCtx.font = "500 9px system-ui, -apple-system, sans-serif";
+      }
+    } catch {
+      labelMeasureCtx = null;
+    }
+  }
+  const textPx = labelMeasureCtx
+    ? Math.ceil(labelMeasureCtx.measureText(label).width)
+    : Math.ceil(label.length * 5.6);
+  return Math.min(MAX_CHIP_PX, CHROME_PX + textPx);
+}
+
+const EntryRowLabels: React.FC<{ labels: string[] }> = ({ labels }) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [visibleCount, setVisibleCount] = useState<number>(labels.length);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container || labels.length === 0) {
+      setVisibleCount(labels.length);
+      return;
+    }
+
+    const compute = () => {
+      const available = container.clientWidth;
+      if (available <= 0) {
+        setVisibleCount(labels.length);
+        return;
+      }
+      const gap = 4;
+      const badgeReserve = 26;
+      let used = 0;
+      let count = 0;
+
+      for (let i = 0; i < labels.length; i += 1) {
+        const w = measureLabelChipWidth(labels[i]);
+        const needed = (count > 0 ? gap : 0) + w;
+        const hasMoreAfter = i < labels.length - 1;
+        const totalWithBadge = used + needed + (hasMoreAfter ? gap + badgeReserve : 0);
+        if (totalWithBadge <= available) {
+          used += needed;
+          count += 1;
+        } else {
+          break;
+        }
+      }
+      setVisibleCount(count);
+    };
+
+    compute();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(compute);
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, [labels]);
+
+  if (labels.length === 0) return null;
+  const shown = labels.slice(0, visibleCount);
+  const hiddenCount = labels.length - shown.length;
+
+  return (
+    <div ref={containerRef} className="flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
+      {shown.map((lbl) => {
+        const tokens = LABEL_COLOR_TOKENS[getLabelStyle(lbl).color];
+        return (
+          <span
+            key={lbl}
+            className={`inline-flex items-center gap-0.5 text-[9px] px-1.5 py-px rounded border font-medium shrink-0 max-w-[84px] ${tokens.chip}`}
+          >
+            <LabelIcon labelName={lbl} size={8} />
+            <span className="truncate">{lbl}</span>
+          </span>
+        );
+      })}
+      {hiddenCount > 0 && (
+        <span className="inline-flex items-center justify-center text-[9px] px-1.5 py-px rounded font-mono font-semibold shrink-0 bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
+          +{hiddenCount}
+        </span>
+      )}
+    </div>
+  );
+};
 
 // ----------------------------------------------------------------------------
 // 1. EntryList
@@ -70,9 +176,44 @@ export const EntryList: React.FC<EntryListProps> = ({
   afterSearch,
   isTrashMode = false,
   onEmptyTrash,
+  sortBy = "favorites_first",
+  onSortChange,
+  customCategories = [],
+  onBulkMoveCategory,
+  onBulkSoftDelete,
+  onBulkRestore,
 }) => {
   const { t } = useI18n();
+  useLabelStylesVersion();
   const widthStyle = typeof width === "number" ? `${width}px` : width;
+  const [isSelectMode, setIsSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [moveTarget, setMoveTarget] = useState("");
+
+  useEffect(() => {
+    setSelectedIds((prev) => prev.filter((id) => headers.some((h) => h.id === id)));
+  }, [headers]);
+
+  useEffect(() => {
+    setIsSelectMode(false);
+    setSelectedIds([]);
+  }, [isTrashMode]);
+
+  const toggleItemSelection = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleToggleSelectAll = () => {
+    if (selectedIds.length === headers.length) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(headers.map((h) => h.id));
+    }
+  };
+
+  const canBulk = Boolean(onBulkSoftDelete || onBulkMoveCategory || onBulkRestore);
 
   // Micro-Tension Bounce: shared zero-re-render physical spring at scroll boundaries
   const {
@@ -151,6 +292,133 @@ export const EntryList: React.FC<EntryListProps> = ({
 
       {afterSearch}
 
+      {/* Sort & Bulk Selection Toolbar */}
+      {(onSortChange || (canBulk && headers.length > 0)) && (
+        <div className="px-3 py-1.5 border-b border-zinc-200/70 dark:border-zinc-800/70 bg-white/50 dark:bg-zinc-900/40 flex flex-col gap-1.5 shrink-0">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            {!isTrashMode && onSortChange ? (
+              <div className="flex items-center gap-0.5 text-[11px] text-zinc-500 dark:text-zinc-400 min-w-0">
+                <ArrowUpDown size={11} className="shrink-0" />
+                <Select
+                  ariaLabel={t("sort.label")}
+                  value={sortBy}
+                  onChange={(val) => onSortChange(val as EntrySortBy)}
+                  size="xs"
+                  variant="ghost"
+                  menuMinWidth={165}
+                  options={[
+                    { value: "favorites_first", label: t("sort.favoritesFirst") },
+                    { value: "updated_desc", label: t("sort.updatedDesc") },
+                    { value: "title_asc", label: t("sort.titleAsc") },
+                    { value: "title_desc", label: t("sort.titleDesc") },
+                  ]}
+                />
+              </div>
+            ) : (
+              <span />
+            )}
+
+            {canBulk && headers.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsSelectMode((v) => !v);
+                  setSelectedIds([]);
+                }}
+                className={`text-[11px] font-semibold px-2 py-0.5 rounded-lg transition-colors cursor-pointer ${
+                  isSelectMode
+                    ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
+                    : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+                }`}
+              >
+                {isSelectMode ? t("bulk.cancel") : t("bulk.select")}
+              </button>
+            )}
+          </div>
+
+          {isSelectMode && (
+            <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-zinc-200/70 dark:border-zinc-800/70">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleToggleSelectAll}
+                  className="text-[10px] font-semibold px-2 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer"
+                >
+                  {t("bulk.selectAll")}
+                </button>
+                <span className="text-[10px] font-mono text-zinc-500">
+                  {t("bulk.selectedCount", { count: selectedIds.length })}
+                </span>
+              </div>
+
+              {selectedIds.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  {!isTrashMode && onBulkMoveCategory && (
+                    <Select
+                      ariaLabel={t("bulk.move")}
+                      value={moveTarget}
+                      placeholder={t("bulk.movePlaceholder")}
+                      size="xs"
+                      align="right"
+                      menuMinWidth={170}
+                      onChange={async (target) => {
+                        if (!target) return;
+                        await onBulkMoveCategory(selectedIds, target);
+                        setMoveTarget("");
+                        setSelectedIds([]);
+                        setIsSelectMode(false);
+                      }}
+                      options={[
+                        { value: "login", label: t("cat.login"), group: t("cat.heading") },
+                        { value: "card", label: t("cat.card"), group: t("cat.heading") },
+                        { value: "note", label: t("cat.note"), group: t("cat.heading") },
+                        ...customCategories.map((c) => ({
+                          value: c.name,
+                          label: c.name,
+                          icon: <LabelIcon labelName={c.name} size={11} />,
+                          group: t("cat.customHeading"),
+                        })),
+                      ]}
+                    />
+                  )}
+
+                  {isTrashMode && onBulkRestore ? (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onBulkRestore(selectedIds);
+                        setSelectedIds([]);
+                        setIsSelectMode(false);
+                      }}
+                      className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                    >
+                      <RotateCcw size={11} />
+                      <span>{t("bulk.restore")}</span>
+                    </button>
+                  ) : (
+                    !isTrashMode &&
+                    onBulkSoftDelete && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onBulkSoftDelete(selectedIds);
+                          setSelectedIds([]);
+                          setIsSelectMode(false);
+                        }}
+                        className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 cursor-pointer"
+                      >
+                        <Trash2 size={11} />
+                        <span>{t("bulk.delete")}</span>
+                      </button>
+                    )
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Scroll Viewport Container with Boundary Vignettes */}
       <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden border-b border-zinc-200/50 dark:border-zinc-800/50">
         <RubberBandGlowBars
@@ -224,11 +492,11 @@ export const EntryList: React.FC<EntryListProps> = ({
               </div>
             ) : (
               headers.map((item) => {
-                const isSelected = item.id === selectedId;
+                const isSelected = isSelectMode ? selectedIds.includes(item.id) : item.id === selectedId;
                 return (
                   <div
                     key={item.id}
-                    onClick={() => onSelectId(item.id)}
+                    onClick={() => (isSelectMode ? toggleItemSelection(item.id) : onSelectId(item.id))}
                     className={`relative group spotlight-card flex items-center justify-between p-2.5 sm:p-3 rounded-2xl cursor-pointer transition-all duration-150 border active:scale-[0.99] ${
                       isSelected
                         ? "bg-zinc-100 dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-300 dark:border-zinc-600 shadow-sm ring-1 ring-zinc-300/40 dark:ring-zinc-600/50 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
@@ -237,6 +505,11 @@ export const EntryList: React.FC<EntryListProps> = ({
                   >
                     <SpotlightBorder radius={16} />
                     <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
+                      {isSelectMode && (
+                        <span className="shrink-0 text-zinc-700 dark:text-zinc-200">
+                          {isSelected ? <CheckSquare size={16} /> : <Square size={16} className="text-zinc-400" />}
+                        </span>
+                      )}
                       <div
                         className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
                           isSelected
@@ -244,7 +517,7 @@ export const EntryList: React.FC<EntryListProps> = ({
                             : "bg-zinc-100 dark:bg-zinc-800 border-zinc-200/70 dark:border-zinc-700/60 text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100 group-hover:border-zinc-300 dark:group-hover:border-zinc-600"
                         }`}
                       >
-                        {getCategoryIcon(item.category)}
+                        {getCategoryIcon(getEntryTemplate(item))}
                       </div>
                       <div className="flex flex-col min-w-0 flex-1 overflow-hidden">
                         <span
@@ -256,9 +529,14 @@ export const EntryList: React.FC<EntryListProps> = ({
                         >
                           {item.title}
                         </span>
-                        <span className="text-[10px] text-zinc-500 dark:text-zinc-400 font-medium capitalize truncate block w-full">
-                          {item.category}
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
+                          <span className="text-[10px] text-zinc-500 dark:text-zinc-400 font-medium capitalize truncate shrink-0">
+                            {getEntryTemplate(item)}
+                          </span>
+                          <EntryRowLabels
+                            labels={getEntryCategories(item).filter((c) => !isBuiltinTemplate(c))}
+                          />
+                        </div>
                       </div>
                     </div>
 

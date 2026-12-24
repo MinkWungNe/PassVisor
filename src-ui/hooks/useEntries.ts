@@ -6,9 +6,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  bulkMoveCategory,
+  bulkRestoreEntries,
+  bulkSoftDeleteEntries,
   createCategory,
   createEntry,
   deleteCategory,
+  duplicateEntry as apiDuplicateEntry,
   renameCategory as apiRenameCategory,
   emptyTrash,
   getEntry,
@@ -23,7 +27,16 @@ import {
   toggleFavorite,
   updateEntry,
 } from "../services/tauriApi";
-import { CustomCategory, VaultEntry, VaultEntryHeader } from "../types";
+import {
+  CustomCategory,
+  EntrySortBy,
+  getEntryCategories,
+  getEntryTemplate,
+  isBuiltinTemplate,
+  VaultEntry,
+  VaultEntryHeader,
+} from "../types";
+import { deleteLabelStyle } from "../services/labelStyles";
 import { getErrorMessage } from "../utils/error";
 
 export interface EntriesHookState {
@@ -35,6 +48,7 @@ export interface EntriesHookState {
   selectedEntry: VaultEntry | null;
   selectedId: string | null;
   selectedCategory: string;
+  sortBy: EntrySortBy;
   isTrashView: boolean;
   isSelectedEntryTrashed: boolean;
   selectedTrashedDeletedAt: number | null;
@@ -42,10 +56,15 @@ export interface EntriesHookState {
   isLoading: boolean;
   error: string | null;
   setSelectedCategory: (cat: string) => void;
+  setSortBy: (sort: EntrySortBy) => void;
   setSearchQuery: (query: string) => void;
   selectEntryById: (id: string | null) => Promise<void>;
   reloadHeaders: () => Promise<void>;
   saveEntry: (entry: VaultEntry, isNew: boolean) => Promise<boolean>;
+  duplicateVaultEntry: (id: string) => Promise<VaultEntry | null>;
+  bulkMoveEntriesCategory: (ids: string[], category: string) => Promise<number>;
+  bulkRemoveEntries: (ids: string[]) => Promise<number>;
+  bulkRestoreTrashedEntries: (ids: string[]) => Promise<number>;
   removeEntry: (id: string) => Promise<boolean>;
   restoreTrashedEntry: (id: string) => Promise<boolean>;
   purgeTrashedEntry: (id: string) => Promise<boolean>;
@@ -57,8 +76,17 @@ export interface EntriesHookState {
   clearCache: () => void;
 }
 
-function sortHeaders(list: VaultEntryHeader[]): VaultEntryHeader[] {
+function sortHeaders(list: VaultEntryHeader[], sortBy: EntrySortBy = "favorites_first"): VaultEntryHeader[] {
   return [...list].sort((a, b) => {
+    if (sortBy === "title_asc") {
+      return a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+    }
+    if (sortBy === "title_desc") {
+      return b.title.localeCompare(a.title, undefined, { sensitivity: "base" });
+    }
+    if (sortBy === "updated_desc") {
+      return b.updated_at - a.updated_at;
+    }
     if (a.is_favorite !== b.is_favorite) {
       return a.is_favorite ? -1 : 1;
     }
@@ -75,6 +103,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
   const [selectedEntry, setSelectedEntry] = useState<VaultEntry | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategoryState] = useState<string>("all");
+  const [sortBy, setSortBy] = useState<EntrySortBy>("favorites_first");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -224,14 +253,29 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
       login: 0,
       card: 0,
       note: 0,
+      identity: 0,
+      wifi: 0,
+      ssh_key: 0,
+      bank: 0,
       trash: trashedHeaders.length,
     };
+    const canonicalLabelByLower = new Map<string, string>();
     for (const cat of customCategories) {
       next[cat.name] = 0;
+      canonicalLabelByLower.set(cat.name.toLowerCase(), cat.name);
     }
     for (const item of vaultHeaders) {
       if (item.is_favorite) next.favorites += 1;
-      next[item.category] = (next[item.category] ?? 0) + 1;
+      const tpl = getEntryTemplate(item);
+      if (tpl in next) {
+        next[tpl] = (next[tpl] ?? 0) + 1;
+      }
+      for (const lbl of getEntryCategories(item)) {
+        if (!isBuiltinTemplate(lbl)) {
+          const canonical = canonicalLabelByLower.get(lbl.toLowerCase()) ?? lbl;
+          next[canonical] = (next[canonical] ?? 0) + 1;
+        }
+      }
     }
     return next;
   }, [vaultHeaders, trashedHeaders.length, customCategories]);
@@ -243,24 +287,43 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
       return trashedHeaders.filter((item) => item.title.toLowerCase().includes(queryLower));
     }
 
+    const metaById = new Map<string, { categories: string[]; template: string | null | undefined }>();
+    for (const h of vaultHeaders) {
+      metaById.set(h.id, { categories: getEntryCategories(h), template: h.template });
+    }
+
     const source = queryLower
-      ? (searchMatches ?? vaultHeaders.filter((item) => item.title.toLowerCase().includes(queryLower))).filter(
-          (item) => item.category.toLowerCase() !== "totp"
-        )
+      ? (searchMatches ?? vaultHeaders.filter((item) => item.title.toLowerCase().includes(queryLower)))
+          .filter((item) => item.category.toLowerCase() !== "totp")
+          .map((item) => {
+            const cached = metaById.get(item.id);
+            return {
+              ...item,
+              categories:
+                item.categories && item.categories.length > 0
+                  ? item.categories
+                  : cached?.categories ?? getEntryCategories(item),
+              template: item.template ?? cached?.template ?? null,
+            };
+          })
       : vaultHeaders;
 
-    return source.filter((item) => {
+    const isSystemCat = isBuiltinTemplate(selectedCategory);
+    const selectedLower = selectedCategory.toLowerCase();
+    const filtered = source.filter((item) => {
       if (selectedCategory === "favorites" && !item.is_favorite) return false;
-      if (
-        selectedCategory !== "all" &&
-        selectedCategory !== "favorites" &&
-        item.category !== selectedCategory
-      ) {
-        return false;
+      if (selectedCategory !== "all" && selectedCategory !== "favorites") {
+        if (isSystemCat) {
+          if (getEntryTemplate(item) !== selectedLower) return false;
+        } else if (!getEntryCategories(item).some((c) => c.toLowerCase() === selectedLower)) {
+          return false;
+        }
       }
       return true;
     });
-  }, [vaultHeaders, trashedHeaders, searchMatches, selectedCategory, searchQuery]);
+
+    return sortHeaders(filtered, sortBy);
+  }, [vaultHeaders, trashedHeaders, searchMatches, selectedCategory, sortBy, searchQuery]);
 
   const selectEntryById = useCallback(async (id: string | null) => {
     const requestId = ++detailRequestIdRef.current;
@@ -301,6 +364,86 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
       }
     },
     [reloadHeaders, selectEntryById]
+  );
+
+  const duplicateVaultEntry = useCallback(
+    async (id: string): Promise<VaultEntry | null> => {
+      try {
+        const created = await apiDuplicateEntry(id);
+        await reloadHeaders();
+        await selectEntryById(created.id);
+        return created;
+      } catch (err: unknown) {
+        console.error("Failed to duplicate entry:", err);
+        setError(getErrorMessage(err));
+        return null;
+      }
+    },
+    [reloadHeaders, selectEntryById]
+  );
+
+  const bulkMoveEntriesCategory = useCallback(
+    async (ids: string[], category: string): Promise<number> => {
+      try {
+        const moved = await bulkMoveCategory(ids, category);
+        if (moved > 0) {
+          if (selectedId && ids.includes(selectedId)) {
+            await selectEntryById(selectedId);
+          }
+          await reloadHeaders();
+        }
+        return moved;
+      } catch (err: unknown) {
+        console.error("Failed to bulk move entries:", err);
+        setError(getErrorMessage(err));
+        return 0;
+      }
+    },
+    [selectedId, selectEntryById, reloadHeaders]
+  );
+
+  const bulkRemoveEntries = useCallback(
+    async (ids: string[]): Promise<number> => {
+      try {
+        const deleted = await bulkSoftDeleteEntries(ids);
+        if (deleted > 0) {
+          if (selectedId && ids.includes(selectedId)) {
+            detailRequestIdRef.current += 1;
+            setSelectedId(null);
+            setSelectedEntry(null);
+          }
+          await reloadHeaders();
+        }
+        return deleted;
+      } catch (err: unknown) {
+        console.error("Failed to bulk delete entries:", err);
+        setError(getErrorMessage(err));
+        return 0;
+      }
+    },
+    [selectedId, reloadHeaders]
+  );
+
+  const bulkRestoreTrashedEntries = useCallback(
+    async (ids: string[]): Promise<number> => {
+      try {
+        const restored = await bulkRestoreEntries(ids);
+        if (restored > 0) {
+          if (selectedId && ids.includes(selectedId)) {
+            detailRequestIdRef.current += 1;
+            setSelectedId(null);
+            setSelectedEntry(null);
+          }
+          await reloadHeaders();
+        }
+        return restored;
+      } catch (err: unknown) {
+        console.error("Failed to bulk restore entries:", err);
+        setError(getErrorMessage(err));
+        return 0;
+      }
+    },
+    [selectedId, reloadHeaders]
   );
 
   const removeEntry = useCallback(
@@ -429,11 +572,24 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         const target = customCategories.find((c) => c.id === id);
         const deleted = await deleteCategory(id);
         if (deleted) {
+          if (target) deleteLabelStyle(target.name);
           if (target && selectedCategory === target.name) {
             setSelectedCategory("all");
           }
-          if (target && selectedEntry?.category === target.name) {
-            setSelectedEntry((prev) => (prev ? { ...prev, category: "note" } : prev));
+          if (target) {
+            const targetLower = target.name.toLowerCase();
+            setSelectedEntry((prev) => {
+              if (!prev) return prev;
+              const nextCat = prev.category.toLowerCase() === targetLower ? "note" : prev.category;
+              const nextCats = (prev.categories ?? []).filter(
+                (c) => c.toLowerCase() !== targetLower
+              );
+              return {
+                ...prev,
+                category: nextCat,
+                categories: nextCats.length > 0 ? nextCats : [nextCat],
+              };
+            });
           }
           await reloadHeaders();
         }
@@ -455,8 +611,17 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         if (target && selectedCategory === target.name) {
           setSelectedCategory(updated.name);
         }
-        if (target && selectedEntry?.category === target.name) {
-          setSelectedEntry((prev) => (prev ? { ...prev, category: updated.name } : prev));
+        if (target) {
+          const targetLower = target.name.toLowerCase();
+          setSelectedEntry((prev) => {
+            if (!prev) return prev;
+            const nextCat =
+              prev.category.toLowerCase() === targetLower ? updated.name : prev.category;
+            const nextCats = prev.categories
+              ? prev.categories.map((c) => (c.toLowerCase() === targetLower ? updated.name : c))
+              : prev.categories;
+            return { ...prev, category: nextCat, categories: nextCats };
+          });
         }
         await reloadHeaders();
         return true;
@@ -478,6 +643,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     selectedEntry,
     selectedId,
     selectedCategory,
+    sortBy,
     isTrashView,
     isSelectedEntryTrashed,
     selectedTrashedDeletedAt,
@@ -485,10 +651,15 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     isLoading,
     error,
     setSelectedCategory,
+    setSortBy,
     setSearchQuery,
     selectEntryById,
     reloadHeaders,
     saveEntry,
+    duplicateVaultEntry,
+    bulkMoveEntriesCategory,
+    bulkRemoveEntries,
+    bulkRestoreTrashedEntries,
     removeEntry,
     restoreTrashedEntry,
     purgeTrashedEntry,

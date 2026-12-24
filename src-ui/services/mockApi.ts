@@ -6,13 +6,18 @@
 
 import {
   AndroidAutofillStatus,
+  AttachmentMeta,
   BackupPreview,
   BiometricStatus,
   BreachCheckReport,
   ConflictMode,
   CustomCategory,
+  ExportFormat,
+  getEntryCategories,
+  getEntryTemplate,
   ImportResult,
   InstalledAndroidApp,
+  isBuiltinTemplate,
   JoinSyncResult,
   ParsedTotpUri,
   QrScanResponse,
@@ -291,6 +296,8 @@ class MockVaultService {
         id: e.id,
         title: e.title,
         category: e.category,
+        categories: e.categories ? [...e.categories] : [e.category],
+        template: e.template ?? null,
         is_favorite: e.is_favorite,
         updated_at: e.updated_at,
       }));
@@ -405,6 +412,8 @@ class MockVaultService {
         id: e.id,
         title: e.title,
         category: e.category,
+        categories: e.categories ? [...e.categories] : [e.category],
+        template: e.template ?? null,
         is_favorite: e.is_favorite,
         updated_at: e.updated_at,
         deleted_at: e.deleted_at ?? null,
@@ -415,7 +424,7 @@ class MockVaultService {
     const entry = this.entries.find((e) => e.id === id && e.deleted_at != null);
     if (!entry) return false;
     const lower = entry.category.trim().toLowerCase();
-    const isBuiltIn = ["login", "card", "note", "totp"].includes(lower);
+    const isBuiltIn = isBuiltinTemplate(lower);
     if (isBuiltIn) {
       entry.category = lower;
     } else {
@@ -461,7 +470,12 @@ class MockVaultService {
     const q = query.toLowerCase().trim();
     const results = this.entries.filter((e) => {
       if (e.deleted_at != null) return false;
-      const matchCategory = !category || category === "all" || e.category === category;
+      const matchCategory =
+        !category ||
+        category === "all" ||
+        (isBuiltinTemplate(category)
+          ? getEntryTemplate(e) === category.toLowerCase()
+          : getEntryCategories(e).some((c) => c.toLowerCase() === category.toLowerCase()));
       if (!matchCategory) return false;
       if (!q) return true;
 
@@ -479,6 +493,8 @@ class MockVaultService {
       id: e.id,
       title: e.title,
       category: e.category,
+      categories: e.categories ? [...e.categories] : [e.category],
+      template: e.template ?? null,
       is_favorite: e.is_favorite,
       updated_at: e.updated_at,
     }));
@@ -514,9 +530,16 @@ class MockVaultService {
     if (!target) return false;
 
     this.categories = this.categories.filter((c) => c.id !== id);
-    this.entries = this.entries.map((entry) =>
-      entry.category === target.name ? { ...entry, category: "note" } : entry
-    );
+    const targetLower = target.name.toLowerCase();
+    this.entries = this.entries.map((entry) => {
+      const nextPrimary = entry.category.toLowerCase() === targetLower ? "note" : entry.category;
+      const nextCats = (entry.categories ?? []).filter((c) => c.toLowerCase() !== targetLower);
+      return {
+        ...entry,
+        category: nextPrimary,
+        categories: nextCats.length > 0 ? nextCats : [nextPrimary],
+      };
+    });
     this.persist();
     return true;
   }
@@ -540,9 +563,14 @@ class MockVaultService {
     const oldName = target.name;
     const updated: CustomCategory = { ...target, name, updated_at: now };
     this.categories = this.categories.map((c) => (c.id === id ? updated : c));
-    this.entries = this.entries.map((e) =>
-      e.category.toLowerCase() === oldName.toLowerCase() ? { ...e, category: name } : e
-    );
+    const oldLower = oldName.toLowerCase();
+    this.entries = this.entries.map((e) => ({
+      ...e,
+      category: e.category.toLowerCase() === oldLower ? name : e.category,
+      categories: e.categories
+        ? e.categories.map((c) => (c.toLowerCase() === oldLower ? name : c))
+        : e.categories,
+    }));
     this.persist();
     return updated;
   }
@@ -1320,6 +1348,147 @@ class MockVaultService {
 
   async reauthSyncMasterPassword(_newMasterPassword: string): Promise<SyncCycleReport> {
     return await this.syncNow();
+  }
+
+  private mockAttachments: AttachmentMeta[] = [];
+  private mockAttachmentBlobs = new Map<string, Blob>();
+
+  async duplicateEntry(id: string): Promise<VaultEntry> {
+    const src = this.entries.find((e) => e.id === id && !e.deleted_at);
+    if (!src) throw new Error("Entry not found");
+    const now = Math.floor(Date.now() / 1000);
+    const copy: MockEntryRecord = {
+      ...src,
+      id: crypto.randomUUID(),
+      title: `${src.title.trim()} (Copy)`,
+      is_favorite: false,
+      fields: src.fields.map((f) => ({ ...f, id: crypto.randomUUID() })),
+      password_history: [],
+      categories: src.categories ? [...src.categories] : [src.category],
+      template: src.template ?? null,
+      created_at: now,
+      updated_at: now,
+    };
+    this.entries.unshift(copy);
+    this.persist();
+    return copy;
+  }
+
+  async bulkMoveCategory(ids: string[], category: string): Promise<number> {
+    const idSet = new Set(ids);
+    const now = Math.floor(Date.now() / 1000);
+    let moved = 0;
+    for (const e of this.entries) {
+      if (idSet.has(e.id) && !e.deleted_at && e.category.toLowerCase() !== "totp") {
+        const existingTpl = getEntryTemplate(e);
+        if (isBuiltinTemplate(category)) {
+          e.category = category.toLowerCase();
+          e.template = category.toLowerCase();
+          const labels = getEntryCategories(e).filter((c) => !isBuiltinTemplate(c));
+          e.categories = [e.category, ...labels];
+        } else {
+          if (!e.template && existingTpl !== "custom") {
+            e.template = existingTpl;
+          }
+          const current = getEntryCategories(e);
+          if (!current.some((c) => c.toLowerCase() === category.toLowerCase())) {
+            e.categories = [...current, category];
+          }
+        }
+        e.updated_at = now;
+        moved += 1;
+      }
+    }
+    this.persist();
+    return moved;
+  }
+
+  async bulkSoftDeleteEntries(ids: string[]): Promise<number> {
+    let deleted = 0;
+    for (const id of ids) {
+      if (await this.softDeleteEntry(id)) deleted += 1;
+    }
+    return deleted;
+  }
+
+  async bulkRestoreEntries(ids: string[]): Promise<number> {
+    let restored = 0;
+    for (const id of ids) {
+      if (await this.restoreEntry(id)) restored += 1;
+    }
+    return restored;
+  }
+
+  async listEntryAttachments(entryId: string): Promise<AttachmentMeta[]> {
+    return this.mockAttachments.filter((a) => a.entry_id === entryId);
+  }
+
+  async addEntryAttachment(
+    entryId: string,
+    filePath: string,
+    overrideFilename?: string | null,
+    webFile?: File | null
+  ): Promise<AttachmentMeta> {
+    const existingCount = this.mockAttachments.filter((a) => a.entry_id === entryId).length;
+    if (existingCount >= 10) {
+      throw new Error("Attachment limit (10 files per entry) reached.");
+    }
+    const sizeBytes = webFile ? webFile.size : 1024;
+    if (sizeBytes > 5 * 1024 * 1024) {
+      throw new Error("Attachment exceeds 5 MiB limit.");
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const filename =
+      overrideFilename || webFile?.name || filePath.split(/[/\\]/).pop() || "attachment.bin";
+    const id = crypto.randomUUID();
+    const meta: AttachmentMeta = {
+      id,
+      entry_id: entryId,
+      filename,
+      mime_type: webFile?.type || "application/octet-stream",
+      size_bytes: sizeBytes,
+      created_at: now,
+      updated_at: now,
+    };
+    this.mockAttachments.unshift(meta);
+    if (webFile) {
+      this.mockAttachmentBlobs.set(id, webFile);
+    }
+    return meta;
+  }
+
+  async exportEntryAttachment(attachmentId: string, _destPath: string): Promise<number> {
+    const found = this.mockAttachments.find((a) => a.id === attachmentId);
+    if (!found) return 0;
+    const blob = this.mockAttachmentBlobs.get(attachmentId);
+    if (blob && typeof document !== "undefined") {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = found.filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+    return found.size_bytes;
+  }
+
+  async deleteEntryAttachment(attachmentId: string): Promise<boolean> {
+    const before = this.mockAttachments.length;
+    this.mockAttachments = this.mockAttachments.filter((a) => a.id !== attachmentId);
+    this.mockAttachmentBlobs.delete(attachmentId);
+    return this.mockAttachments.length < before;
+  }
+
+  async exportVaultWithReauth(
+    filePath: string,
+    _format: ExportFormat,
+    masterPassword: string,
+    backupPassword?: string | null
+  ): Promise<number> {
+    if (!masterPassword) {
+      throw { code: "INVALID_MASTER_PASSWORD", message: "Invalid master password" };
+    }
+    return await this.exportVaultBackup(filePath, backupPassword);
   }
 }
 

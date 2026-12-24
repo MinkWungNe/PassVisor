@@ -12,6 +12,7 @@ import { useFormError } from "../../hooks/useFormError";
 import { useI18n } from "../../i18n";
 import { Input } from "../common/Input";
 import { Button } from "../common/Button";
+import { Select } from "../common/Select";
 import { FormErrorSlot } from "../common/FormErrorSlot";
 import { Tooltip } from "../common/Tooltip";
 import { SpotlightBorder } from "../common/SpotlightBorder";
@@ -392,18 +393,16 @@ export const TotpForm: React.FC<TotpFormProps> = ({
                 {t("auth2fa.selectCardLabel")}
               </label>
               {vaultHeaders.length > 0 ? (
-                <select
+                <Select
+                  ariaLabel={t("auth2fa.selectCardLabel")}
                   value={selectedCardId}
-                  onChange={(e) => setSelectedCardId(e.target.value)}
+                  onChange={setSelectedCardId}
                   disabled={isBusy}
-                  className="w-full bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
-                >
-                  {vaultHeaders.map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {h.title}
-                    </option>
-                  ))}
-                </select>
+                  size="sm"
+                  spotlight
+                  className="w-full"
+                  options={vaultHeaders.map((h) => ({ value: h.id, label: h.title }))}
+                />
               ) : (
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
                   {t("auth2fa.noCardsAvailable")}
@@ -423,18 +422,16 @@ export const TotpForm: React.FC<TotpFormProps> = ({
 
           {vaultHeaders.length > 0 && (
             <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-              <select
+              <Select
+                ariaLabel={t("auth2fa.linkSectionTitle")}
                 value={linkCardId}
-                onChange={(e) => setLinkCardId(e.target.value)}
+                onChange={setLinkCardId}
                 disabled={isBusy}
-                className="flex-1 min-w-0 bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
-              >
-                {vaultHeaders.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.title}
-                  </option>
-                ))}
-              </select>
+                size="sm"
+                spotlight
+                className="flex-1 min-w-0"
+                options={vaultHeaders.map((h) => ({ value: h.id, label: h.title }))}
+              />
               <Button
                 type="button"
                 variant="secondary"

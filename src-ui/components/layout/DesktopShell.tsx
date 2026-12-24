@@ -5,7 +5,7 @@
 // ============================================================================
 
 import React from "react";
-import { CustomCategory, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
+import { CustomCategory, EntrySortBy, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
 import { ThemeMode } from "../../hooks/useTheme";
 import { useDesktopSplitters } from "../../hooks/useDesktopSplitters";
 import { TitleBar } from "../common/TitleBar";
@@ -82,6 +82,12 @@ export interface DesktopShellProps {
   onSyncNow?: () => Promise<void> | void;
   onRefreshSyncStatus?: () => Promise<void> | void;
   onOpenShortcuts?: () => void;
+  sortBy?: EntrySortBy;
+  onSortChange?: (sort: EntrySortBy) => void;
+  onDuplicateEntry?: (id: string) => void;
+  onBulkMoveCategory?: (ids: string[], category: string) => Promise<number>;
+  onBulkSoftDelete?: (ids: string[]) => Promise<number>;
+  onBulkRestore?: (ids: string[]) => Promise<number>;
   sharedOverlays: React.ReactNode;
 }
 
@@ -149,6 +155,12 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   onSyncNow,
   onRefreshSyncStatus,
   onOpenShortcuts,
+  sortBy = "favorites_first",
+  onSortChange,
+  onDuplicateEntry,
+  onBulkMoveCategory,
+  onBulkSoftDelete,
+  onBulkRestore,
   sharedOverlays,
 }) => {
   const {
@@ -219,6 +231,12 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
               searchInputRef={searchInputRef}
               isTrashMode={isTrashView}
               onEmptyTrash={onEmptyTrash}
+              sortBy={sortBy}
+              onSortChange={onSortChange}
+              customCategories={customCategories}
+              onBulkMoveCategory={onBulkMoveCategory}
+              onBulkSoftDelete={onBulkSoftDelete}
+              onBulkRestore={onBulkRestore}
             />
 
             <div
@@ -284,6 +302,8 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             deletedAt={selectedTrashedDeletedAt}
             onRestore={onRestoreEntry}
             onPurge={onPurgeEntry}
+            onDuplicate={onDuplicateEntry}
+            onToast={(msg, variant) => onNotify(msg, variant === "error" ? "error" : "info")}
           />
         )}
 

@@ -14,6 +14,8 @@ import { Modal } from "../common/Modal";
 import { Input } from "../common/Input";
 import { Button } from "../common/Button";
 import { FormErrorSlot } from "../common/FormErrorSlot";
+import { LabelStyleControls } from "./LabelStyleControls";
+import { DEFAULT_LABEL_STYLE, LabelStyle, saveLabelStyle } from "../../services/labelStyles";
 
 export interface CreateCategoryModalProps {
   isOpen: boolean;
@@ -32,12 +34,14 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
 }) => {
   const { t } = useI18n();
   const [name, setName] = useState("");
+  const [labelStyle, setLabelStyle] = useState<LabelStyle>(DEFAULT_LABEL_STYLE);
   const [isSaving, setIsSaving] = useState(false);
   const { error, isShaking, triggerError, clearError } = useFormError();
 
   useEffect(() => {
     if (isOpen) {
       setName("");
+      setLabelStyle(DEFAULT_LABEL_STYLE);
       clearError();
       setIsSaving(false);
     }
@@ -55,6 +59,7 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
     clearError();
     try {
       const created = await onCreateCategory(check.name);
+      saveLabelStyle(created.name, labelStyle);
       onClose();
       setName("");
       onCreated(created);
@@ -83,6 +88,7 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
         <p className="text-[11px] text-zinc-500 dark:text-zinc-400 -mt-1">
           {t("cat.nameHint")}
         </p>
+        <LabelStyleControls style={labelStyle} onChange={setLabelStyle} disabled={isSaving} />
         <FormErrorSlot error={error} />
         <div className="flex justify-end gap-2 pt-1">
           <Button

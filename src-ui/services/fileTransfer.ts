@@ -20,14 +20,18 @@ export function extractBaseName(pathOrUri: string): string {
   return parts[parts.length - 1] || pathOrUri;
 }
 
-export async function pickSaveBackupPath(defaultFileName: string): Promise<string | null> {
+export async function pickSaveBackupPath(
+  defaultFileName: string,
+  filterName = "PassVisor Encrypted Backup",
+  extensions: string[] = ["pvbackup"]
+): Promise<string | null> {
   if (!isTauri()) {
     return `web-download://${defaultFileName}`;
   }
   const { save } = await import("@tauri-apps/plugin-dialog");
   const selected = await save({
     defaultPath: defaultFileName,
-    filters: [{ name: "PassVisor Encrypted Backup", extensions: ["pvbackup"] }],
+    filters: [{ name: filterName, extensions }],
   });
   return typeof selected === "string" && selected.length > 0 ? selected : null;
 }

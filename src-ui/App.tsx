@@ -105,6 +105,7 @@ export function App() {
     selectedEntry,
     selectedId,
     selectedCategory,
+    sortBy,
     isTrashView,
     isSelectedEntryTrashed,
     selectedTrashedDeletedAt,
@@ -112,10 +113,15 @@ export function App() {
     isLoading: isListLoading,
     error: entriesError,
     setSelectedCategory,
+    setSortBy,
     setSearchQuery,
     selectEntryById,
     reloadHeaders,
     saveEntry,
+    duplicateVaultEntry,
+    bulkMoveEntriesCategory,
+    bulkRemoveEntries,
+    bulkRestoreTrashedEntries,
     removeEntry,
     restoreTrashedEntry,
     purgeTrashedEntry,
@@ -591,6 +597,41 @@ export function App() {
       notify(t("trash.restoredToast"), "info");
       scheduleSync();
     }
+  };
+
+  const handleDuplicateEntry = async (id: string) => {
+    const created = await duplicateVaultEntry(id);
+    if (created) {
+      notify(t("entry.duplicatedToast"), "info");
+      scheduleSync();
+    }
+  };
+
+  const handleBulkMoveCategory = async (ids: string[], category: string) => {
+    const moved = await bulkMoveEntriesCategory(ids, category);
+    if (moved > 0) {
+      notify(t("bulk.movedToast", { count: moved }), "info");
+      scheduleSync();
+    }
+    return moved;
+  };
+
+  const handleBulkSoftDelete = async (ids: string[]) => {
+    const deleted = await bulkRemoveEntries(ids);
+    if (deleted > 0) {
+      notify(t("bulk.deletedToast", { count: deleted }), "info");
+      scheduleSync();
+    }
+    return deleted;
+  };
+
+  const handleBulkRestore = async (ids: string[]) => {
+    const restored = await bulkRestoreTrashedEntries(ids);
+    if (restored > 0) {
+      notify(t("bulk.restoredToast", { count: restored }), "info");
+      scheduleSync();
+    }
+    return restored;
   };
 
   const confirmPurgeEntry = async () => {
@@ -1151,6 +1192,12 @@ export function App() {
           onRefreshSyncStatus={async () => {
             await refreshSyncStatus();
           }}
+          sortBy={sortBy}
+          onSortChange={setSortBy}
+          onDuplicateEntry={(id) => void handleDuplicateEntry(id)}
+          onBulkMoveCategory={handleBulkMoveCategory}
+          onBulkSoftDelete={handleBulkSoftDelete}
+          onBulkRestore={handleBulkRestore}
           sharedOverlays={sharedOverlays}
         />
       ) : (
@@ -1249,6 +1296,12 @@ export function App() {
             await refreshSyncStatus();
           }}
           onOpenShortcuts={() => setIsShortcutsOpen(true)}
+          sortBy={sortBy}
+          onSortChange={setSortBy}
+          onDuplicateEntry={(id) => void handleDuplicateEntry(id)}
+          onBulkMoveCategory={handleBulkMoveCategory}
+          onBulkSoftDelete={handleBulkSoftDelete}
+          onBulkRestore={handleBulkRestore}
           sharedOverlays={sharedOverlays}
         />
       )}

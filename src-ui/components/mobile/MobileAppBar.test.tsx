@@ -61,4 +61,20 @@ describe("MobileAppBar", () => {
     });
     expect(icon?.getAttribute("class")).not.toContain("text-emerald-600");
   });
+
+  it("renders quick Trash button with count badge on the left when not showing Back", () => {
+    const onOpenTrash = vi.fn();
+    const { rerender } = render(
+      <MobileAppBar title="Vault" onOpenTrash={onOpenTrash} trashCount={3} />
+    );
+
+    const trashBtn = screen.getByRole("button", { name: "Trash" });
+    expect(screen.getByTestId("mobile-trash-badge").textContent).toBe("3");
+    trashBtn.click();
+    expect(onOpenTrash).toHaveBeenCalledTimes(1);
+
+    rerender(<MobileAppBar title="Trash" showBack={true} onBack={vi.fn()} onOpenTrash={onOpenTrash} trashCount={3} />);
+    expect(screen.queryByRole("button", { name: "Trash" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Go back" })).toBeTruthy();
+  });
 });

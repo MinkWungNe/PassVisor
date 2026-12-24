@@ -5,7 +5,7 @@
 // ============================================================================
 
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Lock, RefreshCw } from "lucide-react";
+import { ArrowLeft, Lock, RefreshCw, Trash2 } from "lucide-react";
 import { SyncStatus } from "../../types";
 import { useI18n } from "../../i18n";
 
@@ -13,6 +13,8 @@ export interface MobileAppBarProps {
   title: string;
   showBack?: boolean;
   onBack?: () => void;
+  onOpenTrash?: () => void;
+  trashCount?: number;
   onLock?: () => void;
   syncStatus?: SyncStatus | null;
   isSyncing?: boolean;
@@ -23,6 +25,8 @@ export const MobileAppBar: React.FC<MobileAppBarProps> = ({
   title,
   showBack = false,
   onBack,
+  onOpenTrash,
+  trashCount = 0,
   onLock,
   syncStatus,
   isSyncing = false,
@@ -55,9 +59,9 @@ export const MobileAppBar: React.FC<MobileAppBarProps> = ({
 
   return (
     <header className="min-h-14 w-full pt-[var(--safe-top,env(safe-area-inset-top,0px))] bg-zinc-100 dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800 grid grid-cols-[minmax(44px,1fr)_auto_minmax(44px,1fr)] items-center px-2 select-none shrink-0 z-50 relative transition-colors duration-200">
-      {/* Left slot: Back button (symmetric grid column keeps title truly centered) */}
+      {/* Left slot: Back button or quick Trash access (symmetric grid column keeps title truly centered) */}
       <div className="h-14 flex items-center justify-start">
-        {showBack && (
+        {showBack ? (
           <button
             type="button"
             onClick={onBack}
@@ -66,7 +70,24 @@ export const MobileAppBar: React.FC<MobileAppBarProps> = ({
           >
             <ArrowLeft size={20} />
           </button>
-        )}
+        ) : onOpenTrash ? (
+          <button
+            type="button"
+            onClick={onOpenTrash}
+            aria-label={t("cat.trash")}
+            className="relative w-11 h-11 rounded-full flex items-center justify-center text-zinc-600 dark:text-zinc-400 active:scale-95 hover:bg-zinc-200 dark:hover:bg-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-100 transition-all cursor-pointer"
+          >
+            <Trash2 size={18} />
+            {trashCount > 0 && (
+              <span
+                data-testid="mobile-trash-badge"
+                className="absolute top-2 right-1.5 min-w-4 h-4 px-1 rounded-full bg-amber-500 text-white text-[9px] font-mono font-bold leading-none flex items-center justify-center ring-2 ring-zinc-100 dark:ring-zinc-950"
+              >
+                {trashCount > 99 ? "99+" : trashCount}
+              </span>
+            )}
+          </button>
+        ) : null}
       </div>
 
       {/* Center slot: Page title */}

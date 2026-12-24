@@ -29,11 +29,23 @@ import {
   History,
   ChevronDown,
   Smartphone,
+  Calendar,
+  CopyPlus,
+  Paperclip,
+  Download,
 } from "lucide-react";
-import { VaultEntry, CustomField } from "../../types";
+import { AttachmentMeta, getEntryCategories, getEntryTemplate, isBuiltinTemplate, VaultEntry, CustomField } from "../../types";
 import { getCategoryIcon } from "../common/categoryIcon";
+import { LabelIcon } from "../common/LabelIcon";
+import { getLabelStyle, LABEL_COLOR_TOKENS, useLabelStylesVersion } from "../../services/labelStyles";
 import { calculatePasswordStrength } from "../../services/passwordGen";
-import { isTauri } from "../../services/tauriApi";
+import {
+  addEntryAttachment,
+  deleteEntryAttachment,
+  exportEntryAttachment,
+  isTauri,
+  listEntryAttachments,
+} from "../../services/tauriApi";
 import { useI18n } from "../../i18n";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
@@ -56,6 +68,8 @@ export interface EntryDetailProps {
   deletedAt?: number | null;
   onRestore?: (id: string) => void;
   onPurge?: (id: string) => void;
+  onDuplicate?: (id: string) => void;
+  onToast?: (msg: string, variant?: "success" | "error") => void;
 }
 
 export function parseSafeHttpUrl(rawUrl: string): string | null {
@@ -83,12 +97,30 @@ function getFieldIcon(field: CustomField, size = 14) {
   if (field.field_type === "url") return <Globe size={size} />;
   if (field.field_type === "concealed") return <Lock size={size} />;
   if (field.field_type === "totp") return <ShieldCheck size={size} />;
+  if (field.field_type === "date") return <Calendar size={size} />;
 
   const lbl = field.label.toLowerCase();
   if (lbl.includes("user") || lbl.includes("email") || lbl.includes("login") || lbl.includes("account")) {
     return <User size={size} />;
   }
   return <Hash size={size} />;
+}
+
+function getDateExpiryStatus(value: string): "expired" | "soon" | null {
+  const trimmed = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null;
+  const targetMs = Date.parse(`${trimmed}T23:59:59Z`);
+  if (Number.isNaN(targetMs)) return null;
+  const diffDays = Math.floor((targetMs - Date.now()) / 86_400_000);
+  if (diffDays < 0) return "expired";
+  if (diffDays <= 30) return "soon";
+  return null;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 // ----------------------------------------------------------------------------
@@ -108,11 +140,16 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
   deletedAt = null,
   onRestore,
   onPurge,
+  onDuplicate,
+  onToast,
 }) => {
   const { t } = useI18n();
+  useLabelStylesVersion();
   const [revealedFields, setRevealedFields] = useState<Record<string, boolean>>({});
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [revealedHistory, setRevealedHistory] = useState<Record<number, boolean>>({});
+  const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
+  const [isAttBusy, setIsAttBusy] = useState(false);
   const copiedNotes = copiedFieldId === "entry_notes";
   const {
     scrollRef,
@@ -133,7 +170,93 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
     }
-  }, [entry?.id, scrollRef]);
+    if (!entry?.id || isTrashed) {
+      setAttachments([]);
+      return;
+    }
+    let active = true;
+    listEntryAttachments(entry.id)
+      .then((list) => {
+        if (active) setAttachments(list);
+      })
+      .catch(() => {
+        if (active) setAttachments([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [entry?.id, isTrashed, scrollRef]);
+
+  const pickBrowserFile = (): Promise<File | null> =>
+    new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.onchange = () => resolve(input.files?.[0] ?? null);
+      input.oncancel = () => resolve(null);
+      input.click();
+    });
+
+  const handleAddAttachment = async () => {
+    if (!entry || isAttBusy) return;
+    setIsAttBusy(true);
+    try {
+      if (isTauri()) {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        const selected = await open({ multiple: false, directory: false });
+        if (!selected || Array.isArray(selected)) return;
+        const added = await addEntryAttachment(entry.id, selected);
+        setAttachments((prev) => [added, ...prev]);
+        onToast?.(t("att.addedToast"), "success");
+      } else {
+        const file = await pickBrowserFile();
+        if (!file) return;
+        const added = await addEntryAttachment(entry.id, file.name, file.name, file);
+        setAttachments((prev) => [added, ...prev]);
+        onToast?.(t("att.addedToast"), "success");
+      }
+    } catch {
+      onToast?.(t("att.errAction"), "error");
+    } finally {
+      setIsAttBusy(false);
+    }
+  };
+
+  const handleDownloadAttachment = async (att: AttachmentMeta) => {
+    if (isAttBusy) return;
+    setIsAttBusy(true);
+    try {
+      if (isTauri()) {
+        const { save } = await import("@tauri-apps/plugin-dialog");
+        const dest = await save({ defaultPath: att.filename });
+        if (!dest) return;
+        await exportEntryAttachment(att.id, dest);
+        onToast?.(t("att.savedToast"), "success");
+      } else {
+        await exportEntryAttachment(att.id, att.filename);
+        onToast?.(t("att.savedToast"), "success");
+      }
+    } catch {
+      onToast?.(t("att.errAction"), "error");
+    } finally {
+      setIsAttBusy(false);
+    }
+  };
+
+  const handleDeleteAttachment = async (attId: string) => {
+    if (isAttBusy) return;
+    setIsAttBusy(true);
+    try {
+      const ok = await deleteEntryAttachment(attId);
+      if (ok) {
+        setAttachments((prev) => prev.filter((a) => a.id !== attId));
+        onToast?.(t("att.deletedToast"), "success");
+      }
+    } catch {
+      onToast?.(t("att.errAction"), "error");
+    } finally {
+      setIsAttBusy(false);
+    }
+  };
 
   const toggleReveal = (fieldId: string) => {
     setRevealedFields((prev) => ({ ...prev, [fieldId]: !prev[fieldId] }));
@@ -257,7 +380,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
           {/* Identity Icon & Title Group */}
           <div className="flex items-center gap-3.5 min-w-0 flex-1">
             <div className="w-11 h-11 rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/90 dark:border-zinc-700/80 flex items-center justify-center text-zinc-700 dark:text-zinc-200 shrink-0 shadow-xs">
-              {getCategoryIcon(entry.category, 20)}
+              {getCategoryIcon(getEntryTemplate(entry), 20)}
             </div>
             <div className="flex flex-col min-w-0 flex-1">
               <h2 className="text-xl sm:text-2xl font-bold text-zinc-950 dark:text-white tracking-tight break-words leading-tight">
@@ -265,8 +388,22 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
               </h2>
               <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 uppercase tracking-wider whitespace-nowrap shrink-0">
-                  {entry.category}
+                  {getEntryTemplate(entry)}
                 </span>
+                {getEntryCategories(entry)
+                  .filter((c) => !isBuiltinTemplate(c))
+                  .map((lbl) => {
+                    const tokens = LABEL_COLOR_TOKENS[getLabelStyle(lbl).color];
+                    return (
+                      <span
+                        key={lbl}
+                        className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-lg border whitespace-nowrap shrink-0 ${tokens.chip}`}
+                      >
+                        <LabelIcon labelName={lbl} size={10} />
+                        <span>{lbl}</span>
+                      </span>
+                    );
+                  })}
                 <span className="text-xs leading-none text-zinc-300 dark:text-zinc-700">•</span>
                 <span className="flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
                   <Clock size={11} className="shrink-0" />
@@ -328,6 +465,18 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                   <Edit3 size={13} className="text-zinc-500 dark:text-zinc-400" />
                   <span>{t("detail.edit")}</span>
                 </button>
+                {onDuplicate && (
+                  <Tooltip content={t("entry.duplicate")} placement="top">
+                    <button
+                      type="button"
+                      onClick={() => onDuplicate(entry.id)}
+                      aria-label={t("entry.duplicate")}
+                      className="p-2.5 sm:p-2 shrink-0 rounded-xl border border-zinc-200/70 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 shadow-2xs hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                    >
+                      <CopyPlus size={15} />
+                    </button>
+                  </Tooltip>
+                )}
                 <button
                   type="button"
                   onClick={() => onDelete(entry.id)}
@@ -414,6 +563,21 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                             )}
                           </div>
                         )}
+                        {field.field_type === "date" && field.value && (() => {
+                          const status = getDateExpiryStatus(field.value);
+                          if (!status) return null;
+                          return (
+                            <span
+                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md border whitespace-nowrap ${
+                                status === "expired"
+                                  ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30"
+                                  : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30"
+                              }`}
+                            >
+                              {status === "expired" ? t("date.expired") : t("date.expiringSoon")}
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       {/* Action Suite: Reveal / Open Link / Copy */}
@@ -565,6 +729,75 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {/* 3c. Encrypted Attachments */}
+        {!isTrashed && (
+          <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800/90 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
+                <Paperclip size={12} />
+                <span>{t("att.title")}</span>
+                {attachments.length > 0 && (
+                  <span className="font-mono text-[10px] text-zinc-400">({attachments.length})</span>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={isAttBusy}
+                onClick={handleAddAttachment}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Plus size={12} />
+                <span>{t("att.add")}</span>
+              </button>
+            </div>
+            {attachments.length === 0 ? (
+              <p className="text-xs text-zinc-400 dark:text-zinc-500">{t("att.empty")}</p>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                {attachments.map((att) => (
+                  <div
+                    key={att.id}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950/80 border border-zinc-200/70 dark:border-zinc-800/70"
+                  >
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-xs font-medium text-zinc-800 dark:text-zinc-200 truncate">
+                        {att.filename}
+                      </span>
+                      <span className="text-[10px] font-mono text-zinc-400 dark:text-zinc-500">
+                        {formatBytes(att.size_bytes)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Tooltip content={t("att.download")} placement="top">
+                        <button
+                          type="button"
+                          disabled={isAttBusy}
+                          onClick={() => handleDownloadAttachment(att)}
+                          aria-label={`${t("att.download")} ${att.filename}`}
+                          className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                        >
+                          <Download size={13} />
+                        </button>
+                      </Tooltip>
+                      <Tooltip content={t("att.delete")} placement="top">
+                        <button
+                          type="button"
+                          disabled={isAttBusy}
+                          onClick={() => handleDeleteAttachment(att.id)}
+                          aria-label={`${t("att.delete")} ${att.filename}`}
+                          className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </Tooltip>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

@@ -5,9 +5,9 @@
 //              BottomNav.
 // ============================================================================
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
-import { CustomCategory, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
+import { BuiltinTemplate, CustomCategory, EntrySortBy, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
 import { ThemeMode } from "../../hooks/useTheme";
 import { useI18n } from "../../i18n";
 import { MobileAppBar } from "../mobile/MobileAppBar";
@@ -16,6 +16,7 @@ import { CategoryFilterChips } from "../mobile/CategoryFilterChips";
 import { VaultFabSpeedDial } from "../mobile/VaultFabSpeedDial";
 import { MobileGeneratorView } from "../mobile/MobileGeneratorView";
 import { EntryForm } from "../dashboard/EntryForm";
+import { TemplatePickerContent } from "../dashboard/TemplatePickerContent";
 import { EntryDetail } from "../dashboard/EntryDetail";
 import { EntryList } from "../dashboard/EntryList";
 import { MobileSettingsSection, SettingsView } from "../dashboard/SettingsView";
@@ -93,6 +94,12 @@ export interface MobileShellProps {
   isSyncing?: boolean;
   onSyncNow?: () => Promise<void> | void;
   onRefreshSyncStatus?: () => Promise<void> | void;
+  sortBy?: EntrySortBy;
+  onSortChange?: (sort: EntrySortBy) => void;
+  onDuplicateEntry?: (id: string) => void;
+  onBulkMoveCategory?: (ids: string[], category: string) => Promise<number>;
+  onBulkSoftDelete?: (ids: string[]) => Promise<number>;
+  onBulkRestore?: (ids: string[]) => Promise<number>;
   sharedOverlays: React.ReactNode;
 }
 
@@ -166,9 +173,25 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   isSyncing = false,
   onSyncNow,
   onRefreshSyncStatus,
+  sortBy = "favorites_first",
+  onSortChange,
+  onDuplicateEntry,
+  onBulkMoveCategory,
+  onBulkSoftDelete,
+  onBulkRestore,
   sharedOverlays,
 }) => {
   const { t } = useI18n();
+  const [pickedTemplate, setPickedTemplate] = useState<BuiltinTemplate | null>(null);
+
+  useEffect(() => {
+    if (!isFormOpen) {
+      setPickedTemplate(null);
+    }
+  }, [isFormOpen]);
+
+  const showMobileTemplatePicker =
+    isFormOpen && !editingEntry && !isPromotingFromTotp && pickedTemplate === null;
 
   const settingsSectionTitle = (sec: MobileSettingsSection): string => {
     switch (sec) {
@@ -210,10 +233,17 @@ export const MobileShell: React.FC<MobileShellProps> = ({
     ? t("gen.title")
     : mobileTab === "settings"
     ? t("nav.settings")
+    : isTrashView
+    ? t("cat.trash")
     : t("nav.vault");
 
   const showBack = Boolean(
-    isFormOpen || isTotpFormOpen || selectedEntry || isSecurityAuditOpen || isInSettingsSubPage
+    isFormOpen ||
+      isTotpFormOpen ||
+      selectedEntry ||
+      isSecurityAuditOpen ||
+      isInSettingsSubPage ||
+      (mobileTab === "vault" && isTrashView)
   );
 
   return (
@@ -232,8 +262,14 @@ export const MobileShell: React.FC<MobileShellProps> = ({
             onCloseSecurityAudit();
           } else if (isInSettingsSubPage) {
             onMobileSettingsSectionChange(null);
+          } else if (mobileTab === "vault" && isTrashView) {
+            onSelectCategory("all");
           }
         }}
+        onOpenTrash={
+          mobileTab === "vault" && !isTrashView ? () => onSelectCategory("trash") : undefined
+        }
+        trashCount={counts.trash ?? 0}
         onLock={onLock}
         syncStatus={syncStatus}
         isSyncing={isSyncing}
@@ -241,11 +277,23 @@ export const MobileShell: React.FC<MobileShellProps> = ({
       />
 
       <main className="relative flex-1 overflow-hidden flex flex-col">
-        {isFormOpen ? (
+        {showMobileTemplatePicker ? (
+          <div className="flex-1 overflow-y-auto animate-view-fade">
+            <TemplatePickerContent
+              isMobilePage={true}
+              onSelectTemplate={(template) => setPickedTemplate(template)}
+            />
+          </div>
+        ) : isFormOpen ? (
           <div className="flex-1 overflow-y-auto animate-view-fade">
             <EntryForm
+              key={pickedTemplate ?? editingEntry?.id ?? "mobile-form"}
               initialEntry={editingEntry}
-              initialCategory={newEntryCategory}
+              initialTemplate={pickedTemplate}
+              initialCategory={pickedTemplate ?? newEntryCategory}
+              onChangeTemplate={
+                !editingEntry && !isPromotingFromTotp ? () => setPickedTemplate(null) : undefined
+              }
               customCategories={customCategories}
               onSave={onSaveEntry}
               onCancel={onCloseForm}
@@ -286,6 +334,8 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               deletedAt={selectedTrashedDeletedAt}
               onRestore={onRestoreEntry}
               onPurge={onPurgeEntry}
+              onDuplicate={onDuplicateEntry}
+              onToast={(msg, variant) => onNotify(msg, variant === "error" ? "error" : "info")}
             />
           </div>
         ) : isSecurityAuditOpen ? (
@@ -313,16 +363,24 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                 isMobile={true}
                 isTrashMode={isTrashView}
                 onEmptyTrash={onEmptyTrash}
+                sortBy={sortBy}
+                onSortChange={onSortChange}
+                customCategories={customCategories}
+                onBulkMoveCategory={onBulkMoveCategory}
+                onBulkSoftDelete={onBulkSoftDelete}
+                onBulkRestore={onBulkRestore}
                 afterSearch={
                   <>
-                    <CategoryFilterChips
-                      selectedCategory={selectedCategory}
-                      onSelectCategory={onSelectCategory}
-                      customCategories={customCategories}
-                      onOpenCreateCategory={onOpenCreateCategory}
-                      onDeleteCategory={onDeleteCategory}
-                      counts={counts}
-                    />
+                    {!isTrashView && (
+                      <CategoryFilterChips
+                        selectedCategory={selectedCategory}
+                        onSelectCategory={onSelectCategory}
+                        customCategories={customCategories}
+                        onOpenCreateCategory={onOpenCreateCategory}
+                        onDeleteCategory={onDeleteCategory}
+                        counts={counts}
+                      />
+                    )}
                     {isTrashView && headers.length > 0 && (
                       <div className="px-3 py-2 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 flex items-center justify-between gap-2 min-w-0">
                         <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 truncate min-w-0">

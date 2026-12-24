@@ -14,6 +14,13 @@ import { Modal } from "../common/Modal";
 import { Input } from "../common/Input";
 import { Button } from "../common/Button";
 import { FormErrorSlot } from "../common/FormErrorSlot";
+import { LabelStyleControls } from "./LabelStyleControls";
+import {
+  DEFAULT_LABEL_STYLE,
+  getLabelStyle,
+  LabelStyle,
+  renameLabelStyle,
+} from "../../services/labelStyles";
 
 export interface RenameCategoryModalProps {
   category: CustomCategory | null;
@@ -30,12 +37,14 @@ export const RenameCategoryModal: React.FC<RenameCategoryModalProps> = ({
 }) => {
   const { t } = useI18n();
   const [name, setName] = useState("");
+  const [labelStyle, setLabelStyle] = useState<LabelStyle>(DEFAULT_LABEL_STYLE);
   const [isSaving, setIsSaving] = useState(false);
   const { error, isShaking, triggerError, clearError } = useFormError();
 
   useEffect(() => {
     if (category) {
       setName(category.name);
+      setLabelStyle(getLabelStyle(category.name));
       clearError();
     }
   }, [category, clearError]);
@@ -56,8 +65,12 @@ export const RenameCategoryModal: React.FC<RenameCategoryModalProps> = ({
 
     setIsSaving(true);
     try {
-      const ok = await onRename(category.id, validation.name);
+      const ok =
+        validation.name === category.name
+          ? true
+          : await onRename(category.id, validation.name);
       if (ok) {
+        renameLabelStyle(category.name, validation.name, labelStyle);
         onClose();
       } else {
         triggerError(t("cat.errDuplicate", { name: validation.name }));
@@ -85,6 +98,7 @@ export const RenameCategoryModal: React.FC<RenameCategoryModalProps> = ({
           autoFocus
           disabled={isSaving}
         />
+        <LabelStyleControls style={labelStyle} onChange={setLabelStyle} disabled={isSaving} />
         <FormErrorSlot error={error} />
         <div className="flex justify-end gap-2 pt-1">
           <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={isSaving}>

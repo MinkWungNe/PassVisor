@@ -5,11 +5,12 @@
 // ============================================================================
 
 import React from "react";
-import { KeyRound, FileText, CreditCard, Star, Layers, Tag, Plus, X, Trash2 } from "lucide-react";
+import { KeyRound, FileText, CreditCard, Star, Layers, Plus, X } from "lucide-react";
 import { CustomCategory } from "../../types";
 import { useI18n } from "../../i18n";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
+import { LabelIcon } from "../common/LabelIcon";
 
 export interface CategoryFilterChipsProps {
   selectedCategory: string;
@@ -116,7 +117,7 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
               onClick={() => onSelectCategory(cat.name)}
               className="flex items-center gap-1.5 py-1 cursor-pointer"
             >
-              <Tag size={12} />
+              <LabelIcon labelName={cat.name} size={12} />
               <span>{cat.name}</span>
               <span
                 className={`text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded-full ${
@@ -139,35 +140,6 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
           </div>
         );
       })}
-
-      <button
-        type="button"
-        onClick={() => onSelectCategory("trash")}
-        className={`flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer active:scale-95 border ${
-          selectedCategory === "trash"
-            ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-300 dark:border-zinc-700 shadow-xs"
-            : "bg-zinc-200 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-300 dark:border-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-200"
-        }`}
-      >
-        <Trash2
-          size={13}
-          className={
-            selectedCategory === "trash"
-              ? "text-zinc-950 dark:text-white"
-              : "text-zinc-500 dark:text-zinc-400"
-          }
-        />
-        <span>{t("cat.trash")}</span>
-        <span
-          className={`text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded-full ${
-            selectedCategory === "trash"
-              ? "bg-zinc-100 dark:bg-zinc-700 text-zinc-800 dark:text-zinc-200"
-              : "bg-zinc-300 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
-          }`}
-        >
-          {counts?.trash ?? 0}
-        </span>
-      </button>
 
       <button
         type="button"

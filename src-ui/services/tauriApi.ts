@@ -7,6 +7,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   AndroidAutofillStatus,
+  AttachmentMeta,
   BackupPreview,
   BiometricPromptOptions,
   BiometricStatus,
@@ -14,6 +15,7 @@ import {
   BrowserExtensionStatus,
   ConflictMode,
   CustomCategory,
+  ExportFormat,
   GeneratedRecoveryKey,
   ImportResult,
   InstalledAndroidApp,
@@ -599,4 +601,99 @@ export async function unregisterBrowserHost(): Promise<BrowserExtensionStatus> {
     return await (await getMockVaultService()).unregisterBrowserHost();
   }
   return await invoke<BrowserExtensionStatus>("unregister_browser_host");
+}
+
+export async function duplicateEntry(id: string): Promise<VaultEntry> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).duplicateEntry(id);
+  }
+  return await invoke<VaultEntry>("duplicate_entry", { id });
+}
+
+export async function bulkMoveCategory(ids: string[], category: string): Promise<number> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).bulkMoveCategory(ids, category);
+  }
+  return await invoke<number>("bulk_move_category", { ids, category });
+}
+
+export async function bulkSoftDeleteEntries(ids: string[]): Promise<number> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).bulkSoftDeleteEntries(ids);
+  }
+  return await invoke<number>("bulk_soft_delete_entries", { ids });
+}
+
+export async function bulkRestoreEntries(ids: string[]): Promise<number> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).bulkRestoreEntries(ids);
+  }
+  return await invoke<number>("bulk_restore_entries", { ids });
+}
+
+export async function listEntryAttachments(entryId: string): Promise<AttachmentMeta[]> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).listEntryAttachments(entryId);
+  }
+  return await invoke<AttachmentMeta[]>("list_entry_attachments", { entryId });
+}
+
+export async function addEntryAttachment(
+  entryId: string,
+  filePath: string,
+  overrideFilename?: string | null,
+  webFile?: File | null
+): Promise<AttachmentMeta> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).addEntryAttachment(
+      entryId,
+      filePath,
+      overrideFilename,
+      webFile
+    );
+  }
+  return await invoke<AttachmentMeta>("add_entry_attachment", {
+    entryId,
+    filePath,
+    overrideFilename: overrideFilename || null,
+  });
+}
+
+export async function exportEntryAttachment(
+  attachmentId: string,
+  destPath: string
+): Promise<number> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).exportEntryAttachment(attachmentId, destPath);
+  }
+  return await invoke<number>("export_entry_attachment", { attachmentId, destPath });
+}
+
+export async function deleteEntryAttachment(attachmentId: string): Promise<boolean> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).deleteEntryAttachment(attachmentId);
+  }
+  return await invoke<boolean>("delete_entry_attachment", { attachmentId });
+}
+
+export async function exportVaultWithReauth(
+  filePath: string,
+  format: ExportFormat,
+  masterPassword: string,
+  backupPassword?: string | null
+): Promise<number> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).exportVaultWithReauth(
+      filePath,
+      format,
+      masterPassword,
+      backupPassword
+    );
+  }
+  return await invoke<number>("export_vault_with_reauth", {
+    filePath,
+    format,
+    masterPassword,
+    backupPassword: backupPassword || null,
+  });
 }

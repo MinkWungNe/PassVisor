@@ -4,7 +4,8 @@
 //              categories, favorites view, generator, settings, and vault lock.
 // ============================================================================
 
-import React, { useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   KeyRound,
   FileText,
@@ -14,21 +15,26 @@ import {
   Lock,
   Layers,
   Settings,
-  Tag,
   Plus,
   Pencil,
-  X,
+  MoreVertical,
   ShieldCheck,
   ShieldAlert,
   Trash2,
   RefreshCw,
   ChevronDown,
+  Contact,
+  Wifi,
+  Terminal,
+  Landmark,
 } from "lucide-react";
 
 const CUSTOM_EXPANDED_KEY = "passvisor_sidebar_custom_expanded";
+const TOOLS_COMPACT_KEY = "passvisor_sidebar_tools_compact";
 import { CustomCategory, SyncStatus } from "../../types";
 import { useI18n } from "../../i18n";
 import { Tooltip } from "../common/Tooltip";
+import { LabelIcon } from "../common/LabelIcon";
 import { SpotlightBorder } from "../common/SpotlightBorder";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { useRubberBand } from "../../hooks/useRubberBand";
@@ -92,6 +98,106 @@ export const Sidebar: React.FC<SidebarProps> = ({
       return true;
     }
   });
+  const [isToolsCompact, setIsToolsCompact] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(TOOLS_COMPACT_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [openLabelMenu, setOpenLabelMenu] = useState<{
+    cat: CustomCategory;
+    top: number;
+    left: number;
+    openUp: boolean;
+  } | null>(null);
+  const labelMenuRef = useRef<HTMLDivElement>(null);
+  const labelsWrapRef = useRef<HTMLDivElement>(null);
+  const labelsPanelRef = useRef<HTMLDivElement>(null);
+  const isLabelsVisible = isCustomExpanded || isCollapsed;
+  const prevLabelsVisibleRef = useRef<boolean>(isLabelsVisible);
+
+  useLayoutEffect(() => {
+    const panel = labelsPanelRef.current;
+    const wrap = labelsWrapRef.current;
+    if (!panel || !wrap) {
+      prevLabelsVisibleRef.current = isLabelsVisible;
+      return;
+    }
+
+    if (prevLabelsVisibleRef.current === isLabelsVisible) {
+      panel.style.maxHeight = isLabelsVisible ? "100%" : "0px";
+      panel.style.opacity = isLabelsVisible ? "1" : "0";
+      return;
+    }
+    prevLabelsVisibleRef.current = isLabelsVisible;
+
+    if (isLabelsVisible) {
+      panel.style.transition = "none";
+      panel.style.maxHeight = "0px";
+      panel.style.opacity = "0";
+      void panel.offsetHeight;
+      const targetHeight = Math.min(
+        scrollRef.current?.scrollHeight ?? panel.scrollHeight,
+        wrap.clientHeight || panel.scrollHeight
+      );
+      panel.style.transition =
+        "max-height 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease";
+      panel.style.maxHeight = `${targetHeight}px`;
+      panel.style.opacity = "1";
+    } else {
+      const currentHeight = panel.offsetHeight;
+      panel.style.transition = "none";
+      panel.style.maxHeight = `${currentHeight}px`;
+      panel.style.opacity = "1";
+      void panel.offsetHeight;
+      panel.style.transition =
+        "max-height 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease";
+      panel.style.maxHeight = "0px";
+      panel.style.opacity = "0";
+    }
+  }, [isLabelsVisible, scrollRef]);
+
+  useEffect(() => {
+    if (!openLabelMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (labelMenuRef.current?.contains(e.target as Node)) return;
+      setOpenLabelMenu(null);
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpenLabelMenu(null);
+      }
+    };
+    const handleClose = () => setOpenLabelMenu(null);
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey, true);
+    window.addEventListener("scroll", handleClose, true);
+    window.addEventListener("resize", handleClose);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey, true);
+      window.removeEventListener("scroll", handleClose, true);
+      window.removeEventListener("resize", handleClose);
+    };
+  }, [openLabelMenu]);
+
+  const handleToggleLabelMenu = (e: React.MouseEvent<HTMLButtonElement>, cat: CustomCategory) => {
+    e.stopPropagation();
+    if (openLabelMenu?.cat.id === cat.id) {
+      setOpenLabelMenu(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuWidth = 156;
+    const estHeight = 84;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < estHeight && rect.top > spaceBelow;
+    const top = openUp ? Math.max(8, rect.top - 6) : rect.bottom + 6;
+    const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
+    setOpenLabelMenu({ cat, top, left, openUp });
+  };
 
   const toggleCustomExpanded = () => {
     setIsCustomExpanded((prev) => {
@@ -105,12 +211,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
   };
 
+  const toggleToolsCompact = () => {
+    setIsToolsCompact((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(TOOLS_COMPACT_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
   const categories = [
     { id: "all", label: t("cat.all"), icon: Layers },
     { id: "favorites", label: t("cat.favorites"), icon: Star },
     { id: "login", label: t("cat.login"), icon: KeyRound },
     { id: "card", label: t("cat.card"), icon: CreditCard },
     { id: "note", label: t("cat.note"), icon: FileText },
+    ...((counts?.identity ?? 0) > 0 || selectedCategory === "identity"
+      ? [{ id: "identity", label: t("tpl.identity"), icon: Contact }]
+      : []),
+    ...((counts?.wifi ?? 0) > 0 || selectedCategory === "wifi"
+      ? [{ id: "wifi", label: t("tpl.wifi"), icon: Wifi }]
+      : []),
+    ...((counts?.ssh_key ?? 0) > 0 || selectedCategory === "ssh_key"
+      ? [{ id: "ssh_key", label: t("tpl.sshKey"), icon: Terminal }]
+      : []),
+    ...((counts?.bank ?? 0) > 0 || selectedCategory === "bank"
+      ? [{ id: "bank", label: t("tpl.bank"), icon: Landmark }]
+      : []),
   ];
 
   const isTrashActive =
@@ -201,25 +331,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="flex flex-col gap-1 min-w-0 min-h-0 w-full flex-1 pt-2 border-t border-zinc-200/80 dark:border-zinc-800/80">
           <div className={`h-6 mb-1 shrink-0 flex items-center ${isCollapsed ? "justify-center" : "justify-between px-2"}`}>
             {!isCollapsed && (
-              <button
-                type="button"
-                onClick={toggleCustomExpanded}
-                aria-expanded={isCustomExpanded}
-                className="animate-sidebar-mode flex items-center gap-1 min-w-0 flex-1 px-1 py-0.5 rounded-md text-[10px] font-semibold text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 uppercase tracking-wider transition-colors cursor-pointer"
+              <Tooltip
+                content={isCustomExpanded ? t("cat.labelsCollapse") : t("cat.labelsExpand")}
+                placement="right"
               >
-                <ChevronDown
-                  size={12}
-                  className={`shrink-0 transition-transform duration-200 ${
-                    isCustomExpanded ? "rotate-0" : "-rotate-90"
-                  }`}
-                />
-                <span className="truncate">{t("cat.customHeading")}</span>
-                {!isCustomExpanded && customCategories.length > 0 && (
-                  <span className="shrink-0 font-mono tabular-nums text-[9px] text-zinc-400 dark:text-zinc-500 ml-0.5">
-                    ({customCategories.length})
-                  </span>
-                )}
-              </button>
+                <button
+                  type="button"
+                  onClick={toggleCustomExpanded}
+                  aria-expanded={isCustomExpanded}
+                  className="animate-sidebar-mode flex items-center gap-1 min-w-0 flex-1 px-1 py-0.5 rounded-md text-[10px] font-semibold text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 uppercase tracking-wider transition-colors cursor-pointer"
+                >
+                  <ChevronDown
+                    size={12}
+                    className={`shrink-0 transition-transform duration-200 ${
+                      isCustomExpanded ? "rotate-0" : "-rotate-90"
+                    }`}
+                  />
+                  <span className="truncate">{t("cat.customHeading")}</span>
+                  {!isCustomExpanded && customCategories.length > 0 && (
+                    <span className="shrink-0 font-mono tabular-nums text-[9px] text-zinc-400 dark:text-zinc-500 ml-0.5">
+                      ({customCategories.length})
+                    </span>
+                  )}
+                </button>
+              </Tooltip>
             )}
             <Tooltip content={t("cat.newButton")} placement="right">
               <button
@@ -233,18 +368,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </Tooltip>
           </div>
 
-          {(isCustomExpanded || isCollapsed) && customCategories.length > 0 && (
-            <div className="relative flex-1 min-h-0 -mx-0.5 overflow-hidden">
-              <RubberBandGlowBars axis="y" startRef={startGlowRef} endRef={endGlowRef} />
+          {customCategories.length > 0 && (
+            <div ref={labelsWrapRef} className="flex-1 min-h-0 flex flex-col">
               <div
-                ref={scrollRef}
-                {...handlers}
-                className="h-full overflow-y-auto overscroll-y-contain px-0.5 py-0.5"
+                ref={labelsPanelRef}
+                aria-hidden={!isLabelsVisible}
+                onTransitionEnd={(e) => {
+                  if (e.propertyName === "max-height" && isLabelsVisible && labelsPanelRef.current) {
+                    labelsPanelRef.current.style.maxHeight = "100%";
+                  }
+                }}
+                style={{
+                  maxHeight: isLabelsVisible ? "100%" : "0px",
+                  opacity: isLabelsVisible ? 1 : 0,
+                }}
+                className={`relative min-h-0 -mx-0.5 overflow-hidden flex flex-col ${
+                  isLabelsVisible ? "" : "pointer-events-none"
+                }`}
               >
+                <RubberBandGlowBars axis="y" startRef={startGlowRef} endRef={endGlowRef} />
                 <div
-                  ref={innerRef}
-                  className="flex flex-col gap-1 transition-transform duration-150 ease-out will-change-transform"
+                  ref={scrollRef}
+                  {...handlers}
+                  className="min-h-0 overflow-y-auto overscroll-y-contain px-0.5 py-0.5"
                 >
+                  <div
+                    ref={innerRef}
+                    className="flex flex-col gap-1 transition-transform duration-150 ease-out will-change-transform"
+                  >
                   {customCategories.map((cat) => {
                 const isActive =
                   !isSettingsActive &&
@@ -269,57 +420,43 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         onClick={() => onSelectCategory(cat.name)}
                         className="flex items-center gap-2.5 flex-1 min-w-0 h-full text-left cursor-pointer"
                       >
-                        <Tag
-                          size={16}
-                          className={`shrink-0 ${
-                            isActive
-                              ? "text-zinc-950 dark:text-white"
-                              : "text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100"
-                          }`}
-                        />
+                        <LabelIcon labelName={cat.name} size={15} />
                         {!isCollapsed && (
                           <span className="animate-sidebar-mode truncate flex-1 min-w-0">{cat.name}</span>
                         )}
                       </button>
                     </Tooltip>
                     {!isCollapsed && (
-                      <div className="animate-sidebar-mode flex items-center gap-1 shrink-0">
-                        <span className="text-[10px] font-mono font-semibold tabular-nums text-zinc-400 dark:text-zinc-500 group-hover:hidden group-focus-within:hidden">
+                      <div className="animate-sidebar-mode flex items-center shrink-0">
+                        <span
+                          className={`text-[10px] font-mono font-semibold tabular-nums text-zinc-400 dark:text-zinc-500 ${
+                            openLabelMenu?.cat.id === cat.id
+                              ? "hidden"
+                              : "group-hover:hidden group-focus-within:hidden"
+                          }`}
+                        >
                           {count}
                         </span>
-                        {onRenameCategory && (
-                          <Tooltip content={t("cat.renameTooltip")} placement="right">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onRenameCategory(cat);
-                              }}
-                              aria-label={`${t("cat.renameTooltip")}: ${cat.name}`}
-                              className="hidden group-hover:inline-flex group-focus-within:inline-flex items-center justify-center p-0.5 rounded text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer"
-                            >
-                              <Pencil size={11} />
-                            </button>
-                          </Tooltip>
-                        )}
-                        <Tooltip content={t("cat.deleteTitle")} placement="right">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDeleteCategory(cat);
-                            }}
-                            aria-label={`${t("cat.deleteTitle")}: ${cat.name}`}
-                            className="hidden group-hover:inline-flex group-focus-within:inline-flex items-center justify-center p-0.5 rounded text-zinc-400 hover:text-rose-500 transition-colors cursor-pointer"
-                          >
-                            <X size={12} />
-                          </button>
-                        </Tooltip>
+                        <button
+                          type="button"
+                          onClick={(e) => handleToggleLabelMenu(e, cat)}
+                          aria-label={`${cat.name}`}
+                          aria-haspopup="menu"
+                          aria-expanded={openLabelMenu?.cat.id === cat.id}
+                          className={`${
+                            openLabelMenu?.cat.id === cat.id
+                              ? "inline-flex text-zinc-900 dark:text-zinc-100 bg-zinc-200/70 dark:bg-zinc-800"
+                              : "hidden group-hover:inline-flex group-focus-within:inline-flex text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+                          } items-center justify-center p-1 -mr-1 rounded-md transition-colors cursor-pointer`}
+                        >
+                          <MoreVertical size={13} />
+                        </button>
                       </div>
                     )}
                   </div>
                 );
               })}
+                </div>
                 </div>
               </div>
             </div>
@@ -328,7 +465,167 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Bottom Actions */}
-      <div className="flex flex-col gap-1 pt-3 border-t border-zinc-200 dark:border-zinc-800 w-full">
+      <div className="flex flex-col gap-1 pt-2.5 border-t border-zinc-200 dark:border-zinc-800 w-full shrink-0">
+        {!isCollapsed && (
+          <div className="h-5 mb-0.5 px-2 flex items-center justify-between">
+            <Tooltip
+              content={isToolsCompact ? t("nav.toolsExpand") : t("nav.toolsCollapse")}
+              placement="right"
+            >
+              <button
+                type="button"
+                onClick={toggleToolsCompact}
+                aria-expanded={!isToolsCompact}
+                className="animate-sidebar-mode flex items-center gap-1 min-w-0 flex-1 px-1 py-0.5 rounded-md text-[10px] font-semibold text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 uppercase tracking-wider transition-colors cursor-pointer"
+              >
+                <ChevronDown
+                  size={12}
+                  className={`shrink-0 transition-transform duration-200 ${
+                    isToolsCompact ? "-rotate-90" : "rotate-0"
+                  }`}
+                />
+                <span className="truncate">{t("nav.tools")}</span>
+              </button>
+            </Tooltip>
+          </div>
+        )}
+
+        <div
+          aria-hidden={!(isToolsCompact && !isCollapsed)}
+          className={`grid transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            isToolsCompact && !isCollapsed
+              ? "grid-rows-[1fr] opacity-100"
+              : "grid-rows-[0fr] opacity-0 pointer-events-none"
+          }`}
+        >
+          <div className="overflow-hidden">
+          <div className="flex items-center gap-1 w-full pb-1">
+            <Tooltip content={t("nav.authenticator")} placement="top">
+              <button
+                type="button"
+                onClick={onOpenAuthenticator}
+                aria-label={t("nav.authenticator")}
+                className={`flex-1 h-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                  isAuthenticatorActive
+                    ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
+                    : "bg-zinc-50 dark:bg-zinc-950 border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
+                }`}
+              >
+                <ShieldCheck size={15} />
+              </button>
+            </Tooltip>
+
+            <Tooltip content={t("nav.health")} placement="top">
+              <button
+                type="button"
+                onClick={onOpenSecurityAudit}
+                aria-label={t("nav.health")}
+                className={`flex-1 h-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                  isSecurityAuditActive
+                    ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
+                    : "bg-zinc-50 dark:bg-zinc-950 border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
+                }`}
+              >
+                <ShieldAlert size={15} />
+              </button>
+            </Tooltip>
+
+            <Tooltip content={t("gen.title")} placement="top">
+              <button
+                type="button"
+                onClick={onOpenGenerator}
+                aria-label={t("nav.generator")}
+                className={`flex-1 h-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                  isGeneratorActive
+                    ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
+                    : "bg-zinc-50 dark:bg-zinc-950 border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
+                }`}
+              >
+                <Sparkles size={15} />
+              </button>
+            </Tooltip>
+
+            <Tooltip content={t("cat.trash")} badge={trashCount} placement="top">
+              <button
+                type="button"
+                onClick={() => onSelectCategory("trash")}
+                aria-label={t("cat.trash")}
+                className={`relative flex-1 h-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                  isTrashActive
+                    ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
+                    : "bg-zinc-50 dark:bg-zinc-950 border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
+                }`}
+              >
+                <Trash2 size={15} />
+                {trashCount > 0 && (
+                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-amber-500" />
+                )}
+              </button>
+            </Tooltip>
+
+            <Tooltip content={t("nav.settings")} placement="top">
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label={t("nav.settings")}
+                className={`flex-1 h-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                  isSettingsActive
+                    ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
+                    : "bg-zinc-50 dark:bg-zinc-950 border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
+                }`}
+              >
+                <Settings size={15} />
+              </button>
+            </Tooltip>
+
+            {syncStatus?.configured && onSyncNow && (
+              <Tooltip
+                content={
+                  isSyncing
+                    ? t("sync.statusSyncing")
+                    : syncStatus.last_error
+                    ? t("sync.statusError")
+                    : t("sync.syncNowBtn")
+                }
+                placement="top"
+              >
+                <button
+                  type="button"
+                  onClick={onSyncNow}
+                  disabled={isSyncing}
+                  aria-label={t("sync.syncNowBtn")}
+                  className="relative flex-1 h-8 flex items-center justify-center rounded-lg border border-transparent bg-zinc-50 dark:bg-zinc-950 text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw
+                    size={14}
+                    className={
+                      isSyncing
+                        ? "animate-spin text-sky-600 dark:text-sky-400"
+                        : syncStatus.last_error
+                        ? "text-rose-500"
+                        : "text-emerald-600 dark:text-emerald-400"
+                    }
+                  />
+                  {syncStatus.pending_changes > 0 && !isSyncing && (
+                    <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-amber-500" />
+                  )}
+                </button>
+              </Tooltip>
+            )}
+          </div>
+          </div>
+        </div>
+
+        <div
+          aria-hidden={isToolsCompact && !isCollapsed}
+          className={`grid transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            !isToolsCompact || isCollapsed
+              ? "grid-rows-[1fr] opacity-100"
+              : "grid-rows-[0fr] opacity-0 pointer-events-none"
+          }`}
+        >
+          <div className="overflow-hidden">
+          <div className="flex flex-col gap-1">
         <Tooltip content={t("nav.authenticator")} placement="right" disabled={!isCollapsed}>
           <button
             onClick={onOpenAuthenticator}
@@ -497,6 +794,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </Tooltip>
         )}
+          </div>
+          </div>
+        </div>
 
         <Tooltip content={t("nav.lockVault")} shortcut="Ctrl+L" placement="right" disabled={!isCollapsed}>
           <button
@@ -516,6 +816,52 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </Tooltip>
       </div>
+      {openLabelMenu &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={labelMenuRef}
+            role="menu"
+            style={{
+              position: "fixed",
+              top: openLabelMenu.top,
+              left: openLabelMenu.left,
+              width: 156,
+              transform: openLabelMenu.openUp ? "translateY(-100%)" : undefined,
+            }}
+            className="z-[90] p-1.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700/90 shadow-xl flex flex-col gap-0.5 text-left"
+          >
+            {onRenameCategory && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = openLabelMenu.cat;
+                  setOpenLabelMenu(null);
+                  onRenameCategory(target);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                <Pencil size={13} className="shrink-0 text-zinc-500 dark:text-zinc-400" />
+                <span className="truncate">{t("cat.renameTooltip")}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = openLabelMenu.cat;
+                setOpenLabelMenu(null);
+                onDeleteCategory(target);
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+            >
+              <Trash2 size={13} className="shrink-0 text-rose-500" />
+              <span className="truncate">{t("cat.deleteTitle")}</span>
+            </button>
+          </div>,
+          document.body
+        )}
     </aside>
   );
 };

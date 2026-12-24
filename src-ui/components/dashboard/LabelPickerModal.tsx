@@ -1,0 +1,126 @@
+// ============================================================================
+// File: LabelPickerModal.tsx
+// Description: Dedicated SafeInCloud-style checklist modal for assigning
+//              multiple Labels to a vault card with instant search filtering.
+// ============================================================================
+
+import React, { useEffect, useMemo, useState } from "react";
+import { Check, Search, X } from "lucide-react";
+import { CustomCategory } from "../../types";
+import { Modal } from "../common/Modal";
+import { Button } from "../common/Button";
+import { LabelIcon } from "../common/LabelIcon";
+import { useI18n } from "../../i18n";
+
+export interface LabelPickerModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  availableLabels: CustomCategory[];
+  selectedLabels: string[];
+  onToggleLabel: (labelName: string) => void;
+}
+
+export const LabelPickerModal: React.FC<LabelPickerModalProps> = ({
+  isOpen,
+  onClose,
+  availableLabels,
+  selectedLabels,
+  onToggleLabel,
+}) => {
+  const { t } = useI18n();
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    if (!isOpen) setQuery("");
+  }, [isOpen]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return availableLabels;
+    return availableLabels.filter((l) => l.name.toLowerCase().includes(q));
+  }, [availableLabels, query]);
+
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} title={t("labels.pickerTitle")} maxWidth="sm">
+      <div className="flex flex-col gap-3 text-left">
+        {/* Search Input */}
+        <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus-within:border-zinc-800 dark:focus-within:border-zinc-400">
+          <Search size={14} className="text-zinc-400 shrink-0" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("labels.searchPlaceholder")}
+            autoFocus
+            className="flex-1 min-w-0 bg-transparent text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
+
+        {/* Checklist */}
+        <div
+          role="listbox"
+          aria-multiselectable="true"
+          aria-label={t("labels.pickerTitle")}
+          className="max-h-64 overflow-y-auto flex flex-col gap-1 pr-0.5"
+        >
+          {availableLabels.length === 0 ? (
+            <p className="py-8 text-center text-xs text-zinc-400 dark:text-zinc-500">
+              {t("labels.emptyList")}
+            </p>
+          ) : filtered.length === 0 ? (
+            <p className="py-6 text-center text-xs text-zinc-400 dark:text-zinc-500">
+              {t("labels.noMatch")}
+            </p>
+          ) : (
+            filtered.map((label) => {
+              const isSelected = selectedLabels.includes(label.name);
+              return (
+                <button
+                  key={label.id}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onClick={() => onToggleLabel(label.name)}
+                  className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                    isSelected
+                      ? "bg-zinc-100 dark:bg-zinc-800 border-zinc-300 dark:border-zinc-600 text-zinc-950 dark:text-white"
+                      : "bg-white dark:bg-zinc-900 border-zinc-200/70 dark:border-zinc-800/70 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <LabelIcon labelName={label.name} size={14} />
+                    <span className="truncate">{label.name}</span>
+                  </div>
+                  <span
+                    className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                      isSelected
+                        ? "bg-zinc-900 border-zinc-900 text-white dark:bg-zinc-100 dark:border-zinc-100 dark:text-zinc-950"
+                        : "border-zinc-300 dark:border-zinc-600"
+                    }`}
+                  >
+                    {isSelected && <Check size={11} />}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        <div className="flex justify-end pt-2 border-t border-zinc-200 dark:border-zinc-800">
+          <Button type="button" variant="primary" size="sm" onClick={onClose}>
+            {t("bulk.cancel")}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+};
