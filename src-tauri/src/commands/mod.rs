@@ -4,6 +4,7 @@
 //              management, lifecycle commands, and automated integration tests.
 // ============================================================================
 
+pub mod attachments;
 pub mod autofill;
 pub mod backup;
 pub mod biometric;
@@ -18,14 +19,20 @@ pub mod sync;
 pub mod totp;
 pub mod vault;
 
+pub use attachments::{
+    add_entry_attachment, delete_entry_attachment, exec_delete_entry_attachment,
+    exec_list_entry_attachments, export_entry_attachment, list_entry_attachments,
+};
 pub use autofill::{
     exec_get_android_autofill_status, exec_open_android_autofill_settings,
     get_android_autofill_status, open_android_autofill_settings, AndroidAutofillStatus,
 };
 pub use backup::{
-    exec_export_vault_backup_bytes, exec_import_third_party_bytes, exec_import_vault_backup_bytes,
+    exec_export_vault_backup_bytes, exec_export_vault_with_reauth_bytes,
+    exec_import_third_party_bytes, exec_import_vault_backup_bytes,
     exec_preview_third_party_bytes, exec_preview_vault_backup_bytes, export_vault_backup,
-    import_third_party, import_vault_backup, preview_third_party_import, preview_vault_backup,
+    export_vault_with_reauth, import_third_party, import_vault_backup,
+    preview_third_party_import, preview_vault_backup,
 };
 pub use biometric::{
     disable_biometric_unlock, enable_biometric_unlock,
@@ -42,12 +49,13 @@ pub use desktop::{
     set_minimize_to_tray, unregister_browser_host, BrowserExtensionStatus,
 };
 pub use entries::{
-    create_entry, empty_trash, exec_create_entry,
-    exec_empty_trash, exec_get_entry, exec_list_entry_headers, exec_list_trashed_entries,
-    exec_purge_entry, exec_restore_entry, exec_search_entry_headers, exec_soft_delete_entry,
-    exec_toggle_favorite, exec_update_entry, get_entry, list_entry_headers, list_trashed_entries,
-    purge_entry, restore_entry, search_entry_headers, soft_delete_entry, toggle_favorite,
-    update_entry,
+    bulk_move_category, bulk_restore_entries, bulk_soft_delete_entries, create_entry,
+    duplicate_entry, empty_trash, exec_bulk_move_category, exec_bulk_restore_entries,
+    exec_bulk_soft_delete_entries, exec_create_entry, exec_duplicate_entry, exec_empty_trash,
+    exec_get_entry, exec_list_entry_headers, exec_list_trashed_entries, exec_purge_entry,
+    exec_restore_entry, exec_search_entry_headers, exec_soft_delete_entry, exec_toggle_favorite,
+    exec_update_entry, get_entry, list_entry_headers, list_trashed_entries, purge_entry,
+    restore_entry, search_entry_headers, soft_delete_entry, toggle_favorite, update_entry,
 };
 pub use error::CommandError;
 pub use health::{
@@ -187,6 +195,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+                categories: Vec::new(),
+                template: None,
                 created_at: 1000,
                 updated_at: 1000,
             };
@@ -282,6 +292,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+                categories: Vec::new(),
+                template: None,
                 created_at: 1000,
                 updated_at: 1000,
             };
@@ -424,6 +436,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+                categories: Vec::new(),
+                template: None,
                 created_at: 1000,
                 updated_at: 1000,
             };
@@ -481,6 +495,8 @@ mod tests {
                 password_history: Vec::new(),
                 password_updated_at: None,
                 android_packages: Vec::new(),
+                categories: Vec::new(),
+                template: None,
                 created_at: 1000,
                 updated_at: 1000,
             };
@@ -588,6 +604,8 @@ mod tests {
                     password_history: Vec::new(),
                     password_updated_at: None,
                     android_packages: Vec::new(),
+                categories: Vec::new(),
+                template: None,
                     created_at: 1000,
                     updated_at: 1500,
                 },
@@ -725,6 +743,8 @@ mod tests {
                     password_history: Vec::new(),
                     password_updated_at: None,
                     android_packages: Vec::new(),
+                categories: Vec::new(),
+                template: None,
                     created_at: 1000,
                     updated_at: 1000,
                 },
@@ -749,6 +769,8 @@ mod tests {
                     password_history: Vec::new(),
                     password_updated_at: None,
                     android_packages: Vec::new(),
+                categories: Vec::new(),
+                template: None,
                     created_at: 1000,
                     updated_at: 1000,
                 },
@@ -793,6 +815,8 @@ mod tests {
                         password_history: Vec::new(),
                         password_updated_at: None,
                         android_packages: Vec::new(),
+                categories: Vec::new(),
+                template: None,
                         created_at: 1000,
                         updated_at: 1000,
                     },
@@ -867,6 +891,8 @@ mod tests {
                     password_history: Vec::new(),
                     password_updated_at: None,
                     android_packages: Vec::new(),
+                categories: Vec::new(),
+                template: None,
                     created_at: 1000,
                     updated_at: 1000,
                 },
@@ -1273,6 +1299,8 @@ mod tests {
                     password_history: Vec::new(),
                     password_updated_at: Some(1000),
                     android_packages: Vec::new(),
+                categories: Vec::new(),
+                template: None,
                     created_at: 1000,
                     updated_at: 1000,
                 },
@@ -1306,6 +1334,8 @@ mod tests {
                     password_history: Vec::new(),
                     password_updated_at: Some(1000),
                     android_packages: Vec::new(),
+                categories: Vec::new(),
+                template: None,
                     created_at: 1000,
                     updated_at: 1000,
                 },
@@ -1385,6 +1415,8 @@ mod tests {
                     password_history: vec![],
                     password_updated_at: None,
                     android_packages: vec![],
+                    categories: vec![],
+                    template: None,
                     created_at: 1000,
                     updated_at: 1000,
                 },

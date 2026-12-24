@@ -216,6 +216,8 @@ mod tests {
             password_history: Vec::new(),
             password_updated_at: Some(ts),
             android_packages: Vec::new(),
+            categories: Vec::new(),
+            template: Some("login".to_string()),
             created_at: ts,
             updated_at: ts,
         }
@@ -247,6 +249,7 @@ mod tests {
             created_at: 1700000000,
             entries: vec![],
             categories: vec![],
+            attachments: vec![],
         };
         let mut raw_ckpt = seal_checkpoint(&key, &ckpt).unwrap();
         let opened = open_checkpoint(&key, "vault-a", 1, &raw_ckpt).unwrap();
@@ -288,6 +291,7 @@ mod tests {
             created_at: 1700000100,
             entries: vec![],
             categories: vec![],
+            attachments: vec![],
         };
         let raw_delta = seal_delta(&key, &delta).unwrap();
         let opened_delta = open_delta(&key, "vault-a", 1, &raw_delta).unwrap();

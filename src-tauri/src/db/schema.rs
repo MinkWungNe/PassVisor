@@ -91,6 +91,20 @@ pub fn init_schema(conn: &Connection) -> Result<(), DbError> {
             last_error TEXT DEFAULT NULL,
             local_delta_seq INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS attachments (
+            id TEXT PRIMARY KEY,
+            entry_id TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            mime_type TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            encrypted_blob BLOB NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            deleted_at INTEGER DEFAULT NULL,
+            revision INTEGER NOT NULL DEFAULT 1,
+            updated_by TEXT NOT NULL DEFAULT '',
+            sync_dirty INTEGER NOT NULL DEFAULT 1
+        );
         CREATE INDEX IF NOT EXISTS idx_entries_category ON entries(category);
         CREATE INDEX IF NOT EXISTS idx_entries_updated_at ON entries(updated_at DESC);
         CREATE INDEX IF NOT EXISTS idx_entries_is_favorite ON entries(is_favorite);
@@ -98,7 +112,9 @@ pub fn init_schema(conn: &Connection) -> Result<(), DbError> {
         CREATE INDEX IF NOT EXISTS idx_entries_sync_dirty ON entries(sync_dirty) WHERE sync_dirty = 1;
         CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_name_active
             ON categories(name COLLATE NOCASE) WHERE deleted_at IS NULL;
-        CREATE INDEX IF NOT EXISTS idx_key_slots_type ON key_slots(slot_type);",
+        CREATE INDEX IF NOT EXISTS idx_key_slots_type ON key_slots(slot_type);
+        CREATE INDEX IF NOT EXISTS idx_attachments_entry_id ON attachments(entry_id);
+        CREATE INDEX IF NOT EXISTS idx_attachments_sync_dirty ON attachments(sync_dirty) WHERE sync_dirty = 1;",
     )?;
 
     // Step 3. Ensure this device has a persistent non-PII local device ID for sync tie-breaking

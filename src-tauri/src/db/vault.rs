@@ -237,7 +237,8 @@ pub fn rotate_master_key(
         params![new_key_version],
     )?;
 
-    // Re-encrypt stored BYOS sync credentials atomically so sync survives password rotation
+    // Re-encrypt stored encrypted attachments and BYOS sync credentials atomically
+    super::attachments::reencrypt_attachments_in_tx(&tx, old_key, new_key)?;
     reencrypt_sync_config_in_tx(&tx, old_key, new_key)?;
 
     tx.commit()?;

@@ -10,7 +10,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use crate::crypto::{
     cipher, CryptoError, KdfParams, MAX_KDF_ITERATIONS, MAX_KDF_MEMORY_KIB, MAX_KDF_PARALLELISM,
 };
-use crate::db::{RawCategoryRow, RawEntryRow};
+use crate::db::{RawAttachmentRow, RawCategoryRow, RawEntryRow};
 use super::encoding::{base64_decode, base64_encode};
 use super::SyncError;
 
@@ -174,6 +174,58 @@ impl From<&RawCategoryRow> for SyncCategoryRecord {
     }
 }
 
+/// Wire representation of an encrypted file attachment or tombstone.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct SyncAttachmentRecord {
+    #[zeroize(skip)]
+    pub id: String,
+    #[zeroize(skip)]
+    pub entry_id: String,
+    #[zeroize(skip)]
+    pub filename: String,
+    #[zeroize(skip)]
+    pub mime_type: String,
+    #[zeroize(skip)]
+    pub size_bytes: usize,
+    pub encrypted_blob_b64: String,
+    #[zeroize(skip)]
+    pub created_at: i64,
+    #[zeroize(skip)]
+    pub updated_at: i64,
+    #[zeroize(skip)]
+    pub deleted_at: Option<i64>,
+    #[zeroize(skip)]
+    pub revision: i64,
+    #[zeroize(skip)]
+    pub updated_by: String,
+}
+
+impl SyncAttachmentRecord {
+    pub fn from_raw(row: &RawAttachmentRow) -> Self {
+        Self {
+            id: row.id.clone(),
+            entry_id: row.entry_id.clone(),
+            filename: row.filename.clone(),
+            mime_type: row.mime_type.clone(),
+            size_bytes: row.size_bytes,
+            encrypted_blob_b64: base64_encode(&row.encrypted_blob),
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+            deleted_at: row.deleted_at,
+            revision: row.revision,
+            updated_by: row.updated_by.clone(),
+        }
+    }
+
+    pub fn decode_encrypted_blob(&self) -> Result<Vec<u8>, SyncError> {
+        if self.encrypted_blob_b64.is_empty() {
+            return Ok(Vec::new());
+        }
+        base64_decode(&self.encrypted_blob_b64)
+            .map_err(|e| SyncError::InvalidFormat(format!("Invalid attachment blob base64: {}", e)))
+    }
+}
+
 /// Full checkpoint payload encrypted inside `.pvsync`.
 #[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct SyncCheckpointPayload {
@@ -188,6 +240,8 @@ pub struct SyncCheckpointPayload {
     pub entries: Vec<SyncEntryRecord>,
     #[zeroize(skip)]
     pub categories: Vec<SyncCategoryRecord>,
+    #[serde(default)]
+    pub attachments: Vec<SyncAttachmentRecord>,
 }
 
 /// Incremental append-only delta payload encrypted inside `.pvdelta`.
@@ -206,6 +260,8 @@ pub struct SyncDeltaPayload {
     pub entries: Vec<SyncEntryRecord>,
     #[zeroize(skip)]
     pub categories: Vec<SyncCategoryRecord>,
+    #[serde(default)]
+    pub attachments: Vec<SyncAttachmentRecord>,
 }
 
 /// Public envelope header wrapping AEAD-encrypted sync blobs.

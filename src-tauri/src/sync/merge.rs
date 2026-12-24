@@ -12,11 +12,12 @@ use zeroize::Zeroizing;
 
 use crate::crypto::cipher;
 use crate::db::{
-    list_all_categories, list_all_entries, RawCategoryRow, RawEntryRow, MAX_PASSWORD_HISTORY_ITEMS,
+    list_all_attachments, list_all_categories, list_all_entries, RawAttachmentRow, RawCategoryRow,
+    RawEntryRow, MAX_PASSWORD_HISTORY_ITEMS,
 };
 use crate::models::{FieldType, PasswordHistoryItem, VaultItemPayload};
 use crate::util::unix_now_secs as current_unix_timestamp;
-use super::wire::{SyncCategoryRecord, SyncEntryRecord};
+use super::wire::{SyncAttachmentRecord, SyncCategoryRecord, SyncEntryRecord};
 use super::SyncError;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -29,8 +30,98 @@ pub struct MergeStats {
 fn is_builtin_category(cat: &str) -> bool {
     matches!(
         cat.trim().to_lowercase().as_str(),
-        "login" | "card" | "note" | "totp"
+        "login" | "card" | "note" | "identity" | "wifi" | "ssh_key" | "bank" | "totp"
     )
+}
+
+/// Merges remote encrypted attachment rows using deterministic LWW ordering.
+pub fn merge_sync_attachments(
+    tx: &Transaction<'_>,
+    incoming: &[SyncAttachmentRecord],
+) -> Result<usize, SyncError> {
+    if incoming.is_empty() {
+        return Ok(0);
+    }
+    let local_map: HashMap<String, RawAttachmentRow> = list_all_attachments(tx)?
+        .into_iter()
+        .map(|a| (a.id.clone(), a))
+        .collect();
+
+    let mut applied = 0usize;
+    for remote in incoming {
+        let blob = remote.decode_encrypted_blob()?;
+        match local_map.get(&remote.id) {
+            Some(local) => {
+                // Deletion tombstone wins on equal/greater timestamp; otherwise standard LWW
+                let remote_wins = if remote.deleted_at.is_some() && local.deleted_at.is_none() {
+                    remote_beats_local(
+                        remote.updated_at,
+                        remote.revision,
+                        &remote.updated_by,
+                        local.updated_at,
+                        local.revision,
+                        &local.updated_by,
+                    ) != std::cmp::Ordering::Less
+                } else {
+                    remote_beats_local(
+                        remote.updated_at,
+                        remote.revision,
+                        &remote.updated_by,
+                        local.updated_at,
+                        local.revision,
+                        &local.updated_by,
+                    ) == std::cmp::Ordering::Greater
+                };
+                if remote_wins {
+                    tx.execute(
+                        "UPDATE attachments
+                         SET entry_id = ?1, filename = ?2, mime_type = ?3, size_bytes = ?4,
+                             encrypted_blob = ?5, created_at = ?6, updated_at = ?7, deleted_at = ?8,
+                             revision = ?9, updated_by = ?10, sync_dirty = 0
+                         WHERE id = ?11",
+                        params![
+                            remote.entry_id,
+                            remote.filename,
+                            remote.mime_type,
+                            remote.size_bytes as i64,
+                            blob,
+                            remote.created_at,
+                            remote.updated_at,
+                            remote.deleted_at,
+                            remote.revision,
+                            remote.updated_by,
+                            remote.id
+                        ],
+                    )?;
+                    applied += 1;
+                }
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO attachments (
+                         id, entry_id, filename, mime_type, size_bytes, encrypted_blob,
+                         created_at, updated_at, deleted_at, revision, updated_by, sync_dirty
+                     )
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0)",
+                    params![
+                        remote.id,
+                        remote.entry_id,
+                        remote.filename,
+                        remote.mime_type,
+                        remote.size_bytes as i64,
+                        blob,
+                        remote.created_at,
+                        remote.updated_at,
+                        remote.deleted_at,
+                        remote.revision,
+                        remote.updated_by
+                    ],
+                )?;
+                applied += 1;
+            }
+        }
+    }
+    Ok(applied)
 }
 
 fn remote_beats_local(

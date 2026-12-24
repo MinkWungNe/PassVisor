@@ -1,0 +1,151 @@
+// ============================================================================
+// File: attachments.rs
+// Description: Tauri IPC commands for encrypted file attachments on vault entries.
+// ============================================================================
+
+use std::io::Write;
+use std::path::PathBuf;
+
+use tauri::{AppHandle, State};
+use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+use zeroize::Zeroizing;
+
+use crate::db::{self, AttachmentMeta, MAX_ATTACHMENT_BYTES};
+use super::error::CommandError;
+use super::state::AppState;
+
+fn read_attachment_path(app: &AppHandle, file_path: &str) -> Result<(String, Zeroizing<Vec<u8>>), CommandError> {
+    if file_path.starts_with("content://") || file_path.starts_with("file://") {
+        let url = tauri::Url::parse(file_path)
+            .map_err(|e| CommandError::InvalidInput(format!("Invalid file URI: {}", e)))?;
+        let bytes = Zeroizing::new(
+            app.fs()
+                .read(FilePath::Url(url))
+                .map_err(|e| CommandError::InternalError(format!("Failed to read file URI: {}", e)))?,
+        );
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            return Err(CommandError::InvalidInput(format!(
+                "Attachment exceeds maximum size of {} MiB.",
+                MAX_ATTACHMENT_BYTES / (1024 * 1024)
+            )));
+        }
+        let fallback_name = file_path
+            .rsplit(['/', '%'])
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("attachment.bin")
+            .to_string();
+        Ok((fallback_name, bytes))
+    } else {
+        let path = PathBuf::from(file_path);
+        let meta = std::fs::metadata(&path)
+            .map_err(|e| CommandError::InternalError(format!("Failed to inspect file: {}", e)))?;
+        if meta.len() as usize > MAX_ATTACHMENT_BYTES {
+            return Err(CommandError::InvalidInput(format!(
+                "Attachment exceeds maximum size of {} MiB.",
+                MAX_ATTACHMENT_BYTES / (1024 * 1024)
+            )));
+        }
+        let filename = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("attachment.bin")
+            .to_string();
+        let bytes = Zeroizing::new(
+            std::fs::read(&path)
+                .map_err(|e| CommandError::InternalError(format!("Failed to read file: {}", e)))?,
+        );
+        Ok((filename, bytes))
+    }
+}
+
+fn write_attachment_path(app: &AppHandle, file_path: &str, data: &[u8]) -> Result<(), CommandError> {
+    if file_path.starts_with("content://") || file_path.starts_with("file://") {
+        let url = tauri::Url::parse(file_path)
+            .map_err(|e| CommandError::InvalidInput(format!("Invalid file URI: {}", e)))?;
+        let mut opts = OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        let mut file = app
+            .fs()
+            .open(FilePath::Url(url), opts)
+            .map_err(|e| CommandError::InternalError(format!("Failed to open file URI: {}", e)))?;
+        file.write_all(data)
+            .map_err(|e| CommandError::InternalError(format!("Failed to write file URI: {}", e)))
+    } else {
+        std::fs::write(PathBuf::from(file_path), data)
+            .map_err(|e| CommandError::InternalError(format!("Failed to write file: {}", e)))
+    }
+}
+
+pub async fn exec_list_entry_attachments(
+    state: &AppState,
+    entry_id: String,
+) -> Result<Vec<AttachmentMeta>, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::list_entry_attachments(&conn, &entry_id)?)
+}
+
+#[tauri::command]
+pub async fn list_entry_attachments(
+    state: State<'_, AppState>,
+    entry_id: String,
+) -> Result<Vec<AttachmentMeta>, CommandError> {
+    exec_list_entry_attachments(&state, entry_id).await
+}
+
+#[tauri::command]
+pub async fn add_entry_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    entry_id: String,
+    file_path: String,
+    override_filename: Option<String>,
+) -> Result<AttachmentMeta, CommandError> {
+    let key = state.get_active_session_key()?;
+    let (inferred_name, raw_bytes) = read_attachment_path(&app, &file_path)?;
+    let filename = override_filename
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&inferred_name);
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::add_entry_attachment(&conn, &key, &entry_id, filename, None, &raw_bytes)?)
+}
+
+#[tauri::command]
+pub async fn export_entry_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    attachment_id: String,
+    dest_path: String,
+) -> Result<usize, CommandError> {
+    let key = state.get_active_session_key()?;
+    let bytes = {
+        let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+        let Some((_meta, plaintext)) = db::get_entry_attachment_bytes(&conn, &key, &attachment_id)? else {
+            return Err(CommandError::InvalidInput("Attachment not found.".to_string()));
+        };
+        plaintext
+    };
+    let len = bytes.len();
+    write_attachment_path(&app, &dest_path, &bytes)?;
+    Ok(len)
+}
+
+pub async fn exec_delete_entry_attachment(
+    state: &AppState,
+    attachment_id: String,
+) -> Result<bool, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::delete_entry_attachment(&conn, &attachment_id)?)
+}
+
+#[tauri::command]
+pub async fn delete_entry_attachment(
+    state: State<'_, AppState>,
+    attachment_id: String,
+) -> Result<bool, CommandError> {
+    exec_delete_entry_attachment(&state, attachment_id).await
+}

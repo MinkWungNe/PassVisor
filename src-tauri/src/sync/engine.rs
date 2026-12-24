@@ -15,7 +15,8 @@ use crate::crypto::{cipher, kdf, CryptoError};
 use crate::db::{
     self, get_or_create_local_device_id, get_sync_state, get_vault_id, get_vault_kdf_params,
     get_vault_key_version, get_vault_salt, get_vault_verifier, initialize_vault_from_sync,
-    list_all_categories, list_all_entries, list_dirty_categories, list_dirty_entries,
+    list_all_attachments, list_all_categories, list_all_entries, list_dirty_attachments,
+    list_dirty_categories, list_dirty_entries, mark_synced_attachment_revisions,
     mark_synced_revisions, record_sync_error, record_sync_success, save_sync_config,
     update_encrypted_sync_config, SyncConfig, VERIFIER_TOKEN_V1,
 };
@@ -24,11 +25,11 @@ use crate::util::{
     uuid_v4 as generate_uuid_v4,
 };
 use super::encoding::base64_encode;
-use super::merge::{merge_sync_batch, MergeStats};
+use super::merge::{merge_sync_attachments, merge_sync_batch, MergeStats};
 use super::wire::{
     open_checkpoint, open_delta, peek_envelope_header, seal_checkpoint, seal_delta,
-    RemoteDeltaMeta, RemoteVaultManifest, SyncCategoryRecord, SyncCheckpointPayload,
-    SyncDeltaPayload, SyncEntryRecord, SYNC_FORMAT_VERSION,
+    RemoteDeltaMeta, RemoteVaultManifest, SyncAttachmentRecord, SyncCategoryRecord,
+    SyncCheckpointPayload, SyncDeltaPayload, SyncEntryRecord, SYNC_FORMAT_VERSION,
 };
 use super::{
     JoinSyncResult, RemoteVaultInspectResult, SyncCycleReport, SyncError, SyncStorageProvider,
@@ -172,25 +173,30 @@ fn upload_full_checkpoint(
     provider: &dyn SyncStorageProvider,
     meta: &LocalSnapshotMeta,
     checkpoint_seq: u64,
-) -> Result<(String, Vec<(String, i64)>, Vec<(String, i64)>, usize), SyncError> {
-    let (entries, categories, entry_revs, cat_revs) = {
+) -> Result<(String, Vec<(String, i64)>, Vec<(String, i64)>, Vec<(String, i64)>, usize), SyncError> {
+    let (entries, categories, attachments, entry_revs, cat_revs, att_revs) = {
         let conn = db
             .lock()
             .map_err(|e| SyncError::Provider(format!("DB mutex poisoned: {}", e)))?;
         let raw_entries = list_all_entries(&conn)?;
         let raw_cats = list_all_categories(&conn)?;
+        let raw_atts = list_all_attachments(&conn)?;
         let e_revs: Vec<(String, i64)> =
             raw_entries.iter().map(|e| (e.id.clone(), e.revision)).collect();
         let c_revs: Vec<(String, i64)> =
             raw_cats.iter().map(|c| (c.id.clone(), c.revision)).collect();
+        let a_revs: Vec<(String, i64)> =
+            raw_atts.iter().map(|a| (a.id.clone(), a.revision)).collect();
         let sync_entries: Vec<SyncEntryRecord> =
             raw_entries.iter().map(SyncEntryRecord::from_raw).collect();
         let sync_cats: Vec<SyncCategoryRecord> =
             raw_cats.iter().map(SyncCategoryRecord::from).collect();
-        (sync_entries, sync_cats, e_revs, c_revs)
+        let sync_atts: Vec<SyncAttachmentRecord> =
+            raw_atts.iter().map(SyncAttachmentRecord::from_raw).collect();
+        (sync_entries, sync_cats, sync_atts, e_revs, c_revs, a_revs)
     };
 
-    let item_count = entries.len() + categories.len();
+    let item_count = entries.len() + categories.len() + attachments.len();
     let now = current_unix_secs();
     let checkpoint_id = format!("ckpt_{:06}_{}.pvsync", checkpoint_seq, generate_uuid_v4());
     let checkpoint_path = format!("checkpoints/{}", checkpoint_id);
@@ -202,6 +208,7 @@ fn upload_full_checkpoint(
         created_at: now,
         entries,
         categories,
+        attachments,
     };
     let blob = seal_checkpoint(master_key, &payload)?;
     provider.upload_blob_immutable(&checkpoint_path, &blob)?;
@@ -209,7 +216,7 @@ fn upload_full_checkpoint(
     let manifest = build_manifest(meta, Some(checkpoint_id.clone()), checkpoint_seq, now);
     provider.write_manifest(&manifest)?;
 
-    Ok((checkpoint_id, entry_revs, cat_revs, item_count))
+    Ok((checkpoint_id, entry_revs, cat_revs, att_revs, item_count))
 }
 
 fn sort_deltas_deterministically(deltas: &mut Vec<RemoteDeltaMeta>) {
@@ -248,12 +255,13 @@ fn run_sync_cycle_inner(
     // Case 1: Brand new remote storage -> seed initial checkpoint + manifest
     let Some(remote_manifest) = remote_manifest_opt else {
         let now = current_unix_secs();
-        let (ckpt_id, entry_revs, cat_revs, pushed_items) =
+        let (ckpt_id, entry_revs, cat_revs, att_revs, pushed_items) =
             upload_full_checkpoint(db, master_key, provider, &meta, 1)?;
         let conn = db
             .lock()
             .map_err(|e| SyncError::Provider(format!("DB mutex poisoned: {}", e)))?;
         mark_synced_revisions(&conn, &entry_revs, &cat_revs)?;
+        mark_synced_attachment_revisions(&conn, &att_revs)?;
         record_sync_success(
             &conn,
             Some(&ckpt_id),
@@ -296,7 +304,7 @@ fn run_sync_cycle_inner(
         let old_deltas = provider.list_deltas().unwrap_or_default();
         let old_checkpoints = provider.list_checkpoints().unwrap_or_default();
 
-        let (ckpt_id, entry_revs, cat_revs, pushed_items) =
+        let (ckpt_id, entry_revs, cat_revs, att_revs, pushed_items) =
             upload_full_checkpoint(db, master_key, provider, &meta, next_seq)?;
         prune_after_checkpoint(provider, &ckpt_id, old_deltas, old_checkpoints);
 
@@ -304,6 +312,7 @@ fn run_sync_cycle_inner(
             .lock()
             .map_err(|e| SyncError::Provider(format!("DB mutex poisoned: {}", e)))?;
         mark_synced_revisions(&conn, &entry_revs, &cat_revs)?;
+        mark_synced_attachment_revisions(&conn, &att_revs)?;
         record_sync_success(
             &conn,
             Some(&ckpt_id),
@@ -349,9 +358,10 @@ fn run_sync_cycle_inner(
                 &ckpt_payload.categories,
                 &ckpt_payload.entries,
             )?;
+            let applied_atts = merge_sync_attachments(&tx, &ckpt_payload.attachments)?;
             tx.commit()?;
             conflicts_preserved += stats.conflicts_preserved;
-            if stats.applied_entries > 0 || stats.applied_categories > 0 {
+            if stats.applied_entries > 0 || stats.applied_categories > 0 || applied_atts > 0 {
                 applied_units += 1;
             }
             current_ckpt_id = Some(remote_ckpt_id.clone());
@@ -412,6 +422,7 @@ fn run_sync_cycle_inner(
                     &payload.categories,
                     &payload.entries,
                 )?;
+                let _ = merge_sync_attachments(&tx, &payload.attachments)?;
                 batch_stats.applied_entries += s.applied_entries;
                 batch_stats.applied_categories += s.applied_categories;
                 batch_stats.conflicts_preserved += s.conflicts_preserved;
@@ -426,20 +437,23 @@ fn run_sync_cycle_inner(
     }
 
     // 5c. Collect local dirty rows and push immutable `.pvdelta`
-    let (dirty_entries, dirty_cats, entry_revs, cat_revs) = {
+    let (dirty_entries, dirty_cats, dirty_atts, entry_revs, cat_revs, att_revs) = {
         let conn = db
             .lock()
             .map_err(|e| SyncError::Provider(format!("DB mutex poisoned: {}", e)))?;
         let re = list_dirty_entries(&conn)?;
         let rc = list_dirty_categories(&conn)?;
+        let ra = list_dirty_attachments(&conn)?;
         let e_revs: Vec<(String, i64)> = re.iter().map(|e| (e.id.clone(), e.revision)).collect();
         let c_revs: Vec<(String, i64)> = rc.iter().map(|c| (c.id.clone(), c.revision)).collect();
+        let a_revs: Vec<(String, i64)> = ra.iter().map(|a| (a.id.clone(), a.revision)).collect();
         let se: Vec<SyncEntryRecord> = re.iter().map(SyncEntryRecord::from_raw).collect();
         let sc: Vec<SyncCategoryRecord> = rc.iter().map(SyncCategoryRecord::from).collect();
-        (se, sc, e_revs, c_revs)
+        let sa: Vec<SyncAttachmentRecord> = ra.iter().map(SyncAttachmentRecord::from_raw).collect();
+        (se, sc, sa, e_revs, c_revs, a_revs)
     };
 
-    let pushed_items = dirty_entries.len() + dirty_cats.len();
+    let pushed_items = dirty_entries.len() + dirty_cats.len() + dirty_atts.len();
     let mut next_local_seq = meta.sync_state.local_delta_seq;
     let mut total_deltas_after_push = total_remote_deltas_before_push;
 
@@ -460,6 +474,7 @@ fn run_sync_cycle_inner(
             created_at: now_secs,
             entries: dirty_entries,
             categories: dirty_cats,
+            attachments: dirty_atts,
         };
         let blob = seal_delta(master_key, &delta_payload)?;
         provider.upload_blob_immutable(&delta_path, &blob)?;
@@ -469,6 +484,7 @@ fn run_sync_cycle_inner(
                 .lock()
                 .map_err(|e| SyncError::Provider(format!("DB mutex poisoned: {}", e)))?;
             mark_synced_revisions(&conn, &entry_revs, &cat_revs)?;
+            mark_synced_attachment_revisions(&conn, &att_revs)?;
         }
 
         if applied_deltas_set.insert(delta_name.clone()) {
@@ -487,7 +503,7 @@ fn run_sync_cycle_inner(
         let existing_deltas = provider.list_deltas()?;
         let existing_checkpoints = provider.list_checkpoints()?;
 
-        let (new_ckpt_id, ckpt_entry_revs, ckpt_cat_revs, _) =
+        let (new_ckpt_id, ckpt_entry_revs, ckpt_cat_revs, ckpt_att_revs, _) =
             upload_full_checkpoint(db, master_key, provider, &meta, next_ckpt_seq)?;
         prune_after_checkpoint(provider, &new_ckpt_id, existing_deltas, existing_checkpoints);
 
@@ -496,6 +512,7 @@ fn run_sync_cycle_inner(
                 .lock()
                 .map_err(|e| SyncError::Provider(format!("DB mutex poisoned: {}", e)))?;
             mark_synced_revisions(&conn, &ckpt_entry_revs, &ckpt_cat_revs)?;
+            mark_synced_attachment_revisions(&conn, &ckpt_att_revs)?;
         }
 
         current_ckpt_id = Some(new_ckpt_id);
@@ -592,7 +609,8 @@ fn join_or_replace_remote_vault(
 
     if replace_existing {
         tx.execute_batch(
-            "DELETE FROM entries;
+            "DELETE FROM attachments;
+             DELETE FROM entries;
              DELETE FROM categories;
              DELETE FROM key_slots;
              DELETE FROM sync_state;
@@ -615,9 +633,11 @@ fn join_or_replace_remote_vault(
 
     if let Some(ref ckpt) = ckpt_payload {
         merge_sync_batch(&tx, &master_key, &device_id, &ckpt.categories, &ckpt.entries)?;
+        merge_sync_attachments(&tx, &ckpt.attachments)?;
     }
     for (_, dp) in &delta_payloads {
         merge_sync_batch(&tx, &master_key, &device_id, &dp.categories, &dp.entries)?;
+        merge_sync_attachments(&tx, &dp.attachments)?;
     }
 
     let now = current_unix_secs();
@@ -755,6 +775,7 @@ pub fn reauth_remote_key_rotation(
             )?;
         }
 
+        db::attachments::reencrypt_attachments_in_tx(&tx, old_key, &new_key)?;
         db::vault::reencrypt_sync_config_in_tx(&tx, old_key, &new_key)?;
 
         let now = current_unix_secs();
@@ -780,10 +801,12 @@ pub fn reauth_remote_key_rotation(
 
         if let Some(ref ckpt) = ckpt_payload {
             let s = merge_sync_batch(&tx, &new_key, &meta.device_id, &ckpt.categories, &ckpt.entries)?;
+            let _ = merge_sync_attachments(&tx, &ckpt.attachments)?;
             conflicts_preserved += s.conflicts_preserved;
         }
         for (_, dp) in &delta_payloads {
             let s = merge_sync_batch(&tx, &new_key, &meta.device_id, &dp.categories, &dp.entries)?;
+            let _ = merge_sync_attachments(&tx, &dp.attachments)?;
             conflicts_preserved += s.conflicts_preserved;
         }
 

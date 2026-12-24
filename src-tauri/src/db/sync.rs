@@ -404,7 +404,12 @@ pub fn count_pending_changes(conn: &Connection) -> Result<usize, DbError> {
         [],
         |row| row.get(0),
     )?;
-    Ok((dirty_entries.max(0) + dirty_categories.max(0)) as usize)
+    let dirty_attachments: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM attachments WHERE sync_dirty = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok((dirty_entries.max(0) + dirty_categories.max(0) + dirty_attachments.max(0)) as usize)
 }
 
 fn query_entries(conn: &Connection, only_dirty: bool) -> Result<Vec<RawEntryRow>, DbError> {
