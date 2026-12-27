@@ -85,8 +85,8 @@ pub use state::{
     AppState, KdfFlightGuard, SyncFlightGuard, VaultSession, DEFAULT_AUTO_LOCK_TIMEOUT_SECS,
 };
 pub use sync::{
-    cancel_pending_replace_sync, configure_sync_local_folder, configure_sync_webdav,
-    confirm_use_local_vault_for_pending_sync, disconnect_sync, exec_cancel_pending_replace_sync,
+    cancel_pending_join_oauth, cancel_pending_replace_sync, configure_sync_local_folder, configure_sync_webdav,
+    confirm_use_local_vault_for_pending_sync, disconnect_sync, exec_cancel_pending_join_oauth, exec_cancel_pending_replace_sync,
     exec_configure_sync_local_folder, exec_configure_sync_webdav,
     exec_confirm_use_local_vault_for_pending_sync, exec_disconnect_sync, exec_get_sync_status,
     exec_inspect_remote_sync_vault, exec_join_remote_sync_vault,

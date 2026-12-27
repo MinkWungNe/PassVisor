@@ -243,6 +243,8 @@ pub async fn unlock_vault(
 pub async fn exec_lock_vault(state: &AppState) -> Result<(), CommandError> {
     let mut session = state.write_session()?;
     session.lock();
+    drop(session);
+    state.clear_pending_oauth();
     Ok(())
 }
 

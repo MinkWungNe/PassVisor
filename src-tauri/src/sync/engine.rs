@@ -417,6 +417,10 @@ fn run_sync_cycle_inner(
                 &ckpt_payload.entries,
             )?;
             let applied_atts = merge_sync_attachments(&tx, &ckpt_payload.attachments)?;
+            tx.execute(
+                "UPDATE sync_state SET last_checkpoint_id = ?1, last_checkpoint_seq = ?2 WHERE id = 1",
+                params![remote_ckpt_id, remote_manifest.latest_checkpoint_seq as i64],
+            )?;
             tx.commit()?;
             conflicts_preserved += stats.conflicts_preserved;
             if stats.applied_entries > 0 || stats.applied_categories > 0 || applied_atts > 0 {
@@ -431,6 +435,9 @@ fn run_sync_cycle_inner(
     let mut remote_deltas = provider.list_deltas()?;
     sort_deltas_deterministically(&mut remote_deltas);
     let total_remote_deltas_before_push = remote_deltas.len();
+    // SYNC-01: Only deltas already observed and merged (plus our own delta pushed in 5c)
+    // may be pruned during compaction — never re-list and delete concurrent deltas from other devices.
+    let mut deltas_eligible_for_prune: Vec<RemoteDeltaMeta> = remote_deltas.clone();
 
     let unseen_deltas: Vec<RemoteDeltaMeta> = remote_deltas
         .iter()
@@ -488,6 +495,12 @@ fn run_sync_cycle_inner(
                     applied_deltas_vec.push(delta_name.clone());
                 }
             }
+            let deltas_json = serde_json::to_string(&applied_deltas_vec)
+                .map_err(|e| SyncError::InvalidFormat(e.to_string()))?;
+            tx.execute(
+                "UPDATE sync_state SET applied_deltas_json = ?1 WHERE id = 1",
+                params![deltas_json],
+            )?;
             tx.commit()?;
             conflicts_preserved += batch_stats.conflicts_preserved;
             applied_units += downloaded_payloads.len();
@@ -546,37 +559,58 @@ fn run_sync_cycle_inner(
         }
 
         if applied_deltas_set.insert(delta_name.clone()) {
-            applied_deltas_vec.push(delta_name);
+            applied_deltas_vec.push(delta_name.clone());
         }
+        deltas_eligible_for_prune.push(RemoteDeltaMeta {
+            name: delta_name,
+            path: delta_path,
+        });
         total_deltas_after_push += 1;
     }
 
     // 5d. Compact checkpoint if trailing delta count reached threshold
     let mut compacted = false;
     if total_deltas_after_push >= COMPACTION_DELTA_THRESHOLD {
-        let next_ckpt_seq = remote_manifest
-            .latest_checkpoint_seq
-            .max(current_ckpt_seq)
-            .saturating_add(1);
-        let existing_deltas = provider.list_deltas()?;
-        let existing_checkpoints = provider.list_checkpoints()?;
+        // Re-check remote manifest before compacting: if another device already compacted
+        // concurrently, skip compaction to avoid overwriting its manifest or pruning its blobs.
+        let latest_remote = provider.read_manifest()?;
+        let concurrent_compaction = latest_remote
+            .as_ref()
+            .map(|m| {
+                m.latest_checkpoint_seq > remote_manifest.latest_checkpoint_seq
+                    || m.key_version > meta.key_version
+            })
+            .unwrap_or(false);
 
-        let (new_ckpt_id, ckpt_entry_revs, ckpt_cat_revs, ckpt_att_revs, _) =
-            upload_full_checkpoint(db, master_key, provider, &meta, next_ckpt_seq)?;
-        prune_after_checkpoint(provider, &new_ckpt_id, existing_deltas, existing_checkpoints);
+        if !concurrent_compaction {
+            let next_ckpt_seq = remote_manifest
+                .latest_checkpoint_seq
+                .max(current_ckpt_seq)
+                .saturating_add(1);
+            let existing_checkpoints = provider.list_checkpoints()?;
 
-        {
-            let conn = db
-                .lock()
-                .map_err(|e| SyncError::Provider(format!("DB mutex poisoned: {}", e)))?;
-            mark_synced_revisions(&conn, &ckpt_entry_revs, &ckpt_cat_revs)?;
-            mark_synced_attachment_revisions(&conn, &ckpt_att_revs)?;
+            let (new_ckpt_id, ckpt_entry_revs, ckpt_cat_revs, ckpt_att_revs, _) =
+                upload_full_checkpoint(db, master_key, provider, &meta, next_ckpt_seq)?;
+            prune_after_checkpoint(
+                provider,
+                &new_ckpt_id,
+                deltas_eligible_for_prune,
+                existing_checkpoints,
+            );
+
+            {
+                let conn = db
+                    .lock()
+                    .map_err(|e| SyncError::Provider(format!("DB mutex poisoned: {}", e)))?;
+                mark_synced_revisions(&conn, &ckpt_entry_revs, &ckpt_cat_revs)?;
+                mark_synced_attachment_revisions(&conn, &ckpt_att_revs)?;
+            }
+
+            current_ckpt_id = Some(new_ckpt_id);
+            current_ckpt_seq = next_ckpt_seq;
+            applied_deltas_vec.clear();
+            compacted = true;
         }
-
-        current_ckpt_id = Some(new_ckpt_id);
-        current_ckpt_seq = next_ckpt_seq;
-        applied_deltas_vec.clear();
-        compacted = true;
     }
 
     let synced_at = current_unix_secs();
@@ -815,6 +849,20 @@ pub fn reauth_remote_key_rotation(
     old_key: &[u8; 32],
     new_master_password: Zeroizing<String>,
 ) -> Result<(Zeroizing<[u8; 32]>, SyncCycleReport), SyncError> {
+    let result = reauth_remote_key_rotation_inner(db, provider, old_key, new_master_password);
+    // SYNC-04: If OAuth tokens were rotated before an error occurred, persist them under old_key.
+    if result.is_err() {
+        persist_refreshed_provider_config(db, old_key, provider);
+    }
+    result
+}
+
+fn reauth_remote_key_rotation_inner(
+    db: &Arc<Mutex<Connection>>,
+    provider: &dyn SyncStorageProvider,
+    old_key: &[u8; 32],
+    new_master_password: Zeroizing<String>,
+) -> Result<(Zeroizing<[u8; 32]>, SyncCycleReport), SyncError> {
     let meta = {
         let conn = db
             .lock()
@@ -886,7 +934,11 @@ pub fn reauth_remote_key_rotation(
         }
 
         db::attachments::reencrypt_attachments_in_tx(&tx, old_key, &new_key)?;
-        db::vault::reencrypt_sync_config_in_tx(&tx, old_key, &new_key)?;
+        if let Some(refreshed_cfg) = provider.take_updated_config() {
+            update_encrypted_sync_config(&tx, &new_key, &refreshed_cfg)?;
+        } else {
+            db::vault::reencrypt_sync_config_in_tx(&tx, old_key, &new_key)?;
+        }
 
         let now = current_unix_secs();
         tx.execute(

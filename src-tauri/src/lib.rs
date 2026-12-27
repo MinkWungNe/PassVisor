@@ -329,6 +329,7 @@ pub fn run() {
             commands::sync::reauth_sync_master_password,
             commands::sync::replace_local_vault_with_pending_sync,
             commands::sync::cancel_pending_replace_sync,
+            commands::sync::cancel_pending_join_oauth,
             commands::sync::confirm_use_local_vault_for_pending_sync,
             commands::sync::reset_and_create_vault_for_pending_sync,
         ])

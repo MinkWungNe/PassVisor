@@ -95,6 +95,7 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
   const [newVaultPassword, setNewVaultPassword] = useState("");
   const [confirmNewVaultPassword, setConfirmNewVaultPassword] = useState("");
   const [isBusy, setIsBusy] = useState(false);
+  const busyRef = useRef(false);
   const { error, isShaking, triggerError, clearError } = useFormError();
   const wasOpenRef = useRef(false);
   const currentStatusRef = useRef(currentStatus);
@@ -107,6 +108,7 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
     if (justOpened) {
       const status = currentStatusRef.current;
       clearError();
+      busyRef.current = false;
       setIsBusy(false);
       setIsReplaceConfirm(initialView === "replace-confirm");
       setReplacePassword("");
@@ -178,6 +180,8 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
   // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
     clearError();
     setIsBusy(true);
     try {
@@ -236,6 +240,7 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
         triggerError(getErrorMessage(err, t("sync.errGeneric")));
       }
     } finally {
+      busyRef.current = false;
       setIsBusy(false);
     }
   };
@@ -246,7 +251,8 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
   // --------------------------------------------------------------------------
   const handleConfirmReplace = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    if (!replacePassword) return;
+    if (!replacePassword || busyRef.current) return;
+    busyRef.current = true;
     clearError();
     setIsBusy(true);
 
@@ -267,6 +273,7 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
         triggerError(getErrorMessage(err, t("sync.errGeneric")));
       }
     } finally {
+      busyRef.current = false;
       setIsBusy(false);
     }
   };
@@ -276,6 +283,8 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
   // - Commits the staged empty remote provider to back up the current local vault.
   // --------------------------------------------------------------------------
   const handleUseLocalForPending = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     clearError();
     setIsBusy(true);
     try {
@@ -285,6 +294,7 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
     } catch (err: unknown) {
       triggerError(getErrorMessage(err, t("sync.errGeneric")));
     } finally {
+      busyRef.current = false;
       setIsBusy(false);
     }
   };
@@ -295,6 +305,7 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
   // --------------------------------------------------------------------------
   const handleCreateFreshVaultForPending = async (e: React.SyntheticEvent) => {
     e.preventDefault();
+    if (busyRef.current) return;
     clearError();
     if (newVaultPassword.length < 8) {
       triggerError(t("sync.errPasswordTooShort"));
@@ -305,6 +316,7 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
       return;
     }
 
+    busyRef.current = true;
     setIsBusy(true);
     const pwd = newVaultPassword;
     setNewVaultPassword("");
@@ -318,6 +330,7 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
     } catch (err: unknown) {
       triggerError(getErrorMessage(err, t("sync.errGeneric")));
     } finally {
+      busyRef.current = false;
       setIsBusy(false);
     }
   };

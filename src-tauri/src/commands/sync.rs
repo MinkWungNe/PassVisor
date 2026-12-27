@@ -485,6 +485,7 @@ pub async fn start_onedrive_oauth(
     state: State<'_, AppState>,
     custom_client_id: Option<String>,
 ) -> Result<SyncStatus, CommandError> {
+    let _oauth_guard = state.acquire_oauth_guard()?;
     let _key = state.get_active_session_key()?;
     let cfg = run_onedrive_pkce_on_desktop(&app, custom_client_id).await?;
 
@@ -520,6 +521,7 @@ pub async fn start_onedrive_oauth_for_join(
     state: State<'_, AppState>,
     custom_client_id: Option<String>,
 ) -> Result<RemoteVaultInspectResult, CommandError> {
+    let _oauth_guard = state.acquire_oauth_guard()?;
     {
         let conn = state
             .db
@@ -662,6 +664,7 @@ pub async fn start_gdrive_oauth(
     custom_client_id: Option<String>,
     custom_client_secret: Option<String>,
 ) -> Result<SyncStatus, CommandError> {
+    let _oauth_guard = state.acquire_oauth_guard()?;
     let _key = state.get_active_session_key()?;
     let cfg = run_gdrive_pkce_on_desktop(&app, custom_client_id, custom_client_secret).await?;
 
@@ -700,6 +703,7 @@ pub async fn start_gdrive_oauth_for_join(
     custom_client_id: Option<String>,
     custom_client_secret: Option<String>,
 ) -> Result<RemoteVaultInspectResult, CommandError> {
+    let _oauth_guard = state.acquire_oauth_guard()?;
     {
         let conn = state
             .db
@@ -961,15 +965,29 @@ pub async fn exec_inspect_remote_sync_vault(
         }
     }
 
+    let is_pending_oauth = matches!(
+        provider_input,
+        RemoteProviderInput::OneDrivePending | RemoteProviderInput::GDrivePending
+    );
     let cfg = resolve_join_config(state, provider_input)?;
-    let res = tauri::async_runtime::spawn_blocking(move || {
+    let (res, updated_cfg) = tauri::async_runtime::spawn_blocking(move || {
         let provider = sync::build_provider(&cfg, None)?;
-        sync::inspect_remote_vault(provider.as_ref())
+        let inspect_out = sync::inspect_remote_vault(provider.as_ref());
+        let updated = provider.take_updated_config().map(Zeroizing::new);
+        Ok::<_, SyncError>((inspect_out, updated))
     })
     .await
     .map_err(|e| CommandError::InternalError(e.to_string()))??;
 
-    Ok(res)
+    if is_pending_oauth {
+        if let Some(new_cfg) = updated_cfg {
+            if let Ok(mut pending) = state.pending_join_oauth.lock() {
+                *pending = Some(new_cfg);
+            }
+        }
+    }
+
+    Ok(res?)
 }
 
 /// Tauri IPC wrapper inspecting a remote sync vault prior to Device B join.
@@ -1197,6 +1215,22 @@ pub fn cancel_pending_replace_sync(state: State<'_, AppState>) -> Result<(), Com
     exec_cancel_pending_replace_sync(&state)
 }
 
+/// Clears any staged `pending_join_oauth` configuration held in RAM during Device B join.
+pub fn exec_cancel_pending_join_oauth(state: &AppState) -> Result<(), CommandError> {
+    let mut pending = state
+        .pending_join_oauth
+        .lock()
+        .map_err(|e| CommandError::InternalError(e.to_string()))?;
+    pending.take();
+    Ok(())
+}
+
+/// Tauri IPC wrapper cancelling a staged Device B join OAuth session.
+#[tauri::command]
+pub fn cancel_pending_join_oauth(state: State<'_, AppState>) -> Result<(), CommandError> {
+    exec_cancel_pending_join_oauth(&state)
+}
+
 // ----------------------------------------------------------------------------
 // 23. exec_confirm_use_local_vault_for_pending_sync
 // - Commits a staged empty-remote sync provider to the current local vault.
@@ -1347,5 +1381,22 @@ mod tests {
         assert!(!s3_dbg.contains("DUMMY_S3_SECRET_777"));
         assert!(!s3_dbg.contains("DUMMY_AK_123"));
         assert!(s3_dbg.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn test_cancel_pending_join_oauth_clears_staged_tokens() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let state = super::AppState::new(conn);
+        *state.pending_join_oauth.lock().unwrap() = Some(zeroize::Zeroizing::new(
+            crate::db::SyncConfig::OneDrive {
+                access_token: "DUMMY_JOIN_AT".to_string(),
+                refresh_token: "DUMMY_JOIN_RT".to_string(),
+                expires_at: 9999,
+                client_id: "dummy-cid".to_string(),
+                account_email: Some("alice@example.test".to_string()),
+            },
+        ));
+        super::exec_cancel_pending_join_oauth(&state).unwrap();
+        assert!(state.pending_join_oauth.lock().unwrap().is_none());
     }
 }

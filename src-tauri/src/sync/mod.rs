@@ -813,7 +813,9 @@ mod tests {
         );
         assert!(auth_url.contains("drive.appdata"));
         assert_eq!(
-            parse_oauth_callback_query("/callback?code=auth_code_1&state=st-xyz", "st-xyz").unwrap(),
+            parse_oauth_callback_query("/callback?code=auth_code_1&state=st-xyz", "st-xyz")
+                .unwrap()
+                .as_str(),
             "auth_code_1"
         );
         assert!(matches!(
@@ -1023,5 +1025,322 @@ mod tests {
         // Local DB must remain uninitialized after failed join
         let conn = db.lock().unwrap();
         assert!(!crate::db::is_vault_initialized(&conn).unwrap());
+    }
+
+    #[test]
+    fn test_compaction_does_not_delete_concurrent_unmerged_delta() {
+        let sync_dir = TempDirGuard::new("pv_compact_race");
+        let (db_a, key_a) = setup_vault_db("CompactRace!1");
+        let vid = get_vault_id(&db_a.lock().unwrap()).unwrap();
+        {
+            let conn = db_a.lock().unwrap();
+            create_entry(&conn, &key_a, &make_login("e-1", "Seed", "pw0", 1000)).unwrap();
+            save_sync_config(
+                &conn,
+                &key_a,
+                &SyncConfig::LocalFolder {
+                    folder_path: sync_dir.path_str(),
+                },
+            )
+            .unwrap();
+        }
+        let inner = LocalFolderProvider::new(&sync_dir.path_str(), Some(vid.clone())).unwrap();
+        run_sync_cycle(&db_a, &key_a, &inner).unwrap();
+
+        // Push COMPACTION_DELTA_THRESHOLD - 1 deltas so the next push triggers compaction
+        for i in 0..(COMPACTION_DELTA_THRESHOLD - 1) {
+            {
+                let conn = db_a.lock().unwrap();
+                let e = make_login("e-1", "Seed", &format!("pw_{}", i), 2000 + i as i64);
+                update_entry(&conn, &key_a, &e).unwrap();
+            }
+            run_sync_cycle(&db_a, &key_a, &inner).unwrap();
+        }
+
+        // Prepare one more local edit that will trigger compaction on Device A
+        {
+            let conn = db_a.lock().unwrap();
+            update_entry(&conn, &key_a, &make_login("e-1", "Seed", "pw_final", 9000)).unwrap();
+        }
+
+        // Wrapper provider injects a concurrent delta from Device B right when Device A
+        // uploads the new checkpoint, simulating a mid-compaction race.
+        let concurrent_delta_path = "deltas/9999999999999_devB_000001.pvdelta".to_string();
+        let concurrent_payload = SyncDeltaPayload {
+            vault_id: vid.clone(),
+            key_version: 1,
+            device_id: "devB".to_string(),
+            seq: 1,
+            created_at: 9500,
+            entries: vec![],
+            categories: vec![],
+            attachments: vec![],
+        };
+        let concurrent_blob = seal_delta(&key_a, &concurrent_payload).unwrap();
+
+        struct ConcurrentDeltaInjector {
+            inner: LocalFolderProvider,
+            inject_path: String,
+            inject_blob: Vec<u8>,
+            injected: Mutex<bool>,
+            deleted_paths: Mutex<Vec<String>>,
+        }
+        impl SyncStorageProvider for ConcurrentDeltaInjector {
+            fn check_connection(&self) -> Result<(), SyncError> {
+                self.inner.check_connection()
+            }
+            fn read_manifest(&self) -> Result<Option<RemoteVaultManifest>, SyncError> {
+                self.inner.read_manifest()
+            }
+            fn write_manifest(&self, manifest: &RemoteVaultManifest) -> Result<(), SyncError> {
+                self.inner.write_manifest(manifest)
+            }
+            fn list_deltas(&self) -> Result<Vec<RemoteDeltaMeta>, SyncError> {
+                self.inner.list_deltas()
+            }
+            fn list_checkpoints(&self) -> Result<Vec<String>, SyncError> {
+                self.inner.list_checkpoints()
+            }
+            fn download_blob(&self, remote_path: &str) -> Result<Zeroizing<Vec<u8>>, SyncError> {
+                self.inner.download_blob(remote_path)
+            }
+            fn upload_blob_immutable(&self, remote_path: &str, bytes: &[u8]) -> Result<(), SyncError> {
+                self.inner.upload_blob_immutable(remote_path, bytes)?;
+                if remote_path.starts_with("checkpoints/") {
+                    let mut done = self.injected.lock().unwrap();
+                    if !*done {
+                        *done = true;
+                        self.inner
+                            .upload_blob_immutable(&self.inject_path, &self.inject_blob)?;
+                    }
+                }
+                Ok(())
+            }
+            fn delete_old_blobs(&self, paths: &[String]) -> Result<(), SyncError> {
+                self.deleted_paths
+                    .lock()
+                    .unwrap()
+                    .extend(paths.iter().cloned());
+                self.inner.delete_old_blobs(paths)
+            }
+        }
+
+        let wrapper = ConcurrentDeltaInjector {
+            inner: LocalFolderProvider::new(&sync_dir.path_str(), Some(vid)).unwrap(),
+            inject_path: concurrent_delta_path.clone(),
+            inject_blob: concurrent_blob,
+            injected: Mutex::new(false),
+            deleted_paths: Mutex::new(Vec::new()),
+        };
+
+        let rep = run_sync_cycle(&db_a, &key_a, &wrapper).unwrap();
+        assert!(rep.compacted);
+        // SYNC-01: Concurrent unmerged delta from Device B must NOT be pruned!
+        assert!(!wrapper
+            .deleted_paths
+            .lock()
+            .unwrap()
+            .contains(&concurrent_delta_path));
+        let remaining_deltas = wrapper.list_deltas().unwrap();
+        assert!(remaining_deltas
+            .iter()
+            .any(|d| d.path == concurrent_delta_path));
+    }
+
+    #[test]
+    fn test_reauth_remote_key_rotation_persists_refreshed_token_on_error() {
+        let (db, old_key) = setup_vault_db("OldPass!123");
+        let vid = get_vault_id(&db.lock().unwrap()).unwrap();
+        {
+            let conn = db.lock().unwrap();
+            save_sync_config(
+                &conn,
+                &old_key,
+                &SyncConfig::OneDrive {
+                    access_token: "OLD_AT".to_string(),
+                    refresh_token: "OLD_RT".to_string(),
+                    expires_at: 100,
+                    client_id: "dummy-cid".to_string(),
+                    account_email: Some("alice@example.test".to_string()),
+                },
+            )
+            .unwrap();
+        }
+
+        struct RotatingTokenProvider {
+            manifest: RemoteVaultManifest,
+            updated: Mutex<Option<SyncConfig>>,
+        }
+        impl SyncStorageProvider for RotatingTokenProvider {
+            fn check_connection(&self) -> Result<(), SyncError> {
+                Ok(())
+            }
+            fn read_manifest(&self) -> Result<Option<RemoteVaultManifest>, SyncError> {
+                *self.updated.lock().unwrap() = Some(SyncConfig::OneDrive {
+                    access_token: "ROTATED_AT".to_string(),
+                    refresh_token: "ROTATED_RT".to_string(),
+                    expires_at: 9999,
+                    client_id: "dummy-cid".to_string(),
+                    account_email: Some("alice@example.test".to_string()),
+                });
+                Ok(Some(self.manifest.clone()))
+            }
+            fn write_manifest(&self, _: &RemoteVaultManifest) -> Result<(), SyncError> {
+                Ok(())
+            }
+            fn list_deltas(&self) -> Result<Vec<RemoteDeltaMeta>, SyncError> {
+                Ok(vec![])
+            }
+            fn list_checkpoints(&self) -> Result<Vec<String>, SyncError> {
+                Ok(vec![])
+            }
+            fn download_blob(&self, _: &str) -> Result<Zeroizing<Vec<u8>>, SyncError> {
+                Err(SyncError::RemoteNotFound)
+            }
+            fn upload_blob_immutable(&self, _: &str, _: &[u8]) -> Result<(), SyncError> {
+                Ok(())
+            }
+            fn delete_old_blobs(&self, _: &[String]) -> Result<(), SyncError> {
+                Ok(())
+            }
+            fn take_updated_config(&self) -> Option<SyncConfig> {
+                self.updated.lock().unwrap().take()
+            }
+        }
+
+        let new_salt = kdf::generate_salt();
+        let fast_params = KdfParams {
+            memory_kib: 1024,
+            iterations: 1,
+            parallelism: 1,
+        };
+        let real_new_key = kdf::derive_key_with_params(
+            Zeroizing::new("RealNewPass!456".to_string()),
+            &new_salt,
+            &fast_params,
+        )
+        .unwrap();
+        let verifier = crate::crypto::cipher::encrypt(&real_new_key, db::VERIFIER_TOKEN_V1).unwrap();
+        let provider = RotatingTokenProvider {
+            manifest: RemoteVaultManifest {
+                format_version: wire::SYNC_FORMAT_VERSION,
+                vault_id: vid,
+                key_version: 2,
+                salt_b64: base64_encode(&new_salt),
+                kdf_memory: fast_params.memory_kib,
+                kdf_iterations: fast_params.iterations,
+                kdf_parallelism: fast_params.parallelism,
+                verifier_b64: base64_encode(&verifier),
+                latest_checkpoint_id: None,
+                latest_checkpoint_seq: 0,
+                updated_at: 2000,
+            },
+            updated: Mutex::new(None),
+        };
+
+        // Fail with wrong password after read_manifest rotated the OneDrive refresh token
+        let err = reauth_remote_key_rotation(
+            &db,
+            &provider,
+            &old_key,
+            Zeroizing::new("WrongNewPass!".to_string()),
+        );
+        assert!(matches!(err, Err(SyncError::InvalidMasterPassword)));
+
+        // SYNC-04: Rotated refresh_token must still be persisted in SQLite under old_key
+        let saved = db::get_decrypted_sync_config(&db.lock().unwrap(), &old_key)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            &*saved,
+            SyncConfig::OneDrive { refresh_token, .. } if refresh_token == "ROTATED_RT"
+        ));
+    }
+
+    #[test]
+    fn test_sync_cycle_persists_pull_cursor_when_push_fails() {
+        let sync_dir = TempDirGuard::new("pv_pull_cursor");
+        let (db_a, key_a) = setup_vault_db("CursorPass!1");
+        let vid = get_vault_id(&db_a.lock().unwrap()).unwrap();
+        {
+            let conn = db_a.lock().unwrap();
+            create_entry(&conn, &key_a, &make_login("seed-1", "Seed", "pw1", 1000)).unwrap();
+            save_sync_config(
+                &conn,
+                &key_a,
+                &SyncConfig::LocalFolder {
+                    folder_path: sync_dir.path_str(),
+                },
+            )
+            .unwrap();
+        }
+        let prov_a = LocalFolderProvider::new(&sync_dir.path_str(), Some(vid.clone())).unwrap();
+        run_sync_cycle(&db_a, &key_a, &prov_a).unwrap();
+
+        // Device B joins, then Device A pushes a new delta
+        let db_b = Arc::new(Mutex::new(Connection::open_in_memory().unwrap()));
+        init_schema(&db_b.lock().unwrap()).unwrap();
+        let prov_b_disc = LocalFolderProvider::new(&sync_dir.path_str(), None).unwrap();
+        let (key_b, _) = join_remote_vault(
+            &db_b,
+            &prov_b_disc,
+            &SyncConfig::LocalFolder {
+                folder_path: sync_dir.path_str(),
+            },
+            Zeroizing::new("CursorPass!1".to_string()),
+        )
+        .unwrap();
+
+        {
+            let conn_a = db_a.lock().unwrap();
+            create_entry(&conn_a, &key_a, &make_login("from-a-2", "A2", "pw2", 2000)).unwrap();
+        }
+        run_sync_cycle(&db_a, &key_a, &prov_a).unwrap();
+
+        // Device B also makes a local edit, so Step 5b pulls A's delta and Step 5c tries to push
+        {
+            let conn_b = db_b.lock().unwrap();
+            create_entry(&conn_b, &key_b, &make_login("from-b-1", "B1", "pwb", 2100)).unwrap();
+        }
+
+        struct FailOnPushProvider(LocalFolderProvider);
+        impl SyncStorageProvider for FailOnPushProvider {
+            fn check_connection(&self) -> Result<(), SyncError> {
+                self.0.check_connection()
+            }
+            fn read_manifest(&self) -> Result<Option<RemoteVaultManifest>, SyncError> {
+                self.0.read_manifest()
+            }
+            fn write_manifest(&self, m: &RemoteVaultManifest) -> Result<(), SyncError> {
+                self.0.write_manifest(m)
+            }
+            fn list_deltas(&self) -> Result<Vec<RemoteDeltaMeta>, SyncError> {
+                self.0.list_deltas()
+            }
+            fn list_checkpoints(&self) -> Result<Vec<String>, SyncError> {
+                self.0.list_checkpoints()
+            }
+            fn download_blob(&self, p: &str) -> Result<Zeroizing<Vec<u8>>, SyncError> {
+                self.0.download_blob(p)
+            }
+            fn upload_blob_immutable(&self, _: &str, _: &[u8]) -> Result<(), SyncError> {
+                Err(SyncError::Network("simulated mid-sync drop".to_string()))
+            }
+            fn delete_old_blobs(&self, p: &[String]) -> Result<(), SyncError> {
+                self.0.delete_old_blobs(p)
+            }
+        }
+
+        let failing_prov = FailOnPushProvider(
+            LocalFolderProvider::new(&sync_dir.path_str(), Some(vid)).unwrap(),
+        );
+        let res = run_sync_cycle(&db_b, &key_b, &failing_prov);
+        assert!(matches!(res, Err(SyncError::Network(_))));
+
+        // SYNC-10: Pulled delta from A was merged AND recorded in applied_deltas despite push failure
+        let conn_b = db_b.lock().unwrap();
+        assert!(get_entry_by_id(&conn_b, &key_b, "from-a-2").unwrap().is_some());
+        let st = get_sync_state(&conn_b).unwrap();
+        assert_eq!(st.applied_deltas.len(), 1);
     }
 }

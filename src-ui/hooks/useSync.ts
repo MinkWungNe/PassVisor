@@ -192,6 +192,9 @@ export function useSync({
   // --------------------------------------------------------------------------
   const completeRemoteReauth = useCallback(
     async (newMasterPassword: string): Promise<SyncCycleReport> => {
+      if (inFlightRef.current) {
+        throw { code: "SYNC_IN_PROGRESS", message: "Sync is already in progress" };
+      }
       inFlightRef.current = true;
       setIsSyncing(true);
       try {

@@ -623,6 +623,13 @@ export async function cancelPendingReplaceSync(): Promise<void> {
   await invoke<void>("cancel_pending_replace_sync");
 }
 
+export async function cancelPendingJoinOAuth(): Promise<void> {
+  if (!isTauri()) {
+    return;
+  }
+  await invoke<void>("cancel_pending_join_oauth");
+}
+
 export async function confirmUseLocalVaultForPendingSync(): Promise<SyncStatus> {
   if (!isTauri()) {
     return await (await getMockVaultService()).confirmUseLocalVaultForPendingSync();

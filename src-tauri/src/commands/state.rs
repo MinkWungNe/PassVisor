@@ -112,6 +112,7 @@ pub struct AppState {
     pub storage_mode: StorageMode,
     kdf_in_flight: AtomicBool,
     sync_in_flight: AtomicBool,
+    oauth_in_flight: AtomicBool,
     minimize_to_tray: AtomicBool,
     pub pending_join_oauth: Mutex<Option<Zeroizing<SyncConfig>>>,
     pub pending_replace_sync: Mutex<Option<Zeroizing<SyncConfig>>>,
@@ -171,6 +172,7 @@ impl AppState {
             storage_mode,
             kdf_in_flight: AtomicBool::new(false),
             sync_in_flight: AtomicBool::new(false),
+            oauth_in_flight: AtomicBool::new(false),
             minimize_to_tray: AtomicBool::new(false),
             pending_join_oauth: Mutex::new(None),
             pending_replace_sync: Mutex::new(None),
@@ -201,6 +203,26 @@ impl AppState {
                 flag: &self.sync_in_flight,
             })
             .map_err(|_| CommandError::SyncInProgress)
+    }
+
+    /// Acquires single-flight permission to run an interactive OAuth sign-in flow.
+    pub fn acquire_oauth_guard(&self) -> Result<FlightGuard<'_>, CommandError> {
+        self.oauth_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| FlightGuard {
+                flag: &self.oauth_in_flight,
+            })
+            .map_err(|_| CommandError::OperationInProgress)
+    }
+
+    /// Zeroizes and clears any staged pending OAuth/sync configs held in RAM.
+    pub fn clear_pending_oauth(&self) {
+        if let Ok(mut pending) = self.pending_replace_sync.lock() {
+            pending.take();
+        }
+        if let Ok(mut pending) = self.pending_join_oauth.lock() {
+            pending.take();
+        }
     }
 
     pub fn is_sync_in_flight(&self) -> bool {
@@ -238,6 +260,8 @@ impl AppState {
         }
         if session.last_activity.elapsed() >= session.auto_lock_duration {
             session.lock();
+            drop(session);
+            self.clear_pending_oauth();
             Ok(false)
         } else {
             Ok(true)
@@ -256,7 +280,17 @@ impl AppState {
     // ----------------------------------------------------------------------------
     pub fn get_active_session_key(&self) -> Result<Zeroizing<[u8; 32]>, CommandError> {
         let mut session = self.write_session()?;
-        session.get_key_if_active()
+        let was_unlocked = session.master_key.is_some();
+        match session.get_key_if_active() {
+            Ok(key) => Ok(key),
+            Err(err) => {
+                drop(session);
+                if was_unlocked {
+                    self.clear_pending_oauth();
+                }
+                Err(err)
+            }
+        }
     }
 }
 
@@ -278,5 +312,44 @@ mod tests {
             session.get_key_if_active(),
             Err(CommandError::VaultLocked)
         ));
+    }
+
+    #[test]
+    fn test_oauth_guard_serializes_and_auto_lock_clears_pending_oauth() {
+        let conn = Connection::open_in_memory().unwrap();
+        let state = AppState::with_timeout(conn, 0);
+
+        // SYNC-09: oauth_in_flight guard blocks concurrent OAuth flows and releases on drop
+        {
+            let _g1 = state.acquire_oauth_guard().unwrap();
+            assert!(matches!(
+                state.acquire_oauth_guard(),
+                Err(CommandError::OperationInProgress)
+            ));
+        }
+        assert!(state.acquire_oauth_guard().is_ok());
+
+        // SYNC-05: auto-lock expiration must clear staged pending OAuth tokens from RAM
+        {
+            let mut session = state.write_session().unwrap();
+            session.unlock(Zeroizing::new([0x55u8; 32]));
+        }
+        let dummy_cfg = Zeroizing::new(SyncConfig::OneDrive {
+            access_token: "DUMMY_AT".to_string(),
+            refresh_token: "DUMMY_RT".to_string(),
+            expires_at: 9999,
+            client_id: "dummy-cid".to_string(),
+            account_email: Some("alice@example.test".to_string()),
+        });
+        *state.pending_replace_sync.lock().unwrap() = Some(dummy_cfg.clone());
+        *state.pending_join_oauth.lock().unwrap() = Some(dummy_cfg);
+
+        // Timeout is 0s so next get_active_session_key triggers auto-lock
+        assert!(matches!(
+            state.get_active_session_key(),
+            Err(CommandError::VaultLocked)
+        ));
+        assert!(state.pending_replace_sync.lock().unwrap().is_none());
+        assert!(state.pending_join_oauth.lock().unwrap().is_none());
     }
 }

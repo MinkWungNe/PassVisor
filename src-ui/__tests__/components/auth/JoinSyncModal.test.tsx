@@ -5,9 +5,11 @@ import * as tauriApi from "../../../services/tauriApi";
 import * as fileTransfer from "../../../services/fileTransfer";
 
 vi.mock("../../../services/tauriApi", () => ({
+  cancelPendingJoinOAuth: vi.fn(),
   inspectRemoteSyncVault: vi.fn(),
   joinRemoteSyncVault: vi.fn(),
   startGDriveOAuthForJoin: vi.fn(),
+  startOneDriveOAuthForJoin: vi.fn(),
 }));
 
 vi.mock("../../../services/fileTransfer", () => ({
@@ -17,6 +19,14 @@ vi.mock("../../../services/fileTransfer", () => ({
 describe("JoinSyncModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(tauriApi.cancelPendingJoinOAuth).mockResolvedValue(undefined);
+    vi.mocked(tauriApi.startOneDriveOAuthForJoin).mockResolvedValue({
+      vault_id: "vault-od-1",
+      key_version: 1,
+      updated_at: 1700000000,
+      has_checkpoint: true,
+      delta_count: 1,
+    });
     vi.mocked(fileTransfer.pickSyncFolder).mockResolvedValue("D:\\CloudSync");
     vi.mocked(tauriApi.inspectRemoteSyncVault).mockResolvedValue({
       vault_id: "vault-remote-1",

@@ -38,6 +38,23 @@ pub struct RemoteVaultManifest {
     pub updated_at: i64,
 }
 
+pub fn is_safe_checkpoint_id(id: &str) -> bool {
+    let trimmed = id.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 || trimmed != id {
+        return false;
+    }
+    if !trimmed.ends_with(".pvsync")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
+        return false;
+    }
+    trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
 impl RemoteVaultManifest {
     // ----------------------------------------------------------------------------
     // 1. validate_and_decode
@@ -60,6 +77,13 @@ impl RemoteVaultManifest {
             return Err(SyncError::InvalidFormat(
                 "Invalid vault identifier or key_version in remote manifest".to_string(),
             ));
+        }
+        if let Some(ref ckpt_id) = self.latest_checkpoint_id {
+            if !is_safe_checkpoint_id(ckpt_id) {
+                return Err(SyncError::InvalidFormat(
+                    "Invalid checkpoint identifier in remote manifest".to_string(),
+                ));
+            }
         }
         if self.kdf_memory == 0
             || self.kdf_memory > MAX_KDF_MEMORY_KIB
@@ -582,6 +606,26 @@ mod tests {
         ));
 
         manifest.vault_id = "550e8400-e29b-41d4-a716-446655440000".to_string();
+        assert!(manifest.validate_and_decode().is_ok());
+
+        // SYNC-06: latest_checkpoint_id must reject path traversal & malformed filenames
+        for bad_ckpt in [
+            "../manifest.json",
+            "../../etc/passwd.pvsync",
+            "sub/ckpt_000001.pvsync",
+            "ckpt_000001.txt",
+            "..\\.pvsync",
+            "",
+        ] {
+            manifest.latest_checkpoint_id = Some(bad_ckpt.to_string());
+            assert!(
+                matches!(manifest.validate_and_decode(), Err(SyncError::InvalidFormat(_))),
+                "expected invalid checkpoint_id to fail: {}",
+                bad_ckpt
+            );
+        }
+        manifest.latest_checkpoint_id =
+            Some("ckpt_000001_550e8400-e29b-41d4-a716-446655440000.pvsync".to_string());
         assert!(manifest.validate_and_decode().is_ok());
     }
 }

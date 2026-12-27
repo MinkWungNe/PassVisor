@@ -47,6 +47,18 @@ Chỉ xóa thư mục này khi bạn không còn dùng đồng bộ OneDrive
 của PassVisor và đã có bản sao lưu an toàn khác.
 ";
 const MAX_BLOB_BYTES: usize = 64 * 1024 * 1024;
+const MAX_LIST_PAGES: usize = 200;
+const MAX_LIST_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+/// Microsoft Graph simple PUT `/content` limit is 4 MiB; use upload sessions above 3.5 MiB.
+const SIMPLE_UPLOAD_MAX_BYTES: usize = 3_500_000;
+/// Microsoft Graph upload session chunks must be multiples of 320 KiB (327,680 bytes).
+const UPLOAD_SESSION_CHUNK_BYTES: usize = 10 * 320 * 1024;
+
+#[derive(Deserialize)]
+struct UploadSessionResponse {
+    #[serde(rename = "uploadUrl")]
+    upload_url: String,
+}
 
 #[derive(Deserialize)]
 struct GraphChildrenResponse {
@@ -209,23 +221,23 @@ impl OneDriveProvider {
                 refresh_tok.as_str(),
             )?;
 
-        let final_refresh = new_refresh_opt
-            .map(|r| r.to_string())
-            .unwrap_or_else(|| refresh_tok.to_string());
+        let final_refresh = new_refresh_opt.unwrap_or_else(|| refresh_tok.clone());
 
         {
             let mut guard = self
                 .auth
                 .lock()
                 .map_err(|_| SyncError::Provider("OneDrive auth lock poisoned".to_string()))?;
+            guard.access_token.zeroize();
+            guard.refresh_token.zeroize();
             guard.access_token = new_access.to_string();
-            guard.refresh_token = final_refresh.clone();
+            guard.refresh_token = final_refresh.to_string();
             guard.expires_at = new_expires_at;
         }
         if let Ok(mut updated) = self.updated_config.lock() {
             *updated = Some(SyncConfig::OneDrive {
                 access_token: new_access.to_string(),
-                refresh_token: final_refresh,
+                refresh_token: final_refresh.to_string(),
                 expires_at: new_expires_at,
                 client_id,
                 account_email,
@@ -264,35 +276,153 @@ impl OneDriveProvider {
         }
     }
 
-    fn encode_rel_path(rel_path: &str) -> String {
-        rel_path
-            .trim_matches('/')
-            .split('/')
-            .filter(|s| !s.is_empty())
-            .map(url_encode)
-            .collect::<Vec<_>>()
-            .join("/")
+    fn url_origin(url: &str) -> Option<&str> {
+        let scheme_end = url.find("://")?;
+        let after_scheme = &url[scheme_end + 3..];
+        let auth_end = after_scheme
+            .find(['/', '?', '#'])
+            .unwrap_or(after_scheme.len());
+        if auth_end == 0 {
+            return None;
+        }
+        Some(&url[..scheme_end + 3 + auth_end])
     }
 
-    fn content_url(&self, rel_path: &str) -> String {
-        format!("{}:/{}:/content", self.approot_base_url, Self::encode_rel_path(rel_path))
+    fn is_allowed_next_link(&self, next_link: &str) -> bool {
+        if next_link.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return false;
+        }
+        let Some(base_origin) = Self::url_origin(&self.approot_base_url) else {
+            return false;
+        };
+        let Some(next_origin) = Self::url_origin(next_link) else {
+            return false;
+        };
+        next_origin.eq_ignore_ascii_case(base_origin)
     }
 
-    fn item_url(&self, rel_path: &str) -> String {
-        format!("{}:/{}", self.approot_base_url, Self::encode_rel_path(rel_path))
+    fn is_allowed_upload_session_url(&self, upload_url: &str) -> bool {
+        if upload_url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return false;
+        }
+        if upload_url.starts_with("https://") {
+            return true;
+        }
+        self.is_allowed_next_link(upload_url)
     }
 
-    fn children_url(&self, rel_dir: &str) -> String {
-        let encoded = Self::encode_rel_path(rel_dir);
+    fn encode_rel_path(rel_path: &str) -> Result<String, SyncError> {
+        if rel_path.contains('\\') || rel_path.contains('\0') {
+            return Err(SyncError::InvalidFormat(
+                "Invalid OneDrive relative path".to_string(),
+            ));
+        }
+        let mut encoded_segments = Vec::new();
+        for seg in rel_path.trim_matches('/').split('/') {
+            if seg.is_empty() {
+                continue;
+            }
+            if seg == "." || seg == ".." {
+                return Err(SyncError::InvalidFormat(
+                    "Path traversal segment not allowed in OneDrive path".to_string(),
+                ));
+            }
+            encoded_segments.push(url_encode(seg));
+        }
+        Ok(encoded_segments.join("/"))
+    }
+
+    fn content_url(&self, rel_path: &str) -> Result<String, SyncError> {
+        Ok(format!(
+            "{}:/{}:/content",
+            self.approot_base_url,
+            Self::encode_rel_path(rel_path)?
+        ))
+    }
+
+    fn item_url(&self, rel_path: &str) -> Result<String, SyncError> {
+        Ok(format!(
+            "{}:/{}",
+            self.approot_base_url,
+            Self::encode_rel_path(rel_path)?
+        ))
+    }
+
+    fn children_url(&self, rel_dir: &str) -> Result<String, SyncError> {
+        let encoded = Self::encode_rel_path(rel_dir)?;
         if encoded.is_empty() {
-            format!("{}/children?$select=name&$top=200", self.approot_base_url)
+            Ok(format!("{}/children?$select=name&$top=200", self.approot_base_url))
         } else {
-            format!("{}:/{}:/children?$select=name&$top=200", self.approot_base_url, encoded)
+            Ok(format!("{}:/{}:/children?$select=name&$top=200", self.approot_base_url, encoded))
         }
     }
 
+    fn upload_blob_immutable_with_limits(
+        &self,
+        remote_path: &str,
+        bytes: &[u8],
+        simple_limit: usize,
+        chunk_size: usize,
+    ) -> Result<(), SyncError> {
+        let encoded = Self::encode_rel_path(remote_path)?;
+        if bytes.len() <= simple_limit {
+            let url = format!(
+                "{}:/{}:/content?@microsoft.graph.conflictBehavior=fail",
+                self.approot_base_url, encoded
+            );
+            self.with_bearer_retry(|tok| {
+                let auth = Zeroizing::new(format!("Bearer {}", tok));
+                self.agent
+                    .put(&url)
+                    .set("Authorization", auth.as_str())
+                    .set("Content-Type", "application/octet-stream")
+                    .send_bytes(bytes)
+            })?;
+            return Ok(());
+        }
+
+        // Resumable upload session for blobs exceeding Graph's 4 MiB simple PUT limit
+        let session_url = format!("{}:/{}:/createUploadSession", self.approot_base_url, encoded);
+        let session_body = r#"{"item":{"@microsoft.graph.conflictBehavior":"fail"}}"#;
+        let resp = self.with_bearer_retry(|tok| {
+            let auth = Zeroizing::new(format!("Bearer {}", tok));
+            self.agent
+                .post(&session_url)
+                .set("Authorization", auth.as_str())
+                .set("Content-Type", "application/json")
+                .send_string(session_body)
+        })?;
+        let raw_session = crate::util::read_reader_bounded(resp.into_reader(), 64 * 1024)
+            .map_err(|e| SyncError::Network(format!("Failed reading OneDrive upload session: {}", e)))?;
+        let parsed: UploadSessionResponse = serde_json::from_slice(&raw_session)
+            .map_err(|e| SyncError::InvalidFormat(format!("Invalid upload session JSON: {}", e)))?;
+        if !self.is_allowed_upload_session_url(&parsed.upload_url) {
+            return Err(SyncError::InvalidFormat(
+                "OneDrive upload session URL is invalid".to_string(),
+            ));
+        }
+
+        let total = bytes.len();
+        let step = chunk_size.max(1);
+        let mut offset = 0usize;
+        while offset < total {
+            let end = (offset + step).min(total);
+            let chunk = &bytes[offset..end];
+            let content_range = format!("bytes {}-{}/{}", offset, end - 1, total);
+            // Do NOT send Authorization header to pre-authenticated Graph uploadUrl
+            self.agent
+                .put(&parsed.upload_url)
+                .set("Content-Range", &content_range)
+                .set("Content-Type", "application/octet-stream")
+                .send_bytes(chunk)
+                .map_err(Self::map_ureq_err)?;
+            offset = end;
+        }
+        Ok(())
+    }
+
     fn get_bytes_optional(&self, rel_path: &str) -> Result<Option<Zeroizing<Vec<u8>>>, SyncError> {
-        let url = self.content_url(rel_path);
+        let url = self.content_url(rel_path)?;
         let res = self.with_bearer_retry(|tok| {
             let auth = Zeroizing::new(format!("Bearer {}", tok));
             match self.agent.get(&url).set("Authorization", auth.as_str()).call() {
@@ -320,9 +450,16 @@ impl OneDriveProvider {
 
     fn list_folder_names(&self, rel_dir: &str) -> Result<Vec<String>, SyncError> {
         let mut names = Vec::new();
-        let mut next_url = Some(self.children_url(rel_dir));
+        let mut next_url = Some(self.children_url(rel_dir)?);
+        let mut pages = 0usize;
 
         while let Some(url) = next_url.take() {
+            pages += 1;
+            if pages > MAX_LIST_PAGES {
+                return Err(SyncError::InvalidFormat(
+                    "OneDrive folder listing exceeded pagination limit".to_string(),
+                ));
+            }
             let resp_opt = self.with_bearer_retry(|tok| {
                 let auth = Zeroizing::new(format!("Bearer {}", tok));
                 match self.agent.get(&url).set("Authorization", auth.as_str()).call() {
@@ -335,23 +472,31 @@ impl OneDriveProvider {
             let Some(resp) = resp_opt else {
                 break;
             };
-            let raw = resp
-                .into_string()
+            let raw = crate::util::read_reader_bounded(resp.into_reader(), MAX_LIST_RESPONSE_BYTES)
                 .map_err(|e| SyncError::Network(format!("Failed reading OneDrive listing: {}", e)))?;
-            let parsed: GraphChildrenResponse = serde_json::from_str(&raw)
+            let parsed: GraphChildrenResponse = serde_json::from_slice(&raw)
                 .map_err(|e| SyncError::InvalidFormat(format!("Invalid OneDrive JSON: {}", e)))?;
             for item in parsed.value {
                 if !item.name.is_empty() {
                     names.push(item.name);
                 }
             }
-            next_url = parsed.next_link;
+            if let Some(link) = parsed.next_link {
+                if !self.is_allowed_next_link(&link) {
+                    return Err(SyncError::InvalidFormat(
+                        "OneDrive @odata.nextLink points outside allowed Graph origin".to_string(),
+                    ));
+                }
+                next_url = Some(link);
+            }
         }
 
         Ok(names)
     }
     fn write_warning_readme_best_effort(&self) {
-        let url = self.content_url(ONEDRIVE_WARNING_README_NAME);
+        let Ok(url) = self.content_url(ONEDRIVE_WARNING_README_NAME) else {
+            return;
+        };
         let _ = self.with_bearer_retry(|tok| {
             let auth = Zeroizing::new(format!("Bearer {}", tok));
             self.agent
@@ -420,7 +565,7 @@ impl SyncStorageProvider for OneDriveProvider {
     fn write_manifest(&self, manifest: &RemoteVaultManifest) -> Result<(), SyncError> {
         let bytes = serde_json::to_vec_pretty(manifest)
             .map_err(|e| SyncError::InvalidFormat(e.to_string()))?;
-        let url = self.content_url("manifest.json");
+        let url = self.content_url("manifest.json")?;
         self.with_bearer_retry(|tok| {
             let auth = Zeroizing::new(format!("Bearer {}", tok));
             self.agent
@@ -508,16 +653,12 @@ impl SyncStorageProvider for OneDriveProvider {
     //   - Result<(), SyncError>: Ok on successful upload.
     // ----------------------------------------------------------------------------
     fn upload_blob_immutable(&self, remote_path: &str, bytes: &[u8]) -> Result<(), SyncError> {
-        let url = self.content_url(remote_path);
-        self.with_bearer_retry(|tok| {
-            let auth = Zeroizing::new(format!("Bearer {}", tok));
-            self.agent
-                .put(&url)
-                .set("Authorization", auth.as_str())
-                .set("Content-Type", "application/octet-stream")
-                .send_bytes(bytes)
-        })?;
-        Ok(())
+        self.upload_blob_immutable_with_limits(
+            remote_path,
+            bytes,
+            SIMPLE_UPLOAD_MAX_BYTES,
+            UPLOAD_SESSION_CHUNK_BYTES,
+        )
     }
 
     // ----------------------------------------------------------------------------
@@ -533,7 +674,9 @@ impl SyncStorageProvider for OneDriveProvider {
     // ----------------------------------------------------------------------------
     fn delete_old_blobs(&self, paths: &[String]) -> Result<(), SyncError> {
         for p in paths {
-            let url = self.item_url(p);
+            let Ok(url) = self.item_url(p) else {
+                continue;
+            };
             let _ = self.with_bearer_retry(|tok| {
                 let auth = Zeroizing::new(format!("Bearer {}", tok));
                 match self.agent.delete(&url).set("Authorization", auth.as_str()).call() {
@@ -558,5 +701,173 @@ impl SyncStorageProvider for OneDriveProvider {
     // ----------------------------------------------------------------------------
     fn take_updated_config(&self) -> Option<SyncConfig> {
         self.updated_config.lock().ok().and_then(|mut g| g.take())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+
+    #[test]
+    fn test_onedrive_rejects_path_traversal_segments_and_foreign_next_link() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://{}/approot", addr);
+
+        let handle = thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                let _ = reader.read_line(&mut line);
+                loop {
+                    let mut h = String::new();
+                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" || h == "\n" {
+                        break;
+                    }
+                }
+                let body = r#"{"value":[{"name":"a.pvdelta"}],"@odata.nextLink":"https://evil.example.test/steal-token"}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let provider = OneDriveProvider::with_endpoints(
+            "DUMMY_ACCESS_TOKEN",
+            "DUMMY_REFRESH_TOKEN",
+            unix_now_secs() + 3600,
+            "dummy-client-id",
+            Some("alice@example.test".to_string()),
+            &base_url,
+            &format!("http://{}/token", addr),
+        )
+        .unwrap();
+
+        // SYNC-06: path traversal rejected before any network call
+        assert!(matches!(
+            provider.download_blob("../manifest.json"),
+            Err(SyncError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            provider.upload_blob_immutable("deltas/../../evil.pvdelta", b"x"),
+            Err(SyncError::InvalidFormat(_))
+        ));
+
+        // SYNC-02: foreign @odata.nextLink rejected immediately
+        let list_res = provider.list_deltas();
+        assert!(matches!(list_res, Err(SyncError::InvalidFormat(_))));
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn test_onedrive_immutable_upload_conflict_behavior_and_chunked_session() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://{}/approot", addr);
+        let session_upload_url = format!("http://{}/upload-session/abc", addr);
+
+        let small_request_path: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let reassembled: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+        let auth_leaked_to_session: Arc<Mutex<bool>> = Arc::new(Mutex::new(false));
+
+        let small_path_srv = Arc::clone(&small_request_path);
+        let reassembled_srv = Arc::clone(&reassembled);
+        let auth_leak_srv = Arc::clone(&auth_leaked_to_session);
+        let upload_url_srv = session_upload_url.clone();
+
+        let handle = thread::spawn(move || {
+            for _ in 0..5 {
+                let Ok((mut stream, _)) = listener.accept() else { break };
+                let mut reader = BufReader::new(&stream);
+                let mut first = String::new();
+                if reader.read_line(&mut first).unwrap_or(0) == 0 {
+                    continue;
+                }
+                let mut content_len = 0usize;
+                let mut has_auth = false;
+                loop {
+                    let mut h = String::new();
+                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" || h == "\n" {
+                        break;
+                    }
+                    if let Some((k, v)) = h.split_once(':') {
+                        if k.trim().eq_ignore_ascii_case("content-length") {
+                            content_len = v.trim().parse::<usize>().unwrap_or(0);
+                        } else if k.trim().eq_ignore_ascii_case("authorization") {
+                            has_auth = true;
+                        }
+                    }
+                }
+                let mut body = vec![0u8; content_len];
+                if content_len > 0 {
+                    let _ = reader.read_exact(&mut body);
+                }
+                let mut parts = first.split_whitespace();
+                let method = parts.next().unwrap_or("");
+                let path = parts.next().unwrap_or("");
+
+                if method == "PUT" && path.contains(":/content") {
+                    *small_path_srv.lock().unwrap() = Some(path.to_string());
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                } else if method == "POST" && path.ends_with(":/createUploadSession") {
+                    let json = serde_json::json!({ "uploadUrl": upload_url_srv }).to_string();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        json.len(),
+                        json
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                } else if method == "PUT" && path == "/upload-session/abc" {
+                    if has_auth {
+                        *auth_leak_srv.lock().unwrap() = true;
+                    }
+                    reassembled_srv.lock().unwrap().extend_from_slice(&body);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                } else {
+                    break;
+                }
+                let _ = stream.flush();
+            }
+        });
+
+        let provider = OneDriveProvider::with_endpoints(
+            "DUMMY_ACCESS_TOKEN",
+            "DUMMY_REFRESH_TOKEN",
+            unix_now_secs() + 3600,
+            "dummy-client-id",
+            Some("alice@example.test".to_string()),
+            &base_url,
+            &format!("http://{}/token", addr),
+        )
+        .unwrap();
+
+        // 1) Small blob uses simple PUT with conflictBehavior=fail
+        provider
+            .upload_blob_immutable_with_limits("deltas/small.pvdelta", b"hello-small", 64, 64)
+            .unwrap();
+        let small_path = small_request_path.lock().unwrap().clone().unwrap();
+        assert!(small_path.contains("@microsoft.graph.conflictBehavior=fail"));
+
+        // 2) Large blob (> simple_limit) uses createUploadSession + 3 chunked PUTs without Bearer leak
+        let payload: Vec<u8> = (0..150u8).collect();
+        provider
+            .upload_blob_immutable_with_limits("checkpoints/big.pvsync", &payload, 64, 64)
+            .unwrap();
+        let _ = handle.join();
+
+        assert_eq!(*reassembled.lock().unwrap(), payload);
+        assert!(!*auth_leaked_to_session.lock().unwrap());
     }
 }

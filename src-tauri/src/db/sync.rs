@@ -390,6 +390,28 @@ pub fn save_sync_config(
             (SyncConfig::GDrive { account_email: a, .. }, SyncConfig::GDrive { account_email: b, .. }) => {
                 a != b
             }
+            (
+                SyncConfig::OneDrive { account_email: a, .. },
+                SyncConfig::OneDrive { account_email: b, .. },
+            ) => !(a.is_some() && a == b),
+            (
+                SyncConfig::S3Compatible {
+                    endpoint: ea,
+                    region: ra,
+                    bucket: ba,
+                    prefix: pa,
+                    force_path_style: fa,
+                    ..
+                },
+                SyncConfig::S3Compatible {
+                    endpoint: eb,
+                    region: rb,
+                    bucket: bb,
+                    prefix: pb,
+                    force_path_style: fb,
+                    ..
+                },
+            ) => ea != eb || ra != rb || ba != bb || pa != pb || fa != fb,
             _ => true,
         },
         None => true,
@@ -786,5 +808,68 @@ mod tests {
         assert_eq!(list_dirty_entries(&conn).unwrap().len(), 1);
         assert_eq!(list_dirty_categories(&conn).unwrap().len(), 1);
         assert_eq!(list_dirty_attachments(&conn).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_save_sync_config_onedrive_same_account_preserves_cursors_and_dirty_state() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let key = [0x44u8; 32];
+
+        let mut entry = VaultEntry::default();
+        entry.id = "e-od-1".to_string();
+        entry.title = "OneDrive Item".to_string();
+        entry.category = "login".to_string();
+        entry.created_at = 100;
+        entry.updated_at = 100;
+        create_entry(&conn, &key, &entry).unwrap();
+
+        let cfg1 = SyncConfig::OneDrive {
+            access_token: "DUMMY_OLD_ACCESS".to_string(),
+            refresh_token: "DUMMY_OLD_REFRESH".to_string(),
+            expires_at: 1000,
+            client_id: "dummy-cid".to_string(),
+            account_email: Some("alice@example.test".to_string()),
+        };
+        save_sync_config(&conn, &key, &cfg1).unwrap();
+        mark_synced_revisions(&conn, &[(entry.id.clone(), 1)], &[]).unwrap();
+        record_sync_success(
+            &conn,
+            Some("ckpt_000001_abc.pvsync"),
+            1,
+            &["d1.pvdelta".to_string()],
+            5,
+            2000,
+        )
+        .unwrap();
+        assert_eq!(count_pending_changes(&conn).unwrap(), 0);
+
+        // Re-authenticating the SAME OneDrive account must preserve cursors and sync_dirty = 0
+        let cfg2 = SyncConfig::OneDrive {
+            access_token: "DUMMY_NEW_ACCESS".to_string(),
+            refresh_token: "DUMMY_NEW_REFRESH".to_string(),
+            expires_at: 5000,
+            client_id: "dummy-cid".to_string(),
+            account_email: Some("alice@example.test".to_string()),
+        };
+        save_sync_config(&conn, &key, &cfg2).unwrap();
+        let st = get_sync_state(&conn).unwrap();
+        assert_eq!(st.last_checkpoint_id.as_deref(), Some("ckpt_000001_abc.pvsync"));
+        assert_eq!(st.local_delta_seq, 5);
+        assert_eq!(count_pending_changes(&conn).unwrap(), 0);
+
+        // Switching to a DIFFERENT OneDrive account must reset cursors and mark entries dirty
+        let cfg3 = SyncConfig::OneDrive {
+            access_token: "DUMMY_BOB_ACCESS".to_string(),
+            refresh_token: "DUMMY_BOB_REFRESH".to_string(),
+            expires_at: 5000,
+            client_id: "dummy-cid".to_string(),
+            account_email: Some("bob@example.test".to_string()),
+        };
+        save_sync_config(&conn, &key, &cfg3).unwrap();
+        let st_bob = get_sync_state(&conn).unwrap();
+        assert!(st_bob.last_checkpoint_id.is_none());
+        assert_eq!(st_bob.local_delta_seq, 0);
+        assert_eq!(count_pending_changes(&conn).unwrap(), 1);
     }
 }

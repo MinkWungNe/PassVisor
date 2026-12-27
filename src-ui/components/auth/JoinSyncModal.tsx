@@ -5,10 +5,11 @@
 //              Advanced options), verify a remote vault, and unlock it atomically.
 // ============================================================================
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { ChevronRight, KeyRound } from "lucide-react";
 import { RemoteProviderInput, RemoteVaultInspectResult } from "../../types";
 import {
+  cancelPendingJoinOAuth,
   inspectRemoteSyncVault,
   joinRemoteSyncVault,
   startGDriveOAuthForJoin,
@@ -78,6 +79,7 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
   const [masterPassword, setMasterPassword] = useState("");
 
   const [isBusy, setIsBusy] = useState(false);
+  const busyRef = useRef(false);
   const { error, isShaking, triggerError, clearError } = useFormError();
 
   useEffect(() => {
@@ -98,6 +100,7 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
       setS3PathStyle(true);
       setInspectResult(null);
       setMasterPassword("");
+      busyRef.current = false;
       setIsBusy(false);
       clearError();
     }
@@ -186,6 +189,8 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
   // --------------------------------------------------------------------------
   const handleInspect = async (e: React.SyntheticEvent) => {
     e.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
     clearError();
     setIsBusy(true);
     try {
@@ -202,6 +207,7 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
     } catch (err: unknown) {
       triggerError(mapSyncError(err));
     } finally {
+      busyRef.current = false;
       setIsBusy(false);
     }
   };
@@ -212,7 +218,8 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
   // --------------------------------------------------------------------------
   const handleJoin = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    if (!masterPassword) return;
+    if (!masterPassword || busyRef.current) return;
+    busyRef.current = true;
     clearError();
     setIsBusy(true);
 
@@ -228,6 +235,7 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
     } catch (err: unknown) {
       triggerError(mapSyncError(err));
     } finally {
+      busyRef.current = false;
       setIsBusy(false);
     }
   };
@@ -245,7 +253,10 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
       : true;
 
   const handleClose = () => {
-    if (isBusy) return;
+    if (isBusy || busyRef.current) return;
+    if (step === 2 && (provider === "one_drive" || provider === "g_drive")) {
+      cancelPendingJoinOAuth().catch(() => {});
+    }
     onClose();
   };
 
@@ -285,6 +296,9 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
               variant="secondary"
               size="sm"
               onClick={() => {
+                if (provider === "one_drive" || provider === "g_drive") {
+                  cancelPendingJoinOAuth().catch(() => {});
+                }
                 setStep(1);
                 clearError();
                 setMasterPassword("");

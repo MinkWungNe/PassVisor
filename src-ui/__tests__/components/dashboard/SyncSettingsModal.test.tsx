@@ -307,4 +307,49 @@ describe("SyncSettingsModal", () => {
       expect(onVaultResetForSync).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("prevents duplicate OAuth calls when submitting OneDrive form twice concurrently (SYNC-09)", async () => {
+    let resolveOAuth: ((v: any) => void) | undefined;
+    vi.mocked(tauriApi.startOneDriveOAuth).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveOAuth = resolve;
+        })
+    );
+
+    render(
+      <SyncSettingsModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onConfigured={vi.fn()}
+        currentStatus={{
+          configured: true,
+          provider_type: "one_drive",
+          provider_label: "alice@example.test",
+          last_synced_at: null,
+          last_error: null,
+          is_syncing: false,
+          pending_changes: 0,
+        }}
+      />
+    );
+
+    const form = document.querySelector("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(tauriApi.startOneDriveOAuth).toHaveBeenCalledTimes(1);
+
+    resolveOAuth?.({
+      configured: true,
+      provider_type: "one_drive",
+      provider_label: "alice@example.test",
+      last_synced_at: null,
+      last_error: null,
+      is_syncing: false,
+      pending_changes: 0,
+    });
+    await waitFor(() => {
+      expect(tauriApi.startOneDriveOAuth).toHaveBeenCalledTimes(1);
+    });
+  });
 });

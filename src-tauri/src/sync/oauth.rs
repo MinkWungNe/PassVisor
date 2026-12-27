@@ -5,13 +5,16 @@
 //              Google Account Picker via Play Services AuthorizationClient JNI).
 // ============================================================================
 
+use std::io::{BufRead, Read};
 use std::time::Duration;
 
+use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+use crate::crypto::cipher::ct_eq;
 use crate::util::unix_now_secs as current_unix_secs;
 use super::encoding::{base64url_encode, url_decode, url_encode};
 use super::SyncError;
@@ -64,13 +67,36 @@ pub struct OAuthTokenBundle {
     pub account_email: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
 struct TokenResponseJson {
     access_token: String,
     #[serde(default)]
     refresh_token: Option<String>,
+    #[zeroize(skip)]
     #[serde(default = "default_expires_in")]
     expires_in: i64,
+}
+
+#[derive(Deserialize)]
+struct OAuthErrorJson {
+    #[serde(default)]
+    error: Option<String>,
+}
+
+fn sanitize_oauth_error_code(resp: ureq::Response) -> Option<String> {
+    let mut raw = Vec::new();
+    let _ = resp.into_reader().take(4096).read_to_end(&mut raw);
+    let parsed: OAuthErrorJson = serde_json::from_slice(&raw).ok()?;
+    let code = parsed.error?.trim().to_string();
+    if code.is_empty() {
+        return None;
+    }
+    let clean: String = code
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .take(64)
+        .collect();
+    if clean.is_empty() { None } else { Some(clean) }
 }
 
 fn default_expires_in() -> i64 {
@@ -204,11 +230,13 @@ pub fn refresh_onedrive_access_token_with_endpoint(
         .map_err(|e| SyncError::InvalidFormat(format!("Invalid OneDrive token JSON: {}", e)))?;
 
     let expires_at = current_unix_secs() + token_json.expires_in.max(60);
+    let access = Zeroizing::new(token_json.access_token.clone());
     let new_refresh = token_json
         .refresh_token
+        .as_deref()
         .filter(|s| !s.is_empty())
-        .map(Zeroizing::new);
-    Ok((Zeroizing::new(token_json.access_token), new_refresh, expires_at))
+        .map(|s| Zeroizing::new(s.to_string()));
+    Ok((access, new_refresh, expires_at))
 }
 
 fn fetch_onedrive_account_email(agent: &ureq::Agent, access_token: &str) -> Option<String> {
@@ -245,9 +273,7 @@ pub fn run_onedrive_pkce_oauth_flow<F>(
 where
     F: FnOnce(&str) -> Result<(), SyncError>,
 {
-    use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
-    use std::time::Instant;
 
     let listener = TcpListener::bind("127.0.0.1:0")
         .map_err(|e| SyncError::Provider(format!("Failed to bind OAuth loopback listener: {}", e)))?;
@@ -266,72 +292,19 @@ where
 
     open_browser(&auth_url)?;
 
-    let deadline = Instant::now() + Duration::from_secs(180);
-    let callback_target = loop {
-        match listener.accept() {
-            Ok((mut stream, _)) => {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                let mut reader = BufReader::new(&stream);
-                let mut request_line = String::new();
-                if reader.read_line(&mut request_line).is_ok() {
-                    let target = request_line
-                        .split_whitespace()
-                        .nth(1)
-                        .unwrap_or("")
-                        .to_string();
-                    if target.starts_with("/?") || target.starts_with("/callback") {
-                        let mut headers = Vec::new();
-                        for _ in 0..32 {
-                            let mut hline = String::new();
-                            match reader.read_line(&mut hline) {
-                                Ok(0) | Err(_) => break,
-                                Ok(_) => {
-                                    let trimmed = hline.trim_end_matches(&['\r', '\n'][..]);
-                                    if trimmed.is_empty() {
-                                        break;
-                                    }
-                                    headers.push(trimmed.to_string());
-                                }
-                            }
-                        }
-                        let is_success = callback_query_is_success(&target);
-                        let is_vi = request_prefers_vietnamese(&headers);
-                        let html = render_oauth_callback_html(is_success, is_vi);
-                        let response = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                            html.len(),
-                            html
-                        );
-                        let _ = stream.write_all(response.as_bytes());
-                        let _ = stream.flush();
-                        break target;
-                    }
-                }
-                let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
-            }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                if Instant::now() >= deadline {
-                    return Err(SyncError::AuthCancelled);
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Err(e) => {
-                return Err(SyncError::Provider(format!(
-                    "OAuth callback listener error: {}",
-                    e
-                )))
-            }
-        }
-    };
-
-    let code = parse_oauth_callback_query(&callback_target, &expected_state)?;
+    let code = accept_oauth_callback_from_listener(
+        &listener,
+        &expected_state,
+        OAuthCallbackProvider::OneDrive,
+        Duration::from_secs(180),
+    )?;
     let mut bundle = exchange_auth_code_with_endpoint(
         ONEDRIVE_TOKEN_URL,
         None,
         client_id,
         None,
-        &code,
-        &code_verifier,
+        code.as_str(),
+        code_verifier.as_str(),
         &redirect_uri,
     )?;
     let agent = ureq::AgentBuilder::new()
@@ -411,8 +384,9 @@ pub fn resolve_client_credentials(
 // ----------------------------------------------------------------------------
 pub fn generate_pkce_pair() -> (Zeroizing<String>, String) {
     let mut verifier_bytes = [0u8; 48];
-    rand::thread_rng().fill_bytes(&mut verifier_bytes);
+    OsRng.fill_bytes(&mut verifier_bytes);
     let verifier = Zeroizing::new(base64url_encode(&verifier_bytes));
+    verifier_bytes.zeroize();
     let digest = Sha256::digest(verifier.as_bytes());
     let challenge = base64url_encode(&digest);
     (verifier, challenge)
@@ -427,8 +401,10 @@ pub fn generate_pkce_pair() -> (Zeroizing<String>, String) {
 // ----------------------------------------------------------------------------
 pub fn generate_oauth_state() -> String {
     let mut bytes = [0u8; 24];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    base64url_encode(&bytes)
+    OsRng.fill_bytes(&mut bytes);
+    let state = base64url_encode(&bytes);
+    bytes.zeroize();
+    state
 }
 
 // ----------------------------------------------------------------------------
@@ -475,14 +451,14 @@ pub fn build_google_authorize_url(
 pub fn parse_oauth_callback_query(
     query_or_uri: &str,
     expected_state: &str,
-) -> Result<String, SyncError> {
+) -> Result<Zeroizing<String>, SyncError> {
     let query = match query_or_uri.split_once('?') {
         Some((_, q)) => q,
         None => query_or_uri,
     };
     let query = query.split('#').next().unwrap_or(query);
 
-    let mut code: Option<String> = None;
+    let mut code: Option<Zeroizing<String>> = None;
     let mut state: Option<String> = None;
     let mut error: Option<String> = None;
 
@@ -494,11 +470,21 @@ pub fn parse_oauth_callback_query(
         let key = url_decode(k).unwrap_or_else(|_| k.to_string());
         let val = url_decode(v).unwrap_or_else(|_| v.to_string());
         match key.as_str() {
-            "code" => code = Some(val),
+            "code" => code = Some(Zeroizing::new(val)),
             "state" => state = Some(val),
             "error" => error = Some(val),
             _ => {}
         }
+    }
+
+    let state_valid = state
+        .as_deref()
+        .map(|s| ct_eq(s.as_bytes(), expected_state.as_bytes()))
+        .unwrap_or(false);
+    if !state_valid {
+        return Err(SyncError::AuthExpired(
+            "OAuth state verification failed".to_string(),
+        ));
     }
 
     if let Some(err) = error {
@@ -506,14 +492,9 @@ pub fn parse_oauth_callback_query(
             return Err(SyncError::AuthCancelled);
         }
         return Err(SyncError::AuthExpired(format!(
-            "Google OAuth authorization error: {}",
+            "OAuth authorization error: {}",
             err
         )));
-    }
-    if state.as_deref() != Some(expected_state) {
-        return Err(SyncError::AuthExpired(
-            "OAuth state verification failed".to_string(),
-        ));
     }
     code.filter(|c| !c.is_empty())
         .ok_or_else(|| SyncError::AuthExpired("Missing OAuth authorization code".to_string()))
@@ -565,13 +546,13 @@ pub fn exchange_auth_code_with_endpoint(
         .set("Content-Type", "application/x-www-form-urlencoded")
         .send_string(form_body.as_str())
         .map_err(|e| match e {
-            ureq::Error::Status(code, r) => {
-                let detail = r.into_string().unwrap_or_default();
-                SyncError::AuthExpired(format!(
+            ureq::Error::Status(code, r) => match sanitize_oauth_error_code(r) {
+                Some(err_code) => SyncError::AuthExpired(format!(
                     "Token exchange failed (HTTP {}): {}",
-                    code, detail
-                ))
-            }
+                    code, err_code
+                )),
+                None => SyncError::AuthExpired(format!("Token exchange failed (HTTP {})", code)),
+            },
             ureq::Error::Transport(t) => {
                 SyncError::Network(format!("Token exchange network error: {}", t))
             }
@@ -586,10 +567,13 @@ pub fn exchange_auth_code_with_endpoint(
 
     let refresh_token = token_json
         .refresh_token
+        .as_deref()
         .filter(|s| !s.is_empty())
+        .map(str::to_string)
         .ok_or_else(|| {
             SyncError::AuthExpired(
-                "Google did not return a refresh token. Please revoke and reconnect.".to_string(),
+                "OAuth provider did not return a refresh token. Please revoke and reconnect."
+                    .to_string(),
             )
         })?;
 
@@ -597,7 +581,7 @@ pub fn exchange_auth_code_with_endpoint(
     let expires_at = current_unix_secs() + token_json.expires_in.max(60);
 
     Ok(OAuthTokenBundle {
-        access_token: token_json.access_token,
+        access_token: token_json.access_token.clone(),
         refresh_token,
         expires_at,
         account_email,
@@ -661,7 +645,7 @@ pub fn refresh_access_token_with_endpoint(
         .map_err(|e| SyncError::InvalidFormat(format!("Invalid refresh token JSON: {}", e)))?;
 
     let expires_at = current_unix_secs() + token_json.expires_in.max(60);
-    Ok((Zeroizing::new(token_json.access_token), expires_at))
+    Ok((Zeroizing::new(token_json.access_token.clone()), expires_at))
 }
 
 fn fetch_drive_account_email(
@@ -727,6 +711,130 @@ fn request_prefers_vietnamese(headers: &[String]) -> bool {
     false
 }
 
+#[cfg(not(target_os = "android"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OAuthCallbackProvider {
+    GoogleDrive,
+    OneDrive,
+}
+
+#[cfg(not(target_os = "android"))]
+const MAX_OAUTH_HTTP_LINE_BYTES: usize = 8192;
+
+#[cfg(not(target_os = "android"))]
+fn read_bounded_line<R: std::io::BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<String> {
+    let mut buf = Vec::new();
+    let mut limited = reader.take((max_bytes + 1) as u64);
+    limited.read_until(b'\n', &mut buf)?;
+    if buf.len() > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "HTTP header line exceeded maximum length",
+        ));
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+#[cfg(not(target_os = "android"))]
+fn accept_oauth_callback_from_listener(
+    listener: &std::net::TcpListener,
+    expected_state: &str,
+    provider: OAuthCallbackProvider,
+    timeout: Duration,
+) -> Result<Zeroizing<String>, SyncError> {
+    use std::io::{BufReader, Write};
+    use std::time::Instant;
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut reader = BufReader::new(&stream);
+                let Ok(request_line) = read_bounded_line(&mut reader, MAX_OAUTH_HTTP_LINE_BYTES)
+                else {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    continue;
+                };
+                let target = request_line
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("")
+                    .to_string();
+                let path_matches = match provider {
+                    OAuthCallbackProvider::OneDrive => {
+                        target.starts_with("/?") || target.starts_with("/callback")
+                    }
+                    OAuthCallbackProvider::GoogleDrive => target.starts_with("/callback"),
+                };
+                if !path_matches {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    continue;
+                }
+
+                let mut headers = Vec::new();
+                for _ in 0..32 {
+                    match read_bounded_line(&mut reader, MAX_OAUTH_HTTP_LINE_BYTES) {
+                        Ok(hline) if !hline.is_empty() => {
+                            let trimmed = hline.trim_end_matches(&['\r', '\n'][..]);
+                            if trimmed.is_empty() {
+                                break;
+                            }
+                            headers.push(trimmed.to_string());
+                        }
+                        _ => break,
+                    }
+                }
+
+                // Validate anti-CSRF state BEFORE accepting or aborting the OAuth flow.
+                // Reject mismatched/forged local probes with 400 and keep listening until deadline.
+                let parsed_result = parse_oauth_callback_query(&target, expected_state);
+                if matches!(
+                    parsed_result,
+                    Err(SyncError::AuthExpired(ref m)) if m == "OAuth state verification failed"
+                ) {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    let _ = stream.flush();
+                    continue;
+                }
+
+                let is_success = parsed_result.is_ok() && callback_query_is_success(&target);
+                let is_vi = request_prefers_vietnamese(&headers);
+                let html = render_oauth_callback_html_for_provider(provider, is_success, is_vi);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    html.len(),
+                    html
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+                return parsed_result;
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(SyncError::AuthCancelled);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                return Err(SyncError::Provider(format!(
+                    "OAuth callback listener error: {}",
+                    e
+                )))
+            }
+        }
+    }
+}
+
 // ----------------------------------------------------------------------------
 // 12. render_oauth_callback_html
 // - Renders a localized (EN/VI) HTML confirmation page for the loopback OAuth callback.
@@ -740,31 +848,66 @@ fn request_prefers_vietnamese(headers: &[String]) -> bool {
 // ----------------------------------------------------------------------------
 #[cfg(not(target_os = "android"))]
 pub fn render_oauth_callback_html(is_success: bool, is_vietnamese: bool) -> String {
+    render_oauth_callback_html_for_provider(
+        OAuthCallbackProvider::GoogleDrive,
+        is_success,
+        is_vietnamese,
+    )
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn render_oauth_callback_html_for_provider(
+    provider: OAuthCallbackProvider,
+    is_success: bool,
+    is_vietnamese: bool,
+) -> String {
+    let provider_name = match provider {
+        OAuthCallbackProvider::GoogleDrive => "Google Drive",
+        OAuthCallbackProvider::OneDrive => "OneDrive",
+    };
     let (page_title, heading, body, clean_path) = match (is_success, is_vietnamese) {
         (true, true) => (
-            "PassVisor — Liên kết thành công",
-            "Liên kết Google Drive thành công",
+            "PassVisor — Liên kết thành công".to_string(),
+            format!("Liên kết {} thành công", provider_name),
             "Bạn có thể đóng tab trình duyệt này và quay lại PassVisor",
             "/authorized",
         ),
         (false, true) => (
-            "PassVisor — Đã hủy liên kết",
-            "Đã hủy liên kết Google Drive",
+            "PassVisor — Đã hủy liên kết".to_string(),
+            format!("Đã hủy liên kết {}", provider_name),
             "Không có quyền truy cập nào được cấp. Bạn có thể đóng tab này và thử lại trong PassVisor.",
             "/cancelled",
         ),
         (true, false) => (
-            "PassVisor — Google Drive Connected",
-            "Google Drive Connected",
+            format!("PassVisor — {} Connected", provider_name),
+            format!("{} Connected", provider_name),
             "You may close this browser tab and return to PassVisor",
             "/authorized",
         ),
         (false, false) => (
-            "PassVisor — Cancelled",
-            "Authorization Cancelled",
+            "PassVisor — Cancelled".to_string(),
+            "Authorization Cancelled".to_string(),
             "No access was granted. You may close this tab and try again in PassVisor.",
             "/cancelled",
         ),
+    };
+
+    let provider_logo = match provider {
+        OAuthCallbackProvider::GoogleDrive => {
+            r##"<svg class="drive-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 87.3 78" aria-label="Google Drive">
+        <path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z" fill="#0066da"/>
+        <path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z" fill="#00ac47"/>
+        <path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z" fill="#ea4335"/>
+        <path d="m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d"/>
+        <path d="m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc"/>
+        <path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00"/>
+      </svg>"##
+        }
+        OAuthCallbackProvider::OneDrive => {
+            r##"<svg class="drive-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 40" aria-label="OneDrive">
+        <path d="M24.5 10.2C28.4 6.3 34.7 5.5 39.6 8.3c3.4 1.9 5.7 5.2 6.4 9 4.5.6 8 4.4 8 9.1 0 5.1-4.1 9.2-9.2 9.2H15.8C10.4 35.6 6 31.2 6 25.8c0-4.9 3.6-9 8.4-9.7 1.7-3.4 5.5-5.9 10.1-5.9z" fill="#0078d4"/>
+      </svg>"##
+        }
     };
 
     let connector_icon = if is_success {
@@ -879,14 +1022,7 @@ pub fn render_oauth_callback_html(is_success: bool, is_vietnamese: bool) -> Stri
 <body>
   <main class="card">
     <div class="brand-flow">
-      <svg class="drive-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 87.3 78" aria-label="Google Drive">
-        <path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8h-27.5c0 1.55.4 3.1 1.2 4.5z" fill="#0066da"/>
-        <path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44a9.06 9.06 0 0 0 -1.2 4.5h27.5z" fill="#00ac47"/>
-        <path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5h-27.502l5.852 11.5z" fill="#ea4335"/>
-        <path d="m43.65 25 13.75-23.8c-1.35-.8-2.9-1.2-4.5-1.2h-18.5c-1.6 0-3.15.45-4.5 1.2z" fill="#00832d"/>
-        <path d="m59.8 53h-32.3l-13.75 23.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684fc"/>
-        <path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3l-13.75 23.8 16.15 28h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#ffba00"/>
-      </svg>
+      {provider_logo}
       {connector_icon}
       <svg class="pv-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048" aria-label="PassVisor">
         <polygon style="fill:var(--pv-facet-1)" points="919.03 1464.85 918.99 1626.27 727.87 1502.53 597.86 1277.37 630.69 1173.1 558.76 1048.51 488.99 1088.79 432.74 991.35 502.49 951.07 452.76 864.92 382.99 905.2 326.74 807.76 396.5 767.49 346.76 681.33 276.99 721.61 237.39 653 310.69 420.62 919.03 1464.85"/>
@@ -915,6 +1051,7 @@ pub fn render_oauth_callback_html(is_success: bool, is_vietnamese: bool) -> Stri
 </html>"##,
         lang = if is_vietnamese { "vi" } else { "en" },
         page_title = page_title,
+        provider_logo = provider_logo,
         connector_icon = connector_icon,
         heading = heading,
         body = body,
@@ -943,9 +1080,7 @@ pub fn run_pkce_oauth_flow<F>(
 where
     F: FnOnce(&str) -> Result<(), SyncError>,
 {
-    use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
-    use std::time::Instant;
 
     let listener = TcpListener::bind("127.0.0.1:0")
         .map_err(|e| SyncError::Provider(format!("Failed to bind OAuth loopback listener: {}", e)))?;
@@ -964,72 +1099,19 @@ where
 
     open_browser(&auth_url)?;
 
-    let deadline = Instant::now() + Duration::from_secs(180);
-    let callback_target = loop {
-        match listener.accept() {
-            Ok((mut stream, _)) => {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                let mut reader = BufReader::new(&stream);
-                let mut request_line = String::new();
-                if reader.read_line(&mut request_line).is_ok() {
-                    let target = request_line
-                        .split_whitespace()
-                        .nth(1)
-                        .unwrap_or("")
-                        .to_string();
-                    if target.starts_with("/callback") {
-                        let mut headers = Vec::new();
-                        for _ in 0..32 {
-                            let mut hline = String::new();
-                            match reader.read_line(&mut hline) {
-                                Ok(0) | Err(_) => break,
-                                Ok(_) => {
-                                    let trimmed = hline.trim_end_matches(&['\r', '\n'][..]);
-                                    if trimmed.is_empty() {
-                                        break;
-                                    }
-                                    headers.push(trimmed.to_string());
-                                }
-                            }
-                        }
-                        let is_success = callback_query_is_success(&target);
-                        let is_vi = request_prefers_vietnamese(&headers);
-                        let html = render_oauth_callback_html(is_success, is_vi);
-                        let response = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                            html.len(),
-                            html
-                        );
-                        let _ = stream.write_all(response.as_bytes());
-                        let _ = stream.flush();
-                        break target;
-                    }
-                }
-                let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
-            }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                if Instant::now() >= deadline {
-                    return Err(SyncError::AuthCancelled);
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Err(e) => {
-                return Err(SyncError::Provider(format!(
-                    "OAuth callback listener error: {}",
-                    e
-                )))
-            }
-        }
-    };
-
-    let code = parse_oauth_callback_query(&callback_target, &expected_state)?;
+    let code = accept_oauth_callback_from_listener(
+        &listener,
+        &expected_state,
+        OAuthCallbackProvider::GoogleDrive,
+        Duration::from_secs(180),
+    )?;
     exchange_auth_code_with_endpoint(
         GOOGLE_TOKEN_URL,
         Some(GOOGLE_DRIVE_ABOUT_URL),
         client_id,
         client_secret,
-        &code,
-        &code_verifier,
+        code.as_str(),
+        code_verifier.as_str(),
         &redirect_uri,
     )
 }
@@ -1260,5 +1342,124 @@ mod tests {
         assert!(en_err.contains("/cancelled"));
         assert!(!en_err.contains("close-tab-btn"));
         assert!(!en_err.contains(r#"class="badge"#));
+    }
+
+    #[test]
+    fn test_render_onedrive_oauth_callback_html_branding() {
+        let en_ok = render_oauth_callback_html_for_provider(
+            OAuthCallbackProvider::OneDrive,
+            true,
+            false,
+        );
+        assert!(en_ok.contains("OneDrive Connected"));
+        assert!(en_ok.contains(r#"aria-label="OneDrive""#));
+        assert!(!en_ok.contains("Google Drive"));
+
+        let vi_ok = render_oauth_callback_html_for_provider(
+            OAuthCallbackProvider::OneDrive,
+            true,
+            true,
+        );
+        assert!(vi_ok.contains("Liên kết OneDrive thành công"));
+        assert!(!vi_ok.contains("Google Drive"));
+    }
+
+    #[test]
+    fn test_loopback_listener_ignores_wrong_state_probe_and_accepts_valid_callback() {
+        use std::io::{Read, Write};
+        use std::net::{TcpListener, TcpStream};
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+
+        let expected_state = "STATE_SECRET_DUMMY_12345";
+        let client = thread::spawn(move || {
+            // 1) Local rogue probe with wrong state must receive 400 and NOT abort the listener
+            let mut s1 = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s1.write_all(b"GET /?code=evil_code&state=WRONG_STATE HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+            let mut r1 = String::new();
+            let _ = s1.read_to_string(&mut r1);
+            assert!(r1.starts_with("HTTP/1.1 400"));
+
+            // 2) Legitimate browser callback with matching state succeeds
+            let mut s2 = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s2.write_all(
+                b"GET /?code=valid_auth_code_999&state=STATE_SECRET_DUMMY_12345 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            )
+            .unwrap();
+            let mut r2 = String::new();
+            let _ = s2.read_to_string(&mut r2);
+            assert!(r2.starts_with("HTTP/1.1 200"));
+            assert!(r2.contains("OneDrive Connected"));
+        });
+
+        let code = accept_oauth_callback_from_listener(
+            &listener,
+            expected_state,
+            OAuthCallbackProvider::OneDrive,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        client.join().unwrap();
+        assert_eq!(code.as_str(), "valid_auth_code_999");
+    }
+
+    #[test]
+    fn test_token_exchange_error_sanitizes_raw_http_body() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut content_len = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0
+                        || line == "\r\n"
+                        || line == "\n"
+                    {
+                        break;
+                    }
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.trim().eq_ignore_ascii_case("content-length") {
+                            content_len = v.trim().parse::<usize>().unwrap_or(0);
+                        }
+                    }
+                }
+                if content_len > 0 {
+                    let mut req_body = vec![0u8; content_len];
+                    let _ = reader.read_exact(&mut req_body);
+                }
+                let body = r#"{"error":"invalid_grant","error_description":"SENSITIVE_INTERNAL_TRACE_SECRET_999"}"#;
+                let resp = format!(
+                    "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let res = exchange_auth_code_with_endpoint(
+            &format!("http://{}/token", addr),
+            None,
+            "dummy-client",
+            None,
+            "dummy-code",
+            "dummy-verifier",
+            "http://localhost:12345",
+        );
+        let _ = handle.join();
+        let err_msg = res.err().expect("expected error").to_string();
+        assert!(err_msg.contains("invalid_grant"));
+        assert!(!err_msg.contains("SENSITIVE_INTERNAL_TRACE_SECRET_999"));
     }
 }
