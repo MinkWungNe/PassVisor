@@ -4,7 +4,7 @@
 //              their Master Password using a one-time offline Recovery Key.
 // ============================================================================
 
-import React, { useId, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import { KeyRound } from "lucide-react";
 import { recoverVaultWithKey } from "../../services/tauriApi";
 import { useFormError } from "../../hooks/useFormError";
@@ -34,6 +34,16 @@ export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { error, isShaking, triggerError, clearError } = useFormError();
+
+  useEffect(() => {
+    if (!isOpen) {
+      setRecoveryKey("");
+      setNewPassword("");
+      setConfirmPassword("");
+      clearError();
+      setIsSubmitting(false);
+    }
+  }, [isOpen, clearError]);
 
   const handleClose = () => {
     if (isSubmitting) return;
@@ -125,6 +135,10 @@ export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
           }}
           placeholder={t("recovery.keyPlaceholder")}
           disabled={isSubmitting}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
           spotlight
           autoFocus
         />

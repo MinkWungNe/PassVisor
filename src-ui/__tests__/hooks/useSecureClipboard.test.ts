@@ -111,4 +111,35 @@ describe("useSecureClipboard", () => {
       delete window.AndroidClipboard;
     }
   });
+
+  it("purges in-memory sensitive target on forced lock cleanup even when unfocused", async () => {
+    const { result } = renderHook(() => useSecureClipboard());
+
+    await act(async () => {
+      await result.current.copyToClipboard("VaultSecret!99", "password", true);
+    });
+
+    // Simulate unfocused WebView rejecting clipboard read during auto-lock / tray-lock
+    readTextMock.mockRejectedValueOnce(new Error("Document is not focused"));
+    await act(async () => {
+      await result.current.clearSensitiveClipboard(true);
+    });
+
+    readTextMock.mockClear();
+    writeTextMock.mockClear();
+
+    // Advancing timer and focusing window must not retain or replay the locked secret
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000);
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+    });
+
+    expect(readTextMock).not.toHaveBeenCalled();
+    expect(writeTextMock).not.toHaveBeenCalled();
+  });
 });

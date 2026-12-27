@@ -217,4 +217,28 @@ describe("BackupImportModal", () => {
     });
     expect(screen.queryByText(/How to handle/i)).toBeNull();
   });
+
+  it("clears export Master Password when navigating back from Export Step 2 to Step 1", () => {
+    render(
+      <BackupImportModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onNotify={vi.fn()}
+        onImported={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Encrypted JSON/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+
+    const masterInput = screen.getByPlaceholderText(/Enter your current Master Password/i) as HTMLInputElement;
+    fireEvent.change(masterInput, { target: { value: "MasterSecret!42" } });
+    expect(masterInput.value).toBe("MasterSecret!42");
+
+    fireEvent.click(screen.getByRole("button", { name: /Back/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+
+    const reopenedMasterInput = screen.getByPlaceholderText(/Enter your current Master Password/i) as HTMLInputElement;
+    expect(reopenedMasterInput.value).toBe("");
+  });
 });

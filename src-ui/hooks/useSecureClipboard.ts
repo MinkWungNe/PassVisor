@@ -24,7 +24,7 @@ export interface SecureClipboardState {
   copiedFieldId: string | null;
   copiedMessage: string | null;
   copyToClipboard: (text: string, fieldId?: string, isSensitive?: boolean) => Promise<boolean>;
-  clearSensitiveClipboard: () => Promise<void>;
+  clearSensitiveClipboard: (forceClearMemory?: boolean) => Promise<void>;
 }
 
 // ----------------------------------------------------------------------------
@@ -65,7 +65,7 @@ export function useSecureClipboard(): SecureClipboardState {
   // Handler: clearClipboardIfMatching
   // - Clears the system clipboard only if it still holds the copied secret.
   // --------------------------------------------------------------------------
-  const clearClipboardIfMatching = useCallback(async () => {
+  const clearClipboardIfMatching = useCallback(async (forceClearMemory = false) => {
     const pending = sensitiveTargetRef.current;
     if (!pending) return;
 
@@ -92,6 +92,15 @@ export function useSecureClipboard(): SecureClipboardState {
     try {
       currentClipboard = await navigator.clipboard.readText();
     } catch {
+      if (forceClearMemory) {
+        if (clearTimerRef.current !== null) {
+          window.clearTimeout(clearTimerRef.current);
+          clearTimerRef.current = null;
+        }
+        sensitiveTargetRef.current = null;
+        setCopiedFieldId(null);
+        return;
+      }
       // Keep sensitiveTargetRef intact when unfocused/denied so resume clears it once focused.
       console.debug("Clipboard read permission denied or unfocused; deferring auto-clear.");
       return;

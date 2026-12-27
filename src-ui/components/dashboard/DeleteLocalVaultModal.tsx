@@ -7,6 +7,7 @@
 import React, { useEffect, useId, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { deleteLocalVault } from "../../services/tauriApi";
+import { clearAllLabelStyles } from "../../services/labelStyles";
 import { getErrorCode, getErrorMessage } from "../../utils/error";
 import { useFormError } from "../../hooks/useFormError";
 import { useI18n } from "../../i18n";
@@ -58,6 +59,7 @@ export const DeleteLocalVaultModal: React.FC<DeleteLocalVaultModalProps> = ({
     setPassword("");
     try {
       await deleteLocalVault(pwd);
+      clearAllLabelStyles();
       onClose();
       await onDeleted?.();
     } catch (err: unknown) {

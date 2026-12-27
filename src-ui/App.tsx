@@ -499,7 +499,7 @@ export function App() {
       clearReauthError();
       setIsReauthBusy(false);
       setAppNotice(null);
-      void clearSensitiveClipboard();
+      void clearSensitiveClipboard(true);
     }
   }, [isUnlocked, clearSensitiveClipboard]);
 

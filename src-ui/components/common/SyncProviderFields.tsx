@@ -327,6 +327,10 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
                     onS3AccessKeyChange(e.target.value);
                     onClearError();
                   }}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   placeholder={t("sync.s3AccessKeyPlaceholder")}
                   spotlight
                   disabled={isBusy}

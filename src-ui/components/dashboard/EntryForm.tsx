@@ -850,6 +850,10 @@ export const EntryForm: React.FC<EntryFormProps> = ({
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           rows={3}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
           placeholder={t("form.notesPlaceholder")}
           className="w-full bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 rounded-xl p-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:border-zinc-800 dark:focus:border-zinc-400 font-sans"
         />

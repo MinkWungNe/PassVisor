@@ -19,7 +19,7 @@ import {
   BiometricUnlockResult,
   VaultStatus,
 } from "../types";
-import { getErrorCode, getErrorMessage } from "../utils/error";
+import { getErrorCode, getErrorMessage, logSafeError } from "../utils/error";
 
 export interface VaultHookState {
   status: VaultStatus | null;
@@ -74,7 +74,7 @@ export function useVault(): VaultHookState {
         setBiometricStatus(null);
       }
     } catch (err: unknown) {
-      console.error("Failed to query vault status:", err);
+      logSafeError("Failed to query vault status:", err);
       setError(getErrorMessage(err));
     } finally {
       setIsLoading(false);
@@ -116,7 +116,7 @@ export function useVault(): VaultHookState {
         await refreshStatus();
         return true;
       } catch (err: unknown) {
-        console.error("Vault initialization failed:", err);
+        logSafeError("Vault initialization failed:", err);
         setError(getErrorMessage(err));
         return false;
       } finally {
@@ -139,7 +139,7 @@ export function useVault(): VaultHookState {
         await refreshStatus();
         return true;
       } catch (err: unknown) {
-        console.error("Vault unlock failed:", err);
+        logSafeError("Vault unlock failed:", err);
         setError(getErrorMessage(err, "Invalid Master Password"));
         return false;
       } finally {

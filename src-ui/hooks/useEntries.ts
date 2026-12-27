@@ -37,7 +37,7 @@ import {
   VaultEntryHeader,
 } from "../types";
 import { deleteLabelStyle } from "../services/labelStyles";
-import { getErrorMessage } from "../utils/error";
+import { getErrorMessage, logSafeError } from "../utils/error";
 
 export interface EntriesHookState {
   headers: VaultEntryHeader[];
@@ -181,7 +181,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
       setError(null);
     } catch (err: unknown) {
       if (requestId !== headersRequestIdRef.current) return;
-      console.error("Failed to load entry headers:", err);
+      logSafeError("Failed to load entry headers:", err);
       setError(getErrorMessage(err));
     } finally {
       if (requestId === headersRequestIdRef.current) {
@@ -235,7 +235,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         })
         .catch((err: unknown) => {
           if (reqId === searchRequestIdRef.current) {
-            console.error("Failed to deep search entries:", err);
+            logSafeError("Failed to deep search entries:", err);
             setError(getErrorMessage(err));
           }
         });
@@ -380,7 +380,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
       setSelectedEntry(entry);
     } catch (err: unknown) {
       if (requestId !== detailRequestIdRef.current) return;
-      console.error("Failed to decrypt entry:", err);
+      logSafeError("Failed to decrypt entry:", err);
       setSelectedEntry(null);
       setError(getErrorMessage(err));
     }
@@ -402,7 +402,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         await selectEntryById(entry.id);
         return true;
       } catch (err: unknown) {
-        console.error("Failed to save entry:", err);
+        logSafeError("Failed to save entry:", err);
         setError(getErrorMessage(err));
         return false;
       }
@@ -422,7 +422,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         await selectEntryById(created.id);
         return created;
       } catch (err: unknown) {
-        console.error("Failed to duplicate entry:", err);
+        logSafeError("Failed to duplicate entry:", err);
         setError(getErrorMessage(err));
         return null;
       }
@@ -446,7 +446,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         }
         return moved;
       } catch (err: unknown) {
-        console.error("Failed to bulk move entries:", err);
+        logSafeError("Failed to bulk move entries:", err);
         setError(getErrorMessage(err));
         return 0;
       }
@@ -472,7 +472,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         }
         return deleted;
       } catch (err: unknown) {
-        console.error("Failed to bulk delete entries:", err);
+        logSafeError("Failed to bulk delete entries:", err);
         setError(getErrorMessage(err));
         return 0;
       }
@@ -498,7 +498,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         }
         return restored;
       } catch (err: unknown) {
-        console.error("Failed to bulk restore entries:", err);
+        logSafeError("Failed to bulk restore entries:", err);
         setError(getErrorMessage(err));
         return 0;
       }
@@ -524,7 +524,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         }
         return deleted;
       } catch (err: unknown) {
-        console.error("Failed to move entry to trash:", err);
+        logSafeError("Failed to move entry to trash:", err);
         setError(getErrorMessage(err));
         return false;
       }
@@ -550,7 +550,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         }
         return restored;
       } catch (err: unknown) {
-        console.error("Failed to restore entry:", err);
+        logSafeError("Failed to restore entry:", err);
         setError(getErrorMessage(err));
         return false;
       }
@@ -576,7 +576,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         }
         return purged;
       } catch (err: unknown) {
-        console.error("Failed to permanently delete entry:", err);
+        logSafeError("Failed to permanently delete entry:", err);
         setError(getErrorMessage(err));
         return false;
       }
@@ -599,7 +599,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
       await reloadHeaders();
       return count;
     } catch (err: unknown) {
-      console.error("Failed to empty trash:", err);
+      logSafeError("Failed to empty trash:", err);
       setError(getErrorMessage(err));
       return 0;
     }
@@ -632,7 +632,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         prev?.id === id ? { ...prev, is_favorite: newFav } : prev
       );
     } catch (err: unknown) {
-      console.error("Failed to toggle favorite:", err);
+      logSafeError("Failed to toggle favorite:", err);
       setError(getErrorMessage(err));
     }
   }, []);
@@ -683,7 +683,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         }
         return deleted;
       } catch (err: unknown) {
-        console.error("Failed to delete category:", err);
+        logSafeError("Failed to delete category:", err);
         setError(getErrorMessage(err));
         return false;
       }
@@ -718,7 +718,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         await reloadHeaders();
         return true;
       } catch (err: unknown) {
-        console.error("Failed to rename category:", err);
+        logSafeError("Failed to rename category:", err);
         setError(getErrorMessage(err));
         return false;
       }

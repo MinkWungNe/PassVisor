@@ -8,6 +8,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { TrayMenuPopup } from "./components/layout/TrayMenuPopup";
+import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { I18nProvider } from "./i18n";
 import "./App.css";
 
@@ -21,6 +22,8 @@ if (isTrayMenuView) {
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <I18nProvider>{isTrayMenuView ? <TrayMenuPopup /> : <App />}</I18nProvider>
+    <ErrorBoundary scope="root">
+      <I18nProvider>{isTrayMenuView ? <TrayMenuPopup /> : <App />}</I18nProvider>
+    </ErrorBoundary>
   </React.StrictMode>,
 );

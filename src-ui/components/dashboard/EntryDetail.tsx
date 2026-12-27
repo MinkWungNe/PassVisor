@@ -186,6 +186,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
     }
     if (!entry?.id || isTrashed) {
       setAttachments([]);
+      setPasskeys([]);
       return;
     }
     let active = true;

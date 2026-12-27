@@ -519,6 +519,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
             size="sm"
             onClick={() => {
               setError(null);
+              setExportMasterPassword("");
               setCustomPassword("");
               setConfirmPassword("");
               setExportStep(1);

@@ -17,6 +17,7 @@ import { AuthenticatorView } from "../dashboard/AuthenticatorView";
 import { SecurityAuditView } from "../dashboard/SecurityAuditView";
 import { EntryFormModal } from "../dashboard/EntryFormModal";
 import { DesktopGeneratorView } from "../generator/DesktopGeneratorView";
+import { ErrorBoundary } from "../common/ErrorBoundary";
 
 export interface DesktopShellProps {
   theme: ThemeMode;
@@ -303,26 +304,30 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
         )}
 
         {isAuthenticatorOpen ? (
-          <AuthenticatorView
-            isUnlocked={isUnlocked}
-            vaultHeaders={vaultHeaders}
-            copiedFieldId={copiedFieldId}
-            onCopy={onCopy}
-            onOpenLinkedEntry={onOpenLinkedEntry}
-            onSaveEntry={onSaveEntry}
-            onDeleteStandalone={onDeleteStandaloneTotp}
-            onToggleFavoriteStandalone={onToggleFavoriteStandalone}
-            onPromoteToCard={onPromoteTotpToCard}
-            onVaultChanged={onVaultChanged}
-            onNotify={onNotify}
-            onClose={onCloseAuthenticator}
-          />
+          <ErrorBoundary onLock={onLock}>
+            <AuthenticatorView
+              isUnlocked={isUnlocked}
+              vaultHeaders={vaultHeaders}
+              copiedFieldId={copiedFieldId}
+              onCopy={onCopy}
+              onOpenLinkedEntry={onOpenLinkedEntry}
+              onSaveEntry={onSaveEntry}
+              onDeleteStandalone={onDeleteStandaloneTotp}
+              onToggleFavoriteStandalone={onToggleFavoriteStandalone}
+              onPromoteToCard={onPromoteTotpToCard}
+              onVaultChanged={onVaultChanged}
+              onNotify={onNotify}
+              onClose={onCloseAuthenticator}
+            />
+          </ErrorBoundary>
         ) : isSecurityAuditOpen ? (
-          <SecurityAuditView
-            isUnlocked={isUnlocked}
-            onOpenEntry={onOpenLinkedEntry}
-            onClose={onCloseSecurityAudit}
-          />
+          <ErrorBoundary onLock={onLock}>
+            <SecurityAuditView
+              isUnlocked={isUnlocked}
+              onOpenEntry={onOpenLinkedEntry}
+              onClose={onCloseSecurityAudit}
+            />
+          </ErrorBoundary>
         ) : isGeneratorViewOpen ? (
           <DesktopGeneratorView onCopy={onCopy} />
         ) : isSettingsOpen ? (
@@ -341,22 +346,24 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             onRefreshSyncStatus={onRefreshSyncStatus}
           />
         ) : (
-          <EntryDetail
-            entry={selectedEntry}
-            onEdit={onEdit}
-            onDelete={onDeleteEntry}
-            onToggleFavorite={onToggleFavorite}
-            onCopy={onCopy}
-            copiedFieldId={copiedFieldId}
-            onAddNew={onAddNew}
-            onOpenGenerator={onOpenGenerator}
-            isTrashed={isSelectedEntryTrashed}
-            deletedAt={selectedTrashedDeletedAt}
-            onRestore={onRestoreEntry}
-            onPurge={onPurgeEntry}
-            onDuplicate={onDuplicateEntry}
-            onToast={(msg, variant) => onNotify(msg, variant === "error" ? "error" : "info")}
-          />
+          <ErrorBoundary resetKey={selectedEntry?.id ?? null} onLock={onLock}>
+            <EntryDetail
+              entry={selectedEntry}
+              onEdit={onEdit}
+              onDelete={onDeleteEntry}
+              onToggleFavorite={onToggleFavorite}
+              onCopy={onCopy}
+              copiedFieldId={copiedFieldId}
+              onAddNew={onAddNew}
+              onOpenGenerator={onOpenGenerator}
+              isTrashed={isSelectedEntryTrashed}
+              deletedAt={selectedTrashedDeletedAt}
+              onRestore={onRestoreEntry}
+              onPurge={onPurgeEntry}
+              onDuplicate={onDuplicateEntry}
+              onToast={(msg, variant) => onNotify(msg, variant === "error" ? "error" : "info")}
+            />
+          </ErrorBoundary>
         )}
         </main>
 

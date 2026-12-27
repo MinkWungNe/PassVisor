@@ -23,6 +23,7 @@ import { MobileSettingsSection, SettingsView } from "../dashboard/SettingsView";
 import { AuthenticatorView } from "../dashboard/AuthenticatorView";
 import { TotpForm } from "../dashboard/TotpForm";
 import { SecurityAuditView } from "../dashboard/SecurityAuditView";
+import { ErrorBoundary } from "../common/ErrorBoundary";
 
 export interface MobileShellProps {
   theme: ThemeMode;
@@ -344,32 +345,36 @@ export const MobileShell: React.FC<MobileShellProps> = ({
           </div>
         ) : selectedEntry ? (
           <div className="flex-1 flex flex-col overflow-hidden animate-view-fade">
-            <EntryDetail
-              entry={selectedEntry}
-              onEdit={onEdit}
-              onDelete={onDeleteEntry}
-              onToggleFavorite={onToggleFavorite}
-              onCopy={onCopy}
-              copiedFieldId={copiedFieldId}
-              onAddNew={onAddNew}
-              onOpenGenerator={onOpenGenerator}
-              isMobile={true}
-              isTrashed={isSelectedEntryTrashed}
-              deletedAt={selectedTrashedDeletedAt}
-              onRestore={onRestoreEntry}
-              onPurge={onPurgeEntry}
-              onDuplicate={onDuplicateEntry}
-              onToast={(msg, variant) => onNotify(msg, variant === "error" ? "error" : "info")}
-            />
+            <ErrorBoundary resetKey={selectedEntry.id} onLock={onLock}>
+              <EntryDetail
+                entry={selectedEntry}
+                onEdit={onEdit}
+                onDelete={onDeleteEntry}
+                onToggleFavorite={onToggleFavorite}
+                onCopy={onCopy}
+                copiedFieldId={copiedFieldId}
+                onAddNew={onAddNew}
+                onOpenGenerator={onOpenGenerator}
+                isMobile={true}
+                isTrashed={isSelectedEntryTrashed}
+                deletedAt={selectedTrashedDeletedAt}
+                onRestore={onRestoreEntry}
+                onPurge={onPurgeEntry}
+                onDuplicate={onDuplicateEntry}
+                onToast={(msg, variant) => onNotify(msg, variant === "error" ? "error" : "info")}
+              />
+            </ErrorBoundary>
           </div>
         ) : isSecurityAuditOpen ? (
           <div className="flex-1 flex flex-col overflow-hidden animate-view-fade">
-            <SecurityAuditView
-              isUnlocked={isUnlocked}
-              onOpenEntry={onOpenLinkedEntry}
-              onClose={onCloseSecurityAudit}
-              isMobile={true}
-            />
+            <ErrorBoundary onLock={onLock}>
+              <SecurityAuditView
+                isUnlocked={isUnlocked}
+                onOpenEntry={onOpenLinkedEntry}
+                onClose={onCloseSecurityAudit}
+                isMobile={true}
+              />
+            </ErrorBoundary>
           </div>
         ) : mobileTab === "vault" ? (
           <div className="flex-1 flex flex-col overflow-hidden relative animate-view-fade">
@@ -438,22 +443,24 @@ export const MobileShell: React.FC<MobileShellProps> = ({
           </div>
         ) : mobileTab === "authenticator" ? (
           <div className="flex-1 flex flex-col overflow-hidden animate-view-fade">
-            <AuthenticatorView
-              isUnlocked={isUnlocked}
-              vaultHeaders={vaultHeaders}
-              copiedFieldId={copiedFieldId}
-              onCopy={onCopy}
-              onOpenLinkedEntry={onOpenLinkedEntry}
-              onSaveEntry={onSaveEntry}
-              onDeleteStandalone={onDeleteStandaloneTotp}
-              onToggleFavoriteStandalone={onToggleFavoriteStandalone}
-              onPromoteToCard={onPromoteTotpToCard}
-              onVaultChanged={onVaultChanged}
-              onNotify={onNotify}
-              onOpenAddTotp={onOpenAddTotp}
-              onOpenEditTotp={onOpenEditTotp}
-              isMobile={true}
-            />
+            <ErrorBoundary onLock={onLock}>
+              <AuthenticatorView
+                isUnlocked={isUnlocked}
+                vaultHeaders={vaultHeaders}
+                copiedFieldId={copiedFieldId}
+                onCopy={onCopy}
+                onOpenLinkedEntry={onOpenLinkedEntry}
+                onSaveEntry={onSaveEntry}
+                onDeleteStandalone={onDeleteStandaloneTotp}
+                onToggleFavoriteStandalone={onToggleFavoriteStandalone}
+                onPromoteToCard={onPromoteTotpToCard}
+                onVaultChanged={onVaultChanged}
+                onNotify={onNotify}
+                onOpenAddTotp={onOpenAddTotp}
+                onOpenEditTotp={onOpenEditTotp}
+                isMobile={true}
+              />
+            </ErrorBoundary>
           </div>
         ) : mobileTab === "generator" ? (
           <div className="flex-1 flex flex-col overflow-hidden animate-view-fade">

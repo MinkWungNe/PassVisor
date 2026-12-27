@@ -205,7 +205,20 @@ export function deleteLabelStyle(labelName: string): void {
 }
 
 // ----------------------------------------------------------------------------
-// 6. useLabelStylesVersion
+// 6. clearAllLabelStyles
+// - Removes all persisted custom label styles from localStorage (e.g. on vault deletion).
+// ----------------------------------------------------------------------------
+export function clearAllLabelStyles(): void {
+  try {
+    window.localStorage.removeItem(LABEL_STYLES_KEY);
+    window.dispatchEvent(new Event("passvisor-label-styles-changed"));
+  } catch {
+    // ignore
+  }
+}
+
+// ----------------------------------------------------------------------------
+// 7. useLabelStylesVersion
 // - React hook that increments a counter whenever label styles change in storage.
 //
 // Return:

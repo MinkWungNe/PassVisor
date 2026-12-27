@@ -323,6 +323,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
                   setManualUri(e.target.value);
                   if (error) setError(null);
                 }}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 placeholder={t("qr.pasteUriPlaceholder")}
               />
             </div>

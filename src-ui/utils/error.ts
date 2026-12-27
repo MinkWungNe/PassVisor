@@ -48,3 +48,17 @@ export function getErrorCode(err: unknown): string | undefined {
   }
   return undefined;
 }
+
+// ----------------------------------------------------------------------------
+// 3. logSafeError
+// - Logs detailed errors in development while emitting only safe error codes
+//   in production builds to avoid leaking runtime payloads in WebView logs.
+// ----------------------------------------------------------------------------
+export function logSafeError(context: string, err: unknown): void {
+  if (import.meta.env.DEV) {
+    console.error(context, err);
+    return;
+  }
+  const code = getErrorCode(err) ?? (err instanceof Error ? err.name : "UNKNOWN_ERROR");
+  console.error(context, code);
+}

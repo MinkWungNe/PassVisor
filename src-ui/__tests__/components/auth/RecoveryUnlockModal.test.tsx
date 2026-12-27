@@ -68,4 +68,41 @@ describe("RecoveryUnlockModal", () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("disables keyboard caching on recovery key input and clears secrets when closed via isOpen prop", () => {
+    const onClose = vi.fn();
+    const onRecovered = vi.fn();
+
+    const { rerender } = render(
+      <I18nProvider>
+        <RecoveryUnlockModal isOpen={true} onClose={onClose} onRecovered={onRecovered} />
+      </I18nProvider>
+    );
+
+    const inputs = document.querySelectorAll("input");
+    expect(inputs[0].getAttribute("autocomplete")).toBe("off");
+    expect(inputs[0].getAttribute("autocorrect")).toBe("off");
+    expect(inputs[0].getAttribute("autocapitalize")).toBe("none");
+    expect(inputs[0].getAttribute("spellcheck")).toBe("false");
+
+    fireEvent.change(inputs[0], { target: { value: "PV-KEY-TEMP" } });
+    fireEvent.change(inputs[1], { target: { value: "TempPass123!" } });
+    fireEvent.change(inputs[2], { target: { value: "TempPass123!" } });
+
+    rerender(
+      <I18nProvider>
+        <RecoveryUnlockModal isOpen={false} onClose={onClose} onRecovered={onRecovered} />
+      </I18nProvider>
+    );
+    rerender(
+      <I18nProvider>
+        <RecoveryUnlockModal isOpen={true} onClose={onClose} onRecovered={onRecovered} />
+      </I18nProvider>
+    );
+
+    const reopenedInputs = document.querySelectorAll("input");
+    expect(reopenedInputs[0].value).toBe("");
+    expect(reopenedInputs[1].value).toBe("");
+    expect(reopenedInputs[2].value).toBe("");
+  });
 });
