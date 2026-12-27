@@ -22,6 +22,7 @@ describe("DevScreenSwitcher", () => {
     expect(screen.getByText("Auth")).toBeTruthy();
     expect(screen.getByText("Views")).toBeTruthy();
     expect(screen.getByText("Modals")).toBeTruthy();
+    expect(screen.getByText("Errors")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Join Sync" }));
     expect(onSelect).toHaveBeenCalledWith("join-sync");
@@ -53,5 +54,7 @@ describe("DevScreenSwitcher", () => {
     expect(DEV_SCREEN_IDS).toContain("backup-import");
     expect(DEV_SCREEN_IDS).toContain("change-password");
     expect(DEV_SCREEN_IDS).toContain("delete-vault");
+    expect(DEV_SCREEN_IDS).toContain("error-pane");
+    expect(DEV_SCREEN_IDS).toContain("error-root");
   });
 });

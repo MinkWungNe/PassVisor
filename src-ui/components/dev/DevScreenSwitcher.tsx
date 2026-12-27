@@ -28,7 +28,9 @@ export type DevScreenTarget =
   | "sync-replace"
   | "backup-import"
   | "change-password"
-  | "delete-vault";
+  | "delete-vault"
+  | "error-pane"
+  | "error-root";
 
 export interface DevScreenSwitcherProps {
   activeScreen: DevScreenTarget | null;
@@ -75,6 +77,13 @@ const SCREEN_GROUPS: DevScreenGroup[] = [
       { id: "backup-import", label: "Backup" },
       { id: "change-password", label: "Change Pwd" },
       { id: "delete-vault", label: "Delete Vault" },
+    ],
+  },
+  {
+    title: "Errors",
+    options: [
+      { id: "error-pane", label: "Error Pane" },
+      { id: "error-root", label: "Error Root" },
     ],
   },
 ];

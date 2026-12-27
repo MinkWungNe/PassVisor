@@ -37,6 +37,7 @@ import { Modal, hasOpenModal } from "./components/common/Modal";
 import { Button } from "./components/common/Button";
 import { FormErrorSlot } from "./components/common/FormErrorSlot";
 import { Input } from "./components/common/Input";
+import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { getErrorCode, getErrorMessage } from "./utils/error";
 import {
   getHardwareKeyStatus,
@@ -60,6 +61,20 @@ function getInitialDevScreen(): DevScreenTarget | null {
   return param && (DEV_SCREEN_IDS as readonly string[]).includes(param)
     ? (param as DevScreenTarget)
     : null;
+}
+
+const DEV_MALFORMED_ENTRY: VaultEntry = {
+  id: "__dev_error_pane__",
+  title: "Malformed Card",
+  category: "login",
+  is_favorite: false,
+  fields: null as unknown as VaultEntry["fields"],
+  created_at: 0,
+  updated_at: 0,
+};
+
+function DevCrashPreview(): never {
+  throw new Error("Dev preview simulated render crash");
 }
 
 // ----------------------------------------------------------------------------
@@ -516,6 +531,9 @@ export function App() {
   };
 
   const handleSelectEntry = (id: string) => {
+    if (import.meta.env.DEV && devScreen === "error-pane") {
+      applyDevScreen(null);
+    }
     setIsAuthenticatorOpen(false);
     setIsSecurityAuditOpen(false);
     setIsGeneratorViewOpen(false);
@@ -831,6 +849,11 @@ export function App() {
           setMobileTab("vault");
           break;
 
+        case "error-pane":
+          setSelectedCategory("all");
+          setMobileTab("vault");
+          break;
+
         default:
           break;
       }
@@ -959,6 +982,21 @@ export function App() {
   const devSwitcher = import.meta.env.DEV ? (
     <DevScreenSwitcher activeScreen={devScreen} onSelect={applyDevScreen} />
   ) : null;
+
+  if (import.meta.env.DEV && devScreen === "error-root") {
+    return (
+      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobile ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
+        {!isMobile && <TitleBar />}
+        <ErrorBoundary scope="root" resetKey={devScreen}>
+          <DevCrashPreview />
+        </ErrorBoundary>
+        {devSwitcher}
+      </div>
+    );
+  }
+
+  const effectiveSelectedEntry =
+    import.meta.env.DEV && devScreen === "error-pane" ? DEV_MALFORMED_ENTRY : selectedEntry;
 
   // --------------------------------------------------------------------------
   // Section: Lifecycle Routing (Loading, Error, Setup, Lock)
@@ -1418,9 +1456,14 @@ export function App() {
           onOpenAddTotp={handleOpenAddTotp}
           onOpenEditTotp={handleOpenEditTotp}
           onCloseTotpForm={handleCloseTotpForm}
-          selectedEntry={selectedEntry}
+          selectedEntry={effectiveSelectedEntry}
           selectedId={selectedId}
-          onClearSelectedEntry={() => void selectEntryById(null)}
+          onClearSelectedEntry={() => {
+            if (import.meta.env.DEV && devScreen === "error-pane") {
+              applyDevScreen(null);
+            }
+            void selectEntryById(null);
+          }}
           onSelectEntry={handleSelectEntry}
           onEdit={handleEdit}
           onDeleteEntry={(id) =>
@@ -1538,7 +1581,7 @@ export function App() {
           headers={headers}
           vaultHeaders={vaultHeaders}
           selectedId={selectedId}
-          selectedEntry={selectedEntry}
+          selectedEntry={effectiveSelectedEntry}
           onSelectEntry={handleSelectEntry}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
