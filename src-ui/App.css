@@ -74,6 +74,37 @@ html.tray-menu-root #root {
   background-color: transparent !important;
 }
 
+/* Unified Keyboard Focus-Visible Ring (Theme-native Zinc, layered so utilities work cleanly) */
+@layer base {
+  :where(button, a, input, select, textarea, [tabindex], [role="button"], [role="option"], [role="separator"], [role="menuitem"], [role="tab"]):focus-visible {
+    outline: 1.5px solid #52525b;
+    outline-offset: 2px;
+  }
+
+  .dark :where(button, a, input, select, textarea, [tabindex], [role="button"], [role="option"], [role="separator"], [role="menuitem"], [role="tab"]):focus-visible {
+    outline: 1.5px solid #a1a1aa;
+    outline-offset: 2px;
+  }
+
+  /* Inset flush focus for spotlight cards & sidebar controls: zero double-border, zero overflow-hidden clipping */
+  :where(.spotlight-card, aside button):focus-visible,
+  .spotlight-card:has([data-sidebar-row-btn]:focus-visible) {
+    outline: 1.5px solid #52525b;
+    outline-offset: -1.5px;
+  }
+
+  .dark :where(.spotlight-card, aside button):focus-visible,
+  .dark .spotlight-card:has([data-sidebar-row-btn]:focus-visible) {
+    outline: 1.5px solid #a1a1aa;
+    outline-offset: -1.5px;
+  }
+
+  /* Inner inputs/textareas/row-buttons inside spotlight-card delegate focus styling to the outer wrapper */
+  .spotlight-card :is(input, textarea, [data-sidebar-row-btn]):focus-visible {
+    outline: none;
+  }
+}
+
 /* Numeric alignment */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
@@ -161,9 +192,11 @@ html.tray-menu-root #root {
   initial-value: transparent;
 }
 
-.overflow-y-auto:not(.scrollbar-none),
-.overflow-auto:not(.scrollbar-none) {
-  scrollbar-gutter: stable;
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+  .overflow-y-auto:not(.scrollbar-none),
+  .overflow-auto:not(.scrollbar-none) {
+    scrollbar-gutter: stable;
+  }
 }
 
 .overflow-y-auto:not(.scrollbar-none),

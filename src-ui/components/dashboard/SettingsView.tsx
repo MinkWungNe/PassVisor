@@ -85,6 +85,14 @@ export type MobileSettingsSection =
   | "data"
   | "about";
 
+type DesktopSettingsSection =
+  | "appearance"
+  | "security"
+  | "desktop"
+  | "sync"
+  | "data"
+  | "about";
+
 const AUTO_LOCK_PRESETS: Array<{ secs: number; labelKey: TranslationKey }> = [
   { secs: 60, labelKey: "settings.timeout1m" },
   { secs: 300, labelKey: "settings.timeout5m" },
@@ -150,6 +158,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onMobileSectionChange,
 }) => {
   const { lang, setLang, t } = useI18n();
+  const [activeDesktopSection, setActiveDesktopSection] =
+    useState<DesktopSettingsSection>("appearance");
   const [timeoutSecs, setTimeoutSecs] = useState<number>(300);
   const [biometricStatus, setBiometricStatus] = useState<BiometricStatus | null>(null);
   const [isBioBusy, setIsBioBusy] = useState(false);
@@ -900,7 +910,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {includeInlineDesktopExtras && autofillStatus?.supported && renderAutofillCard()}
-      {includeInlineDesktopExtras && onOpenSecurityAudit && renderHealthCard()}
     </div>
   );
 
@@ -1023,16 +1032,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {t("settings.autofillTitle")}
           </span>
           {autofillStatus && (
-            <span
-              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                autofillStatus.enabled
-                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                  : "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
-              }`}
-            >
-              {autofillStatus.enabled
-                ? t("settings.autofillEnabledBadge")
-                : t("settings.autofillDisabledBadge")}
+            <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200/80 dark:border-zinc-700/80">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  autofillStatus.enabled ? "bg-emerald-500" : "bg-zinc-400 dark:bg-zinc-500"
+                }`}
+              />
+              <span>
+                {autofillStatus.enabled
+                  ? t("settings.autofillEnabledBadge")
+                  : t("settings.autofillDisabledBadge")}
+              </span>
             </span>
           )}
         </div>
@@ -1089,24 +1099,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
-      <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex flex-col gap-1 min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                {t("sync.cardTitle")}
-              </span>
+      <div
+        className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${
+          !effectiveSyncStatus?.configured && !isMobile
+            ? "flex items-center justify-between gap-4"
+            : "flex flex-col gap-3"
+        }`}
+      >
+        <div className="flex flex-col gap-1 min-w-0 flex-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              {t("sync.cardTitle")}
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200/80 dark:border-zinc-700/80">
               <span
-                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                   effectiveSyncing
-                    ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                    ? "bg-sky-500"
                     : effectiveSyncStatus?.last_error
-                    ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                    ? "bg-rose-500"
                     : effectiveSyncStatus?.configured
-                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                    : "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
+                    ? "bg-emerald-500"
+                    : "bg-zinc-400 dark:bg-zinc-500"
                 }`}
-              >
+              />
+              <span>
                 {effectiveSyncing
                   ? t("sync.statusSyncing")
                   : effectiveSyncStatus?.last_error
@@ -1115,15 +1132,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   ? t("sync.statusConnected")
                   : t("sync.statusDisconnected")}
               </span>
-            </div>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-              {t("sync.cardDesc")}
-            </p>
+            </span>
           </div>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+            {t("sync.cardDesc")}
+          </p>
         </div>
 
         {effectiveSyncStatus?.configured && (
-          <div className="rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 px-3 py-2.5 flex flex-col gap-1 text-xs">
+          <div className="pt-2.5 border-t border-zinc-200/80 dark:border-zinc-800/80 flex flex-col gap-1 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-zinc-800 dark:text-zinc-200">
                 {syncProviderName(effectiveSyncStatus.provider_type)}
@@ -1156,7 +1173,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        <div className={isMobile ? "flex flex-col gap-2 pt-0.5" : "flex flex-wrap items-center gap-2 pt-0.5"}>
+        <div
+          className={
+            isMobile
+              ? "flex flex-col gap-2 pt-0.5"
+              : !effectiveSyncStatus?.configured
+              ? "shrink-0"
+              : "flex flex-wrap items-center gap-2 pt-0.5"
+          }
+        >
           {effectiveSyncStatus?.configured && (
             <Button
               type="button"
@@ -1367,7 +1392,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       title: t("settings.menuSync"),
       subtitle: effectiveSyncStatus?.configured
         ? syncProviderName(effectiveSyncStatus.provider_type)
-        : t("sync.statusDisconnected"),
+        : t("sync.cardTitle"),
       icon: Cloud,
       badge: {
         text: effectiveSyncing
@@ -1400,19 +1425,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     },
   ];
 
-  const badgeToneClass = (tone: "emerald" | "rose" | "sky" | "neutral") => {
+  const desktopNavItems: Array<{
+    id: DesktopSettingsSection;
+    label: string;
+    icon: React.ComponentType<{ size?: number; className?: string }>;
+  }> = [
+    { id: "appearance", label: t("settings.menuAppearance"), icon: Sun },
+    { id: "security", label: t("settings.menuSecurity"), icon: Fingerprint },
+    { id: "desktop", label: t("tray.cardTitle"), icon: Monitor },
+    { id: "sync", label: t("settings.menuSync"), icon: Cloud },
+    { id: "data", label: t("settings.dataHeading"), icon: DatabaseBackup },
+    { id: "about", label: t("settings.menuAbout"), icon: Info },
+  ];
+
+  const badgeDotClass = (tone: "emerald" | "rose" | "sky" | "neutral") => {
     switch (tone) {
       case "emerald":
-        return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
-
+        return "bg-emerald-500";
       case "rose":
-        return "bg-rose-500/15 text-rose-700 dark:text-rose-300";
-
+        return "bg-rose-500";
       case "sky":
-        return "bg-sky-500/15 text-sky-700 dark:text-sky-300";
-
+        return "bg-sky-500";
       case "neutral":
-        return "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400";
+        return "bg-zinc-400 dark:bg-zinc-500";
     }
   };
 
@@ -1420,16 +1455,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-left transition-colors duration-150">
       {/* Top Header (Desktop only; fixed above rubber-band scroll container) */}
       {!isMobile && (
-        <div className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center justify-between">
-          <div className="min-w-0">
-            <h2 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
-              {t("settings.title")}
-            </h2>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-              {t("settings.subtitle")}
-            </p>
+        <header className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center">
+          <div className="max-w-4xl w-full mx-auto flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <h1 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
+                {t("settings.title")}
+              </h1>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+                {t("settings.subtitle")}
+              </p>
+            </div>
           </div>
-        </div>
+        </header>
       )}
 
       <div className="relative flex-1 min-h-0 overflow-hidden">
@@ -1449,6 +1486,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             activeMobileSection === null ? (
               /* Mobile Level 1: Clean Drill-Down Settings Menu List */
               <div className="p-4 pb-8 flex flex-col gap-2.5 max-w-2xl">
+                {onOpenSecurityAudit && (
+                  <button
+                    type="button"
+                    onClick={onOpenSecurityAudit}
+                    className="w-full p-3.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 text-left shadow-xs active:scale-[0.99] transition-transform cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-9 h-9 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700/80 flex items-center justify-center text-zinc-700 dark:text-zinc-200 shrink-0">
+                        <ShieldAlert size={17} />
+                      </div>
+                      <div className="flex flex-col min-w-0 flex-1">
+                        <span className="text-sm font-semibold text-zinc-950 dark:text-white truncate">
+                          {t("health.title")}
+                        </span>
+                        <span className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                          {t("health.subtitle")}
+                        </span>
+                      </div>
+                    </div>
+                    <ChevronRight size={16} className="text-zinc-400 dark:text-zinc-500 shrink-0" />
+                  </button>
+                )}
+
                 {mobileMenuItems.map((item) => {
                   const Icon = item.icon;
                   return (
@@ -1474,12 +1534,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                       <div className="flex items-center gap-2 shrink-0">
                         {item.badge && (
-                          <span
-                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeToneClass(
-                              item.badge.tone
-                            )}`}
-                          >
-                            {item.badge.text}
+                          <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200/80 dark:border-zinc-700/80">
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${badgeDotClass(item.badge.tone)}`} />
+                            <span>{item.badge.text}</span>
                           </span>
                         )}
                         <ChevronRight size={16} className="text-zinc-400 dark:text-zinc-500" />
@@ -1497,19 +1554,59 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div className="flex flex-col gap-3">{renderAutofillCard()}</div>
                 )}
                 {activeMobileSection === "sync" && renderSyncSection()}
-                {activeMobileSection === "data" && renderDataSection(true)}
+                {activeMobileSection === "data" && renderDataSection(false)}
                 {activeMobileSection === "about" && renderAboutSection()}
               </div>
             )
           ) : (
-            /* Desktop Full Scrollable View */
-            <div className="p-5 sm:p-6 pb-8 flex flex-col gap-8 max-w-2xl w-full mx-auto">
-              {renderAppearanceSection()}
-              {renderSecuritySection(true)}
-              {renderDesktopIntegrationSection()}
-              {renderSyncSection()}
-              {renderDataSection(false)}
-              {renderAboutSection()}
+            /* Desktop 2-Column Section Layout (aligned flush to max-w-4xl with wrapping tab fallback) */
+            <div className="px-6 py-5 sm:py-6 pb-10">
+              <div className="max-w-4xl w-full mx-auto flex flex-col lg:flex-row items-start gap-6">
+              <nav
+                aria-label={t("settings.title")}
+                className="w-full lg:w-[208px] shrink-0 lg:sticky lg:top-6 flex flex-wrap lg:flex-col gap-1.5 lg:gap-1"
+              >
+                {desktopNavItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeDesktopSection === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveDesktopSection(item.id);
+                        scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                      aria-current={isActive ? "page" : undefined}
+                      className={`flex items-center gap-2.5 h-9 px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap shrink-0 lg:w-full cursor-pointer ${
+                        isActive
+                          ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
+                          : "bg-transparent border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
+                      }`}
+                    >
+                      <Icon
+                        size={15}
+                        className={`shrink-0 ${
+                          isActive
+                            ? "text-zinc-950 dark:text-white"
+                            : "text-zinc-500 dark:text-zinc-400"
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div className="flex-1 min-w-0 w-full flex flex-col gap-6">
+                {activeDesktopSection === "appearance" && renderAppearanceSection()}
+                {activeDesktopSection === "security" && renderSecuritySection(true)}
+                {activeDesktopSection === "desktop" && renderDesktopIntegrationSection()}
+                {activeDesktopSection === "sync" && renderSyncSection()}
+                {activeDesktopSection === "data" && renderDataSection(false)}
+                {activeDesktopSection === "about" && renderAboutSection()}
+              </div>
+              </div>
             </div>
           )}
         </div>

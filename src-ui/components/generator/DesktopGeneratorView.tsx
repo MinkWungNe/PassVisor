@@ -190,41 +190,43 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-left transition-colors duration-150 select-none">
       {/* Fixed Desktop Header */}
-      <header className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center justify-between gap-4">
-        <div className="min-w-0">
-          <h2 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
-            {t("gen.title")}
-          </h2>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-            {t("gen.subtitle")}
-          </p>
-        </div>
+      <header className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center">
+        <div className="max-w-4xl w-full mx-auto flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
+              {t("gen.title")}
+            </h1>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+              {t("gen.subtitle")}
+            </p>
+          </div>
 
-        {/* Mode Switcher: Password vs Passphrase */}
-        <div
-          role="tablist"
-          aria-label={t("gen.title")}
-          className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 shrink-0"
-        >
-          {(["password", "passphrase"] as const).map((tabMode) => {
-            const isSelected = mode === tabMode;
-            return (
-              <button
-                key={tabMode}
-                type="button"
-                role="tab"
-                aria-selected={isSelected}
-                onClick={() => setMode(tabMode)}
-                className={`px-3.5 h-8 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                  isSelected
-                    ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
-                    : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
-                }`}
-              >
-                {tabMode === "password" ? t("gen.modePassword") : t("gen.modePassphrase")}
-              </button>
-            );
-          })}
+          {/* Mode Switcher: Password vs Passphrase */}
+          <div
+            role="tablist"
+            aria-label={t("gen.title")}
+            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 shrink-0"
+          >
+            {(["password", "passphrase"] as const).map((tabMode) => {
+              const isSelected = mode === tabMode;
+              return (
+                <button
+                  key={tabMode}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => setMode(tabMode)}
+                  className={`px-3.5 h-8 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    isSelected
+                      ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
+                      : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+                  }`}
+                >
+                  {tabMode === "password" ? t("gen.modePassword") : t("gen.modePassphrase")}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </header>
 
@@ -310,6 +312,8 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                       min="8"
                       max="64"
                       value={options.length}
+                      aria-label={t("gen.lengthMobile")}
+                      aria-valuetext={t("gen.chars", { count: options.length })}
                       onChange={(e) => setOptions({ ...options, length: Number(e.target.value) })}
                       className="w-full h-1.5 bg-zinc-200 dark:bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-zinc-900 dark:accent-zinc-100"
                     />
@@ -353,7 +357,7 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                           type="checkbox"
                           checked={options[key]}
                           onChange={(e) => setOptions({ ...options, [key]: e.target.checked })}
-                          className="w-4 h-4 shrink-0 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 focus:ring-0 cursor-pointer"
+                          className="w-4 h-4 shrink-0 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 cursor-pointer"
                         />
                       </label>
                     ))}
@@ -374,6 +378,8 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                       min="4"
                       max="10"
                       value={passphraseOptions.wordCount}
+                      aria-label={t("gen.wordCount")}
+                      aria-valuetext={`${passphraseOptions.wordCount}`}
                       onChange={(e) =>
                         setPassphraseOptions({
                           ...passphraseOptions,
@@ -453,7 +459,7 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                             capitalize: e.target.checked,
                           })
                         }
-                        className="w-4 h-4 shrink-0 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 focus:ring-0 cursor-pointer"
+                        className="w-4 h-4 shrink-0 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 cursor-pointer"
                       />
                     </label>
                     <label className="flex items-center justify-between gap-2.5 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors">
@@ -467,7 +473,7 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                             includeNumber: e.target.checked,
                           })
                         }
-                        className="w-4 h-4 shrink-0 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 focus:ring-0 cursor-pointer"
+                        className="w-4 h-4 shrink-0 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 cursor-pointer"
                       />
                     </label>
                   </div>
@@ -497,7 +503,7 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                 </dl>
               </div>
 
-              <div className="rounded-xl bg-zinc-50 dark:bg-zinc-950/70 border border-zinc-200/70 dark:border-zinc-800/80 p-3 flex items-start gap-2.5">
+              <div className="pt-3.5 border-t border-zinc-200/80 dark:border-zinc-800/80 flex items-start gap-2.5">
                 <ShieldCheck
                   size={15}
                   className="shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400"

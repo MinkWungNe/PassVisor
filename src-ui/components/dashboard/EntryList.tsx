@@ -244,7 +244,7 @@ export const EntryList: React.FC<EntryListProps> = ({
         {/* Header (Desktop only; mobile shows category counts via afterSearch chips) */}
         {!isMobile && (
           <div className="h-8 flex items-center justify-between gap-2 min-w-0">
-            <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500 truncate min-w-0">
+            <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 truncate min-w-0">
               {isTrashMode
                 ? t("trash.itemsCount", { count: headers.length })
                 : t("list.itemsCount", { count: headers.length })}
@@ -261,8 +261,8 @@ export const EntryList: React.FC<EntryListProps> = ({
                 </button>
               )
             ) : (
-              /* Shows [+ New Item] on Desktop only when list is non-empty to avoid duplicate buttons during empty states */
-              headers.length > 0 && (
+              /* Shows [+ New Item] on Desktop when list is non-empty or during search */
+              (headers.length > 0 || Boolean(searchQuery)) && (
                 <button
                   type="button"
                   onClick={onAddNew}
@@ -292,9 +292,17 @@ export const EntryList: React.FC<EntryListProps> = ({
 
       {afterSearch}
 
+      {/* Trash 30-day retention note */}
+      {isTrashMode && headers.length > 0 && (
+        <div className="px-3.5 py-2 border-b border-zinc-200/70 dark:border-zinc-800/70 bg-zinc-50/80 dark:bg-zinc-950/80 flex items-center gap-2 text-[11px] text-zinc-600 dark:text-zinc-400 shrink-0">
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+          <span className="truncate">{t("trash.emptySubtitle")}</span>
+        </div>
+      )}
+
       {/* Sort & Bulk Selection Toolbar */}
       {(onSortChange || (canBulk && headers.length > 0)) && (
-        <div className="px-3 py-1.5 border-b border-zinc-200/70 dark:border-zinc-800/70 bg-white/50 dark:bg-zinc-900/40 flex flex-col gap-1.5 shrink-0">
+        <div className={`px-3 ${isMobile ? "py-1" : "py-1.5"} border-b border-zinc-200/70 dark:border-zinc-800/70 bg-white/50 dark:bg-zinc-900/40 flex flex-col gap-1.5 shrink-0`}>
           <div className="flex items-center justify-between gap-2 min-w-0">
             {!isTrashMode && onSortChange ? (
               <div className="flex items-center gap-0.5 text-[11px] text-zinc-500 dark:text-zinc-400 min-w-0">
@@ -303,9 +311,10 @@ export const EntryList: React.FC<EntryListProps> = ({
                   ariaLabel={t("sort.label")}
                   value={sortBy}
                   onChange={(val) => onSortChange(val as EntrySortBy)}
-                  size="xs"
+                  size={isMobile ? "sm" : "xs"}
                   variant="ghost"
                   menuMinWidth={165}
+                  className={isMobile ? "min-h-[44px]" : ""}
                   options={[
                     { value: "favorites_first", label: t("sort.favoritesFirst") },
                     { value: "updated_desc", label: t("sort.updatedDesc") },
@@ -325,7 +334,9 @@ export const EntryList: React.FC<EntryListProps> = ({
                   setIsSelectMode((v) => !v);
                   setSelectedIds([]);
                 }}
-                className={`text-[11px] font-semibold px-2 py-0.5 rounded-lg transition-colors cursor-pointer ${
+                className={`text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
+                  isMobile ? "min-h-[44px] px-3" : "px-2 py-0.5"
+                } ${
                   isSelectMode
                     ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
                     : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
@@ -342,11 +353,13 @@ export const EntryList: React.FC<EntryListProps> = ({
                 <button
                   type="button"
                   onClick={handleToggleSelectAll}
-                  className="text-[10px] font-semibold px-2 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer"
+                  className={`text-[10px] font-semibold rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer ${
+                    isMobile ? "min-h-[44px] px-3" : "px-2 py-1"
+                  }`}
                 >
                   {t("bulk.selectAll")}
                 </button>
-                <span className="text-[10px] font-mono text-zinc-500">
+                <span className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400">
                   {t("bulk.selectedCount", { count: selectedIds.length })}
                 </span>
               </div>
@@ -358,7 +371,7 @@ export const EntryList: React.FC<EntryListProps> = ({
                       ariaLabel={t("bulk.move")}
                       value={moveTarget}
                       placeholder={t("bulk.movePlaceholder")}
-                      size="xs"
+                      size={isMobile ? "sm" : "xs"}
                       align="right"
                       menuMinWidth={170}
                       onChange={async (target) => {
@@ -372,6 +385,10 @@ export const EntryList: React.FC<EntryListProps> = ({
                         { value: "login", label: t("cat.login"), group: t("cat.heading") },
                         { value: "card", label: t("cat.card"), group: t("cat.heading") },
                         { value: "note", label: t("cat.note"), group: t("cat.heading") },
+                        { value: "identity", label: t("tpl.identity"), group: t("cat.heading") },
+                        { value: "wifi", label: t("tpl.wifi"), group: t("cat.heading") },
+                        { value: "ssh_key", label: t("tpl.sshKey"), group: t("cat.heading") },
+                        { value: "bank", label: t("tpl.bank"), group: t("cat.heading") },
                         ...customCategories.map((c) => ({
                           value: c.name,
                           label: c.name,
@@ -390,9 +407,11 @@ export const EntryList: React.FC<EntryListProps> = ({
                         setSelectedIds([]);
                         setIsSelectMode(false);
                       }}
-                      className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                      className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer ${
+                        isMobile ? "min-h-[44px] px-3" : "px-2 py-1"
+                      }`}
                     >
-                      <RotateCcw size={11} />
+                      <RotateCcw size={11} className="text-emerald-600 dark:text-emerald-400" />
                       <span>{t("bulk.restore")}</span>
                     </button>
                   ) : (
@@ -405,7 +424,9 @@ export const EntryList: React.FC<EntryListProps> = ({
                           setSelectedIds([]);
                           setIsSelectMode(false);
                         }}
-                        className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 cursor-pointer"
+                        className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 cursor-pointer ${
+                          isMobile ? "min-h-[44px] px-3" : "px-2 py-1"
+                        }`}
                       >
                         <Trash2 size={11} />
                         <span>{t("bulk.delete")}</span>
@@ -439,21 +460,23 @@ export const EntryList: React.FC<EntryListProps> = ({
           <div
             ref={innerListRef}
             data-testid="entry-list-inner"
+            role={headers.length > 0 ? "listbox" : undefined}
+            aria-label={headers.length > 0 ? t("nav.vault") : undefined}
             className={`flex flex-col gap-1.5 transition-transform duration-150 ease-out will-change-transform ${
               isMobile ? "pb-24" : ""
             }`}
           >
             {isLoading && headers.length === 0 ? null : headers.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-12 px-4 text-center text-zinc-500 select-none">
+              <div className="flex flex-col items-center justify-center py-12 px-4 text-center text-zinc-500 dark:text-zinc-400 select-none">
                 {searchQuery ? (
                   <>
                     <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">{t("list.noMatch")}</p>
-                    <p className="text-[11px] text-zinc-500 mt-1">
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
                       {t("list.tryAnother")}{" "}
                       <button
                         type="button"
                         onClick={() => onSearchChange("")}
-                        className="underline text-zinc-700 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white cursor-pointer font-medium"
+                        className="underline text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white cursor-pointer font-medium"
                       >
                         {t("list.clearSearchInline")}
                       </button>
@@ -467,7 +490,7 @@ export const EntryList: React.FC<EntryListProps> = ({
                     <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
                       {t("trash.emptyTitle")}
                     </p>
-                    <p className="text-[11px] text-zinc-500 mt-0.5 max-w-[200px] leading-relaxed">
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 max-w-[200px] leading-relaxed">
                       {t("trash.emptySubtitle")}
                     </p>
                   </>
@@ -477,7 +500,7 @@ export const EntryList: React.FC<EntryListProps> = ({
                       <Layers size={18} />
                     </div>
                     <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">{t("list.emptyTitle")}</p>
-                    <p className="text-[11px] text-zinc-500 mt-0.5 max-w-[180px] leading-relaxed">
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 max-w-[180px] leading-relaxed">
                       {t("list.emptySubtitle")}
                     </p>
                     <button
@@ -491,12 +514,38 @@ export const EntryList: React.FC<EntryListProps> = ({
                 )}
               </div>
             ) : (
-              headers.map((item) => {
+              headers.map((item, idx) => {
                 const isSelected = isSelectMode ? selectedIds.includes(item.id) : item.id === selectedId;
                 return (
                   <div
                     key={item.id}
+                    role="option"
+                    tabIndex={0}
+                    aria-selected={isSelected}
                     onClick={() => (isSelectMode ? toggleItemSelection(item.id) : onSelectId(item.id))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        if (isSelectMode) {
+                          toggleItemSelection(item.id);
+                        } else {
+                          onSelectId(item.id);
+                        }
+                      } else if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+                        const options = innerListRef.current?.querySelectorAll<HTMLElement>('[role="option"]');
+                        if (!options || options.length === 0) return;
+                        e.preventDefault();
+                        const nextIdx =
+                          e.key === "ArrowDown"
+                            ? Math.min(idx + 1, options.length - 1)
+                            : e.key === "ArrowUp"
+                            ? Math.max(idx - 1, 0)
+                            : e.key === "Home"
+                            ? 0
+                            : options.length - 1;
+                        options[nextIdx]?.focus();
+                      }
+                    }}
                     className={`relative group spotlight-card flex items-center justify-between p-2.5 sm:p-3 rounded-2xl cursor-pointer transition-all duration-150 border active:scale-[0.99] ${
                       isSelected
                         ? "bg-zinc-100 dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-300 dark:border-zinc-600 shadow-sm ring-1 ring-zinc-300/40 dark:ring-zinc-600/50 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
@@ -507,7 +556,7 @@ export const EntryList: React.FC<EntryListProps> = ({
                     <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
                       {isSelectMode && (
                         <span className="shrink-0 text-zinc-700 dark:text-zinc-200">
-                          {isSelected ? <CheckSquare size={16} /> : <Square size={16} className="text-zinc-400" />}
+                          {isSelected ? <CheckSquare size={16} /> : <Square size={16} className="text-zinc-400 dark:text-zinc-500" />}
                         </span>
                       )}
                       <div

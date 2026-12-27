@@ -4,8 +4,19 @@
 //              supporting built-in and custom user categories.
 // ============================================================================
 
-import React from "react";
-import { KeyRound, FileText, CreditCard, Star, Layers, Plus, X } from "lucide-react";
+import React, { useRef } from "react";
+import {
+  KeyRound,
+  FileText,
+  CreditCard,
+  Star,
+  Layers,
+  Plus,
+  Contact,
+  Wifi,
+  Terminal,
+  Landmark,
+} from "lucide-react";
 import { CustomCategory } from "../../types";
 import { useI18n } from "../../i18n";
 import { useRubberBand } from "../../hooks/useRubberBand";
@@ -30,7 +41,7 @@ export interface CategoryFilterChipsProps {
 //   - onSelectCategory: Callback updating the selected category filter.
 //   - customCategories: User-defined custom category labels.
 //   - onOpenCreateCategory: Callback opening the new category creation modal.
-//   - onDeleteCategory: Callback prompting deletion of a custom category.
+//   - onDeleteCategory: Callback prompting deletion of a custom category (via long-press).
 //   - counts: Optional map of entry counts per category key.
 //
 // Return:
@@ -45,6 +56,8 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
   counts,
 }) => {
   const { t } = useI18n();
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressTriggeredRef = useRef(false);
   const { scrollRef, innerRef, startGlowRef, endGlowRef, handlers } = useRubberBand({
     axis: "x",
     enableWheel: true,
@@ -52,12 +65,40 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
     maxTouchPull: 36,
   });
 
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const startLongPress = (cat: CustomCategory) => {
+    cancelLongPress();
+    longPressTriggeredRef.current = false;
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      onDeleteCategory(cat);
+    }, 550);
+  };
+
   const categories = [
     { id: "all", label: t("cat.all"), icon: Layers },
     { id: "favorites", label: t("cat.favorites"), icon: Star },
     { id: "login", label: t("cat.login"), icon: KeyRound },
     { id: "card", label: t("cat.cardShort"), icon: CreditCard },
     { id: "note", label: t("cat.note"), icon: FileText },
+    ...((counts?.identity ?? 0) > 0 || selectedCategory === "identity"
+      ? [{ id: "identity", label: t("tpl.identity"), icon: Contact }]
+      : []),
+    ...((counts?.wifi ?? 0) > 0 || selectedCategory === "wifi"
+      ? [{ id: "wifi", label: t("tpl.wifi"), icon: Wifi }]
+      : []),
+    ...((counts?.ssh_key ?? 0) > 0 || selectedCategory === "ssh_key"
+      ? [{ id: "ssh_key", label: t("tpl.sshKey"), icon: Terminal }]
+      : []),
+    ...((counts?.bank ?? 0) > 0 || selectedCategory === "bank"
+      ? [{ id: "bank", label: t("tpl.bank"), icon: Landmark }]
+      : []),
   ];
 
   return (
@@ -69,10 +110,16 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
         zIndexClass="z-20"
       />
 
+      {/* Right-edge scroll affordance fade */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 right-0 w-8 z-10 bg-gradient-to-l from-zinc-50 dark:from-zinc-950 to-transparent"
+      />
+
       <div
         ref={scrollRef}
         {...handlers}
-        className="w-full overflow-x-auto overscroll-x-contain scrollbar-none py-2 px-3"
+        className="w-full overflow-x-auto overscroll-x-contain scrollbar-none py-1.5 px-3 pr-8"
       >
         <div
           ref={innerRef}
@@ -87,8 +134,9 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
           <button
             key={cat.id}
             type="button"
+            aria-pressed={isActive}
             onClick={() => onSelectCategory(cat.id)}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer active:scale-95 border ${
+            className={`min-h-[44px] flex items-center gap-1.5 px-3.5 rounded-full text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer active:scale-95 border ${
               isActive
                 ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-300 dark:border-zinc-700 shadow-xs"
                 : "bg-zinc-200 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-300 dark:border-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-200"
@@ -101,7 +149,7 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
             <span>{cat.label}</span>
             {typeof count === "number" && (
               <span
-                className={`text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded-full ${
+                className={`text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded-full tabular-nums ${
                   isActive
                     ? "bg-zinc-100 dark:bg-zinc-700 text-zinc-800 dark:text-zinc-200"
                     : "bg-zinc-300 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
@@ -119,40 +167,43 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
         const count = counts?.[cat.name] ?? 0;
 
         return (
-          <div
+          <button
             key={cat.id}
-            className={`flex items-center gap-1 pl-3 pr-1 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-all duration-150 border ${
+            type="button"
+            aria-pressed={isActive}
+            onTouchStart={() => startLongPress(cat)}
+            onTouchEnd={cancelLongPress}
+            onTouchMove={cancelLongPress}
+            onTouchCancel={cancelLongPress}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              onDeleteCategory(cat);
+            }}
+            onClick={() => {
+              if (longPressTriggeredRef.current) {
+                longPressTriggeredRef.current = false;
+                return;
+              }
+              onSelectCategory(cat.name);
+            }}
+            className={`min-h-[44px] flex items-center gap-1.5 px-3.5 rounded-full text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer active:scale-95 border ${
               isActive
                 ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-300 dark:border-zinc-700 shadow-xs"
-                : "bg-zinc-200 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-300 dark:border-zinc-800"
+                : "bg-zinc-200 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-300 dark:border-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-200"
             }`}
           >
-            <button
-              type="button"
-              onClick={() => onSelectCategory(cat.name)}
-              className="flex items-center gap-1.5 py-1 cursor-pointer"
+            <LabelIcon labelName={cat.name} size={12} />
+            <span>{cat.name}</span>
+            <span
+              className={`text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded-full tabular-nums ${
+                isActive
+                  ? "bg-zinc-100 dark:bg-zinc-700 text-zinc-800 dark:text-zinc-200"
+                  : "bg-zinc-300 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
+              }`}
             >
-              <LabelIcon labelName={cat.name} size={12} />
-              <span>{cat.name}</span>
-              <span
-                className={`text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded-full ${
-                  isActive
-                    ? "bg-zinc-100 dark:bg-zinc-700 text-zinc-800 dark:text-zinc-200"
-                    : "bg-zinc-300 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
-                }`}
-              >
-                {count}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onDeleteCategory(cat)}
-              aria-label={`${t("cat.deleteTitle")}: ${cat.name}`}
-              className="w-7 h-7 flex items-center justify-center rounded-full text-zinc-400 hover:text-rose-500 active:bg-rose-500/10 cursor-pointer"
-            >
-              <X size={13} />
-            </button>
-          </div>
+              {count}
+            </span>
+          </button>
         );
       })}
 
@@ -160,7 +211,7 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
         type="button"
         onClick={onOpenCreateCategory}
         aria-label={t("cat.newButton")}
-        className="flex items-center gap-1 px-3 py-2 rounded-full text-xs font-medium whitespace-nowrap border border-dashed border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+        className="min-h-[44px] flex items-center gap-1 px-3.5 rounded-full text-xs font-medium whitespace-nowrap border border-dashed border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
       >
         <Plus size={13} />
         <span>{t("cat.newButton")}</span>

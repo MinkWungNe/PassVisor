@@ -30,9 +30,9 @@ export const Toast: React.FC<ToastProps> = ({ message, type = "info" }) => {
   const { message: displayMessage, type: displayType } = lastContentRef.current;
 
   return (
-    <div className="fixed inset-x-4 bottom-20 sm:bottom-6 z-[80] flex justify-center pointer-events-none">
+    <div className="fixed inset-x-4 bottom-[calc(8.75rem+env(safe-area-inset-bottom))] sm:bottom-6 z-[80] flex justify-center pointer-events-none">
       <div
-        role="status"
+        role={displayType === "error" ? "alert" : "status"}
         className={`pointer-events-auto w-fit max-w-full flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-2xl text-xs font-medium text-zinc-900 dark:text-zinc-100 ${
           isVisible ? "animate-fade-up" : "animate-fade-down pointer-events-none"
         }`}

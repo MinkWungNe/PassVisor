@@ -133,6 +133,7 @@ describe("SettingsView biometric settings", () => {
       />
     );
 
+    fireEvent.click(screen.getByRole("button", { name: /Security & Unlock/i }));
     const turnOnBtn = await screen.findByRole("button", { name: "Turn On" });
     fireEvent.click(turnOnBtn);
 
@@ -164,6 +165,7 @@ describe("SettingsView biometric settings", () => {
       <SettingsView theme="system" onThemeChange={vi.fn()} onClose={vi.fn()} />
     );
 
+    fireEvent.click(screen.getByRole("button", { name: /Security & Unlock/i }));
     await waitFor(() => {
       expect(screen.getByText(/Unavailable in Portable Mode/i)).toBeTruthy();
     });
@@ -183,6 +185,7 @@ describe("SettingsView biometric settings", () => {
       <SettingsView theme="system" onThemeChange={vi.fn()} onClose={vi.fn()} />
     );
 
+    fireEvent.click(screen.getByRole("button", { name: /Security & Unlock/i }));
     await waitFor(() => {
       expect(screen.getByText(/Set up Windows Hello, a fingerprint, or face unlock/i)).toBeTruthy();
     });
@@ -206,6 +209,7 @@ describe("SettingsView biometric settings", () => {
       <SettingsView theme="system" onThemeChange={vi.fn()} onClose={vi.fn()} />
     );
 
+    fireEvent.click(screen.getByRole("button", { name: /Security & Unlock/i }));
     const openBtn = await screen.findByRole("button", { name: "System Autofill Settings" });
     expect(screen.getByText("Not Selected")).toBeTruthy();
     fireEvent.click(openBtn);
@@ -247,6 +251,7 @@ describe("SettingsView biometric settings", () => {
       />
     );
 
+    fireEvent.click(screen.getByRole("button", { name: /Cloud Sync/i }));
     expect(screen.getByText("Multi-Device Sync")).toBeTruthy();
     expect(screen.getByText("D:\\Sync")).toBeTruthy();
 
@@ -411,6 +416,7 @@ describe("SettingsView biometric settings", () => {
     );
 
     // Generate Recovery Key, copy via secure clipboard, and require ack before closing
+    fireEvent.click(screen.getByRole("button", { name: /Security & Unlock/i }));
     const genBtn = await screen.findByRole("button", { name: "Create Key" });
     fireEvent.click(genBtn);
     await screen.findByText("PV-TEST-ABCD-EFGH-IJKL");
@@ -428,7 +434,8 @@ describe("SettingsView biometric settings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
     await waitFor(() => expect(tauriApi.revokeRecoveryKey).toHaveBeenCalledTimes(1));
 
-    // Toggle System Tray preference
+    // Toggle System Tray preference & Browser Extension host (Desktop section)
+    fireEvent.click(screen.getByRole("button", { name: /System Tray/i }));
     fireEvent.click(screen.getByRole("button", { name: "Off" }));
     await waitFor(() => expect(tauriApi.setMinimizeToTray).toHaveBeenCalledWith(true));
 

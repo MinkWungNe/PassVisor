@@ -133,7 +133,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   };
 
   return (
-    <div className="min-h-full w-full flex p-4 bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-150">
+    <div className="min-h-full w-full flex p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-150">
       <div className="m-auto w-full max-w-sm bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl rounded-3xl p-8 flex flex-col gap-6 text-left">
         {/* Lock Screen Logo */}
         <div className="flex flex-col items-center text-center gap-3">
@@ -232,11 +232,11 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             </div>
           )}
 
-          <div className="mt-3 flex justify-end">
+          <div className="mt-2 flex justify-end">
             <button
               type="button"
               onClick={() => setIsRecoveryOpen(true)}
-              className="text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer"
+              className="min-h-[44px] sm:min-h-0 inline-flex items-center px-1 text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer"
             >
               {t("recovery.forgotLink")}
             </button>

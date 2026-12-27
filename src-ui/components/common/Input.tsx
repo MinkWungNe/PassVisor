@@ -71,10 +71,10 @@ export const Input: React.FC<InputProps> = ({
       <div
         className={`relative flex items-center rounded-xl ${
           spotlight
-            ? `spotlight-card border bg-white dark:bg-zinc-900 transition-colors duration-150 ${
+            ? `spotlight-card border bg-white dark:bg-zinc-900 transition-[border-color,box-shadow] duration-150 ${
                 error
-                  ? "border-rose-500 focus-within:border-rose-400"
-                  : "border-zinc-300 dark:border-zinc-800 focus-within:border-zinc-500 dark:focus-within:border-zinc-600"
+                  ? "border-rose-500 focus-within:border-rose-500 focus-within:shadow-[0_0_0_3px_rgba(244,63,94,0.16)]"
+                  : "border-zinc-300 dark:border-zinc-800 focus-within:border-zinc-500 dark:focus-within:border-zinc-500 focus-within:shadow-[0_0_0_3px_rgba(113,113,122,0.14)] dark:focus-within:shadow-[0_0_0_3px_rgba(161,161,170,0.16)]"
               }`
             : ""
         }`}
@@ -87,16 +87,14 @@ export const Input: React.FC<InputProps> = ({
           aria-describedby={describedBy}
           className={
             spotlight
-              ? `w-full bg-transparent border-0 rounded-xl px-3.5 py-2 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none ${
+              ? `w-full min-h-[44px] sm:min-h-0 bg-transparent border-0 rounded-xl px-3.5 py-2 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none ${
                   isPassword ? "pr-11" : ""
                 } ${className}`
-              : `w-full bg-white dark:bg-zinc-900 border ${
+              : `w-full min-h-[44px] sm:min-h-0 bg-white dark:bg-zinc-900 border ${
                   error
-                    ? "border-rose-500 focus:border-rose-400"
-                    : "border-zinc-300 dark:border-zinc-800 focus:border-zinc-500 dark:focus:border-zinc-700"
-                } rounded-xl px-3.5 py-2 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-1 ${
-                  error ? "focus:ring-rose-500" : "focus:ring-zinc-400 dark:focus:ring-zinc-700"
-                } transition-all duration-150 ${isPassword ? "pr-11" : ""} ${className}`
+                    ? "border-rose-500 focus:border-rose-500 focus:shadow-[0_0_0_3px_rgba(244,63,94,0.16)]"
+                    : "border-zinc-300 dark:border-zinc-800 focus:border-zinc-500 dark:focus:border-zinc-500 focus:shadow-[0_0_0_3px_rgba(113,113,122,0.14)] dark:focus:shadow-[0_0_0_3px_rgba(161,161,170,0.16)]"
+                } rounded-xl px-3.5 py-2 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none transition-[border-color,box-shadow] duration-150 ${isPassword ? "pr-11" : ""} ${className}`
           }
           {...sensitiveInputAttrs}
           {...props}
@@ -107,7 +105,7 @@ export const Input: React.FC<InputProps> = ({
               type="button"
               onClick={() => setShowPassword((prev) => !prev)}
               aria-label={showPassword ? t("input.hidePassword") : t("input.showPassword")}
-              className="absolute right-1 p-2 rounded-lg text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 cursor-pointer transition-colors"
+              className="absolute right-0 sm:right-1 w-11 h-11 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer transition-colors"
             >
               {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>

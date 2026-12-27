@@ -24,7 +24,7 @@ export const MobileGeneratorView: React.FC<MobileGeneratorViewProps> = ({
   onCopy,
 }) => {
   return (
-    <div className="flex-1 flex flex-col p-4 pb-24 overflow-y-auto select-none max-w-lg mx-auto w-full">
+    <div className="flex-1 flex flex-col p-4 pb-6 overflow-y-auto select-none max-w-lg mx-auto w-full">
       <PasswordGeneratorContent variant="mobile" onCopy={onCopy} />
     </div>
   );

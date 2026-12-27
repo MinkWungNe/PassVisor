@@ -50,7 +50,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   const desktopRightPad = shortcutHint ? "pr-16" : "pr-9";
 
   return (
-    <div className="spotlight-card relative flex items-center rounded-xl border border-zinc-200/90 dark:border-zinc-800 focus-within:border-zinc-400 dark:focus-within:border-zinc-700 bg-zinc-100/80 dark:bg-zinc-900/90 transition-colors shadow-xs">
+    <div className="spotlight-card relative flex items-center rounded-xl border border-zinc-200/90 dark:border-zinc-800 focus-within:border-zinc-500 dark:focus-within:border-zinc-500 focus-within:shadow-[0_0_0_3px_rgba(113,113,122,0.14)] dark:focus-within:shadow-[0_0_0_3px_rgba(161,161,170,0.16)] bg-zinc-100/80 dark:bg-zinc-900/90 transition-[border-color,box-shadow] duration-150 shadow-xs">
       <SpotlightBorder radius={12} glowSize={200} />
       <Search
         size={14}
@@ -68,7 +68,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         autoCapitalize="none"
         spellCheck={false}
         className={`w-full bg-transparent border-0 rounded-xl pl-9 ${
-          isMobile ? "pr-10 py-2 text-sm" : `${desktopRightPad} py-1.5 text-xs`
+          isMobile ? "pr-11 min-h-[44px] py-2.5 text-sm" : `${desktopRightPad} py-1.5 text-xs`
         } text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none`}
       />
       {value ? (
@@ -77,7 +77,9 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             type="button"
             onClick={() => onChange("")}
             aria-label={clearAriaLabel}
-            className="absolute right-1.5 p-2 sm:p-1 rounded-md text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer transition-colors"
+            className={`absolute right-0.5 flex items-center justify-center rounded-lg text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer transition-colors ${
+              isMobile ? "w-11 h-11" : "right-1.5 p-1"
+            }`}
           >
             <X size={13} />
           </button>

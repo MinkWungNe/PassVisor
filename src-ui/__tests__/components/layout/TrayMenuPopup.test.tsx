@@ -38,16 +38,16 @@ describe("TrayMenuPopup", () => {
       expect(tauriApi.getSyncStatus).toHaveBeenCalledTimes(1);
     });
 
-    const buttons = screen.getAllByRole("button");
-    expect(buttons.length).toBeGreaterThanOrEqual(3);
+    const items = screen.getAllByRole("menuitem");
+    expect(items.length).toBeGreaterThanOrEqual(3);
 
-    fireEvent.click(screen.getByRole("button", { name: /Open PassVisor/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Open PassVisor/i }));
     expect(tauriApi.trayOpenMainWindow).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole("button", { name: /Lock Vault/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Lock Vault/i }));
     expect(tauriApi.trayLockVault).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole("button", { name: /Quit/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Quit/i }));
     expect(tauriApi.trayQuitApp).toHaveBeenCalledTimes(1);
   });
 });

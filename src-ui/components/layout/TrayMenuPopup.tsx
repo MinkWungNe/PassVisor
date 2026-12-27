@@ -213,9 +213,26 @@ export const TrayMenuPopup: React.FC = () => {
         <div className="h-px mx-1 bg-zinc-200/80 dark:bg-zinc-800/80" />
 
         {/* Quick Actions (Spotlight on buttons only) */}
-        <div className="flex flex-col gap-0.5 p-0.5">
+        <div
+          role="menu"
+          aria-label="PassVisor"
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+            const items = e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)');
+            if (!items || items.length === 0) return;
+            const currentIdx = Array.from(items).indexOf(document.activeElement as HTMLElement);
+            e.preventDefault();
+            const nextIdx =
+              e.key === "ArrowDown"
+                ? (currentIdx + 1 + items.length) % items.length
+                : (currentIdx - 1 + items.length) % items.length;
+            items[nextIdx]?.focus();
+          }}
+          className="flex flex-col gap-0.5 p-0.5"
+        >
           <button
             type="button"
+            role="menuitem"
             onClick={() => void handleOpenMain()}
             className="spotlight-card relative w-full flex items-center gap-2 px-2 py-1.5 rounded-lg border border-transparent text-[11px] font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100/90 dark:hover:bg-zinc-800/90 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer text-left"
           >
@@ -227,6 +244,7 @@ export const TrayMenuPopup: React.FC = () => {
           {isUnlocked && (
             <button
               type="button"
+              role="menuitem"
               onClick={() => void handleOpenMain("generator")}
               className="spotlight-card relative w-full flex items-center gap-2 px-2 py-1.5 rounded-lg border border-transparent text-[11px] font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100/90 dark:hover:bg-zinc-800/90 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer text-left"
             >
@@ -239,6 +257,7 @@ export const TrayMenuPopup: React.FC = () => {
           {canSync && (
             <button
               type="button"
+              role="menuitem"
               disabled={isSyncing}
               onClick={() => void handleSyncNow()}
               className="spotlight-card relative w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border border-transparent text-[11px] font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100/90 dark:hover:bg-zinc-800/90 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer text-left disabled:opacity-60"
@@ -266,6 +285,7 @@ export const TrayMenuPopup: React.FC = () => {
           {isUnlocked && (
             <button
               type="button"
+              role="menuitem"
               onClick={() => void handleLock()}
               className="spotlight-card relative w-full flex items-center gap-2 px-2 py-1.5 rounded-lg border border-transparent text-[11px] font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100/90 dark:hover:bg-zinc-800/90 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer text-left"
             >
@@ -282,6 +302,7 @@ export const TrayMenuPopup: React.FC = () => {
         <div className="p-0.5">
           <button
             type="button"
+            role="menuitem"
             onClick={() => void handleQuit()}
             style={{ "--glow-color": "rgba(244, 63, 94, 0.75)" } as React.CSSProperties}
             className="spotlight-card relative w-full flex items-center gap-2 px-2 py-1.5 rounded-lg border border-transparent hover:border-rose-400/30 dark:hover:border-rose-500/30 text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 dark:hover:bg-rose-500/15 transition-colors cursor-pointer text-left"

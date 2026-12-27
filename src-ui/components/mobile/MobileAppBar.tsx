@@ -129,7 +129,7 @@ export const MobileAppBar: React.FC<MobileAppBarProps> = ({
                 ? t("sync.pendingCount", { count: syncStatus.pending_changes })
                 : t("sync.syncNowBtn")
             }
-            className="relative w-10 h-11 rounded-full flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer disabled:opacity-60"
+            className="relative w-11 h-11 rounded-full flex items-center justify-center text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer disabled:opacity-60"
           >
             <RefreshCw
               size={16}

@@ -185,6 +185,10 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     listSplitterRef,
     startSidebarResize,
     startListResize,
+    resetSidebarWidth,
+    resetListWidth,
+    nudgeSidebarWidth,
+    nudgeListWidth,
   } = useDesktopSplitters();
 
   const isFullCanvasView =
@@ -221,7 +225,24 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
 
         <div
           ref={sidebarSplitterRef}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          tabIndex={0}
           onMouseDown={startSidebarResize}
+          onDoubleClick={resetSidebarWidth}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              nudgeSidebarWidth(-16);
+            } else if (e.key === "ArrowRight") {
+              e.preventDefault();
+              nudgeSidebarWidth(16);
+            } else if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              resetSidebarWidth();
+            }
+          }}
           className={`group spotlight-splitter relative w-[7px] -mx-[3.5px] flex justify-center cursor-col-resize select-none shrink-0 z-20 ${
             isResizingSidebar ? "splitter-active" : ""
           }`}
@@ -229,6 +250,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           <span className="splitter-line w-[1.5px] h-full pointer-events-none" />
         </div>
 
+        <main className="flex-1 min-w-0 flex overflow-hidden">
         {!isFullCanvasView && (
           <>
             <EntryList
@@ -253,7 +275,24 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
 
             <div
               ref={listSplitterRef}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize entry list"
+              tabIndex={0}
               onMouseDown={startListResize}
+              onDoubleClick={resetListWidth}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  nudgeListWidth(-16);
+                } else if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  nudgeListWidth(16);
+                } else if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  resetListWidth();
+                }
+              }}
               className={`group spotlight-splitter relative w-[7px] -mx-[3.5px] flex justify-center cursor-col-resize select-none shrink-0 z-20 ${
                 isResizingList ? "splitter-active" : ""
               }`}
@@ -319,6 +358,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             onToast={(msg, variant) => onNotify(msg, variant === "error" ? "error" : "info")}
           />
         )}
+        </main>
 
         <EntryFormModal
           isOpen={isFormOpen}

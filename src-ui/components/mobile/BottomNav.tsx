@@ -53,6 +53,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               key={tab.id}
               type="button"
               onClick={() => onTabChange(tab.id)}
+              aria-current={isActive ? "page" : undefined}
               className={`flex-1 flex flex-col items-center justify-center h-full min-h-[44px] gap-1 transition-all duration-150 cursor-pointer active:scale-95 ${
                 isActive
                   ? "text-zinc-950 dark:text-white font-semibold"

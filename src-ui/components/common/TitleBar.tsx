@@ -140,7 +140,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenShortcuts }) => {
                 type="button"
                 onClick={onOpenShortcuts}
                 aria-label={t("shortcuts.tooltip")}
-                className="w-10 h-8 flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                className="w-10 h-full flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
               >
                 <span
                   aria-hidden="true"
@@ -163,7 +163,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenShortcuts }) => {
             type="button"
             onClick={handleMinimize}
             aria-label={t("window.minimize")}
-            className="w-11 h-8 flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+            className="w-11 h-full flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             <Minus size={13} />
           </button>
@@ -175,7 +175,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenShortcuts }) => {
             type="button"
             onClick={handleToggleMaximize}
             aria-label={isMaximized ? t("window.restore") : t("window.maximize")}
-            className="w-11 h-8 flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+            className="w-11 h-full flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             {isMaximized ? <Copy size={11} className="rotate-180" /> : <Square size={11} />}
           </button>
@@ -187,7 +187,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenShortcuts }) => {
             type="button"
             onClick={handleClose}
             aria-label={t("window.close")}
-            className="w-11 h-8 flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 text-zinc-500 hover:text-white hover:bg-rose-600 dark:text-zinc-400 dark:hover:text-white dark:hover:bg-rose-600 transition-colors cursor-pointer"
+            className="w-11 h-full flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 text-zinc-500 hover:text-white hover:bg-rose-600 dark:text-zinc-400 dark:hover:text-white dark:hover:bg-rose-600 transition-colors cursor-pointer"
           >
             <X size={13} />
           </button>

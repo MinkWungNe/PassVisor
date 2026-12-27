@@ -17,6 +17,7 @@ export const vi: Record<TranslationKey, string> = {
 
   // Setup & Lock screens
   "setup.title": "Tạo Mật Khẩu Chính",
+  "setup.subtitle": "Mã hóa cục bộ không lưu máy chủ. Hãy ghi nhớ cẩn thận — mật khẩu không thể khôi phục nếu quên.",
   "setup.createLabel": "Tạo Mật Khẩu Chính",
   "setup.createPlaceholder": "Ít nhất 8 ký tự",
   "setup.confirmLabel": "Xác Nhận Mật Khẩu Chính",
@@ -480,7 +481,7 @@ export const vi: Record<TranslationKey, string> = {
   "health.badgeStale": "Cũ ({days} ngày)",
   "health.badgeMissing2fa": "Thiếu 2FA",
   "health.badgeBreached": "Lộ ({count} lần)",
-  "health.openCard": "Sửa thẻ",
+  "health.openCard": "Xem mục",
   "health.allClearTitle": "Kho Mật Khẩu Đang An Toàn",
   "health.allClearSubtitle": "Không phát hiện mật khẩu yếu, trùng lặp, quá hạn hay tài khoản thiếu 2FA.",
   "health.noFilterIssues": "Không có vấn đề nào trong nhóm này.",

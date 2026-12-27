@@ -283,19 +283,104 @@ export const Sidebar: React.FC<SidebarProps> = ({
     ...((counts?.bank ?? 0) > 0 || selectedCategory === "bank"
       ? [{ id: "bank", label: t("tpl.bank"), icon: Landmark }]
       : []),
+    { id: "trash", label: t("cat.trash"), icon: Trash2 },
   ];
 
-  const isTrashActive =
-    !isSettingsActive &&
-    !isAuthenticatorActive &&
-    !isSecurityAuditActive &&
-    !isGeneratorActive &&
-    selectedCategory === "trash";
-  const trashCount = counts?.trash ?? 0;
+  const handleSidebarKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    const key = e.key;
+    if (
+      key !== "ArrowDown" &&
+      key !== "ArrowUp" &&
+      key !== "ArrowLeft" &&
+      key !== "ArrowRight" &&
+      key !== "Home" &&
+      key !== "End"
+    ) {
+      return;
+    }
+
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (!activeEl || !e.currentTarget.contains(activeEl)) return;
+
+    // Horizontal navigation inside compact Tools icon strip
+    const compactRow = activeEl.closest<HTMLElement>("[data-tools-compact-row='true']");
+    if (compactRow && (key === "ArrowLeft" || key === "ArrowRight")) {
+      const rowBtns = Array.from(
+        compactRow.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")
+      );
+      const idx = rowBtns.indexOf(activeEl as HTMLButtonElement);
+      if (idx !== -1) {
+        e.preventDefault();
+        const nextIdx =
+          key === "ArrowRight"
+            ? (idx + 1) % rowBtns.length
+            : (idx - 1 + rowBtns.length) % rowBtns.length;
+        rowBtns[nextIdx]?.focus();
+        return;
+      }
+    }
+
+    // Horizontal switch between Custom Label row button and its '...' menu button
+    if (key === "ArrowRight" && activeEl.hasAttribute("data-sidebar-row-btn")) {
+      const menuBtn = activeEl
+        .closest(".spotlight-card")
+        ?.querySelector<HTMLButtonElement>("[data-sidebar-row-menu='true']");
+      if (menuBtn) {
+        e.preventDefault();
+        menuBtn.focus();
+        return;
+      }
+    }
+    if (key === "ArrowLeft" && activeEl.hasAttribute("data-sidebar-row-menu")) {
+      const rowBtn = activeEl
+        .closest(".spotlight-card")
+        ?.querySelector<HTMLButtonElement>("[data-sidebar-row-btn='true']");
+      if (rowBtn) {
+        e.preventDefault();
+        rowBtn.focus();
+        return;
+      }
+    }
+
+    if (key === "ArrowLeft" || key === "ArrowRight") return;
+
+    // Vertical roving navigation across all visible, non-inert primary buttons in Sidebar
+    const allBtns = Array.from(
+      e.currentTarget.querySelectorAll<HTMLButtonElement>(
+        "button:not(:disabled):not([data-sidebar-row-menu='true'])"
+      )
+    ).filter((btn) => {
+      if (btn.closest("[inert], [aria-hidden='true']")) return false;
+      const rect = btn.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+
+    if (allBtns.length === 0) return;
+
+    const currentBtn = activeEl.hasAttribute("data-sidebar-row-menu")
+      ? activeEl
+          .closest(".spotlight-card")
+          ?.querySelector<HTMLButtonElement>("[data-sidebar-row-btn='true']") ?? null
+      : (activeEl as HTMLButtonElement);
+    const currentIdx = currentBtn ? allBtns.indexOf(currentBtn) : -1;
+    if (currentIdx === -1) return;
+
+    e.preventDefault();
+    const nextIdx =
+      key === "ArrowDown"
+        ? (currentIdx + 1) % allBtns.length
+        : key === "ArrowUp"
+        ? (currentIdx - 1 + allBtns.length) % allBtns.length
+        : key === "Home"
+        ? 0
+        : allBtns.length - 1;
+    allBtns[nextIdx]?.focus();
+  };
 
   return (
     <aside
       style={{ width: `${width}px` }}
+      onKeyDown={handleSidebarKeyDown}
       className={`bg-zinc-50 dark:bg-zinc-950 border-r border-zinc-200 dark:border-zinc-800 flex flex-col justify-between p-2.5 h-full select-none text-left shrink-0 ${
         isSnapping
           ? "transition-[background-color,border-color,width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
@@ -307,7 +392,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <nav className="flex flex-col gap-1 min-w-0 w-full shrink-0">
           <div className="h-5 mb-1 px-3 flex items-center">
             {!isCollapsed ? (
-              <span className="animate-sidebar-mode text-[10px] font-semibold text-zinc-500 uppercase tracking-wider select-none truncate">
+              <span className="animate-sidebar-mode text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider select-none truncate">
                 {t("cat.heading")}
               </span>
             ) : (
@@ -332,6 +417,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 <button
                   onClick={() => onSelectCategory(cat.id)}
+                  aria-current={isActive ? "page" : undefined}
                   className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer min-w-0 ${
                     isActive
                       ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
@@ -381,7 +467,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   type="button"
                   onClick={toggleCustomExpanded}
                   aria-expanded={isCustomExpanded}
-                  className="animate-sidebar-mode flex items-center gap-1 min-w-0 flex-1 px-1 py-0.5 rounded-md text-[10px] font-semibold text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 uppercase tracking-wider transition-colors cursor-pointer"
+                  className="animate-sidebar-mode flex items-center gap-1 min-w-0 flex-1 px-1 py-0.5 rounded-md text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 uppercase tracking-wider transition-colors cursor-pointer"
                 >
                   <ChevronDown
                     size={12}
@@ -415,6 +501,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div
                 ref={labelsPanelRef}
                 aria-hidden={!isLabelsVisible}
+                inert={!isLabelsVisible ? true : undefined}
                 onTransitionEnd={(e) => {
                   if (e.propertyName === "max-height" && isLabelsVisible && labelsPanelRef.current) {
                     labelsPanelRef.current.style.maxHeight = "100%";
@@ -459,7 +546,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <Tooltip content={cat.name} badge={count} placement="right" disabled={!isCollapsed}>
                       <button
                         type="button"
+                        data-sidebar-row-btn="true"
                         onClick={() => onSelectCategory(cat.name)}
+                        aria-current={isActive ? "page" : undefined}
                         className="flex items-center gap-2.5 flex-1 min-w-0 h-full text-left cursor-pointer"
                       >
                         <LabelIcon labelName={cat.name} size={15} />
@@ -481,8 +570,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </span>
                         <button
                           type="button"
+                          data-sidebar-row-menu="true"
                           onClick={(e) => handleToggleLabelMenu(e, cat)}
-                          aria-label={`${cat.name}`}
+                          aria-label={`${t("auth2fa.moreActions")}: ${cat.name}`}
                           aria-haspopup="menu"
                           aria-expanded={openLabelMenu?.cat.id === cat.id}
                           className={`${
@@ -518,7 +608,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 onClick={toggleToolsCompact}
                 aria-expanded={!isToolsCompact}
-                className="animate-sidebar-mode flex items-center gap-1 min-w-0 flex-1 px-1 py-0.5 rounded-md text-[10px] font-semibold text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 uppercase tracking-wider transition-colors cursor-pointer"
+                className="animate-sidebar-mode flex items-center gap-1 min-w-0 flex-1 px-1 py-0.5 rounded-md text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 uppercase tracking-wider transition-colors cursor-pointer"
               >
                 <ChevronDown
                   size={12}
@@ -534,19 +624,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <div
           aria-hidden={!(isToolsCompact && !isCollapsed)}
+          inert={!(isToolsCompact && !isCollapsed) ? true : undefined}
           className={`grid transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             isToolsCompact && !isCollapsed
               ? "grid-rows-[1fr] opacity-100"
               : "grid-rows-[0fr] opacity-0 pointer-events-none"
           }`}
         >
-          <div className="overflow-hidden">
-          <div className="flex items-center gap-1 w-full pb-1">
+          <div className="overflow-hidden -mx-0.5 px-0.5 py-0.5">
+          <div data-tools-compact-row="true" className="flex items-center gap-1 w-full pb-1">
             <Tooltip content={t("nav.authenticator")} placement="top">
               <button
                 type="button"
                 onClick={onOpenAuthenticator}
                 aria-label={t("nav.authenticator")}
+                aria-current={isAuthenticatorActive ? "page" : undefined}
                 className={`flex-1 h-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
                   isAuthenticatorActive
                     ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
@@ -562,6 +654,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 onClick={onOpenSecurityAudit}
                 aria-label={t("nav.health")}
+                aria-current={isSecurityAuditActive ? "page" : undefined}
                 className={`flex-1 h-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
                   isSecurityAuditActive
                     ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
@@ -577,6 +670,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 onClick={onOpenGenerator}
                 aria-label={t("nav.generator")}
+                aria-current={isGeneratorActive ? "page" : undefined}
                 className={`flex-1 h-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
                   isGeneratorActive
                     ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
@@ -587,29 +681,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
             </Tooltip>
 
-            <Tooltip content={t("cat.trash")} badge={trashCount} placement="top">
-              <button
-                type="button"
-                onClick={() => onSelectCategory("trash")}
-                aria-label={t("cat.trash")}
-                className={`relative flex-1 h-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
-                  isTrashActive
-                    ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
-                    : "bg-zinc-50 dark:bg-zinc-950 border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
-                }`}
-              >
-                <Trash2 size={15} />
-                {trashCount > 0 && (
-                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-amber-500" />
-                )}
-              </button>
-            </Tooltip>
-
             <Tooltip content={t("nav.settings")} placement="top">
               <button
                 type="button"
                 onClick={onOpenSettings}
                 aria-label={t("nav.settings")}
+                aria-current={isSettingsActive ? "page" : undefined}
                 className={`flex-1 h-8 flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
                   isSettingsActive
                     ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
@@ -660,17 +737,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <div
           aria-hidden={isToolsCompact && !isCollapsed}
+          inert={isToolsCompact && !isCollapsed ? true : undefined}
           className={`grid transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             !isToolsCompact || isCollapsed
               ? "grid-rows-[1fr] opacity-100"
               : "grid-rows-[0fr] opacity-0 pointer-events-none"
           }`}
         >
-          <div className="overflow-hidden">
+          <div className="overflow-hidden -mx-0.5 px-0.5 py-0.5">
           <div className="flex flex-col gap-1">
         <Tooltip content={t("nav.authenticator")} placement="right" disabled={!isCollapsed}>
           <button
             onClick={onOpenAuthenticator}
+            aria-current={isAuthenticatorActive ? "page" : undefined}
             className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
               isAuthenticatorActive
                 ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
@@ -694,6 +773,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={onOpenSecurityAudit}
+            aria-current={isSecurityAuditActive ? "page" : undefined}
             className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
               isSecurityAuditActive
                 ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
@@ -717,6 +797,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={onOpenGenerator}
+            aria-current={isGeneratorActive ? "page" : undefined}
             className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
               isGeneratorActive
                 ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
@@ -736,52 +817,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </Tooltip>
 
-        <Tooltip
-          content={t("cat.trash")}
-          badge={trashCount}
-          placement="right"
-          disabled={!isCollapsed}
-        >
-          <button
-            type="button"
-            onClick={() => onSelectCategory("trash")}
-            className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer min-w-0 ${
-              isTrashActive
-                ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
-                : "bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100"
-            }`}
-          >
-            <SpotlightBorder radius={12} />
-            <Trash2
-              size={16}
-              className={`shrink-0 ${
-                isTrashActive
-                  ? "text-zinc-950 dark:text-white"
-                  : "text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100"
-              }`}
-            />
-            {!isCollapsed && (
-              <>
-                <span className="animate-sidebar-mode truncate flex-1 min-w-0 text-left">
-                  {t("cat.trash")}
-                </span>
-                <span
-                  className={`animate-sidebar-mode shrink-0 ml-1.5 text-[10px] font-mono font-semibold tabular-nums ${
-                    isTrashActive
-                      ? "text-zinc-600 dark:text-zinc-400"
-                      : "text-zinc-400 dark:text-zinc-500 group-hover:text-zinc-700 dark:group-hover:text-zinc-300"
-                  }`}
-                >
-                  {trashCount}
-                </span>
-              </>
-            )}
-          </button>
-        </Tooltip>
-
         <Tooltip content={t("nav.settings")} placement="right" disabled={!isCollapsed}>
           <button
             onClick={onOpenSettings}
+            aria-current={isSettingsActive ? "page" : undefined}
             className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
               isSettingsActive
                 ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
@@ -843,7 +882,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <Tooltip content={t("nav.lockVault")} shortcut="Ctrl+L" placement="right" disabled={!isCollapsed}>
           <button
             onClick={onLock}
-            className="relative group spotlight-card spotlight-danger flex items-center justify-between h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border border-transparent bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors duration-150 cursor-pointer"
+            className="relative group spotlight-card spotlight-danger flex items-center justify-between h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border border-transparent hover:border-rose-300/80 dark:hover:border-rose-500/35 bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 dark:hover:bg-rose-500/15 transition-colors duration-150 cursor-pointer"
           >
             <SpotlightBorder radius={12} />
             <div className="flex items-center gap-2.5 min-w-0">

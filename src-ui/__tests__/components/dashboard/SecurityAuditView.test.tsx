@@ -77,9 +77,9 @@ describe("SecurityAuditView", () => {
     expect(await screen.findByText("64")).toBeTruthy();
     expect(screen.getAllByText("Forum Account").length).toBeGreaterThan(0);
 
-    // Filter down to Weak only and click Fix Card
+    // Filter down to Weak only and click Review Item
     fireEvent.click(screen.getByRole("button", { name: /Weak/i }));
-    const fixBtns = screen.getAllByRole("button", { name: /Fix Card/i });
+    const fixBtns = screen.getAllByRole("button", { name: /Review Item/i });
     expect(fixBtns).toHaveLength(1);
     fireEvent.click(fixBtns[0]);
     expect(onOpenEntry).toHaveBeenCalledWith("e-weak");

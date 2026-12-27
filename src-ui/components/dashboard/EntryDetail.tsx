@@ -396,18 +396,21 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
   return (
     <div className="flex-1 min-h-0 bg-zinc-50/60 dark:bg-zinc-950 flex flex-col h-full overflow-hidden text-left select-text transition-colors duration-150">
       {/* 1. Hero Identity Header (fixed above rubber-band scroll container) */}
-      <div className="p-4 sm:px-6 sm:py-2.5 sm:min-h-[88px] shrink-0 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex flex-col justify-center">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 sm:gap-4">
+      <div className="p-4 sm:px-6 sm:py-0 sm:h-[88px] shrink-0 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex flex-col justify-center">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 sm:gap-3 min-w-0">
           {/* Identity Icon & Title Group */}
-          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <div className="w-11 h-11 rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/90 dark:border-zinc-700/80 flex items-center justify-center text-zinc-700 dark:text-zinc-200 shrink-0 shadow-xs">
               {getCategoryIcon(getEntryTemplate(entry), 20)}
             </div>
             <div className="flex flex-col min-w-0 flex-1">
-              <h2 className="text-xl sm:text-2xl font-bold text-zinc-950 dark:text-white tracking-tight break-words leading-tight">
+              <h2
+                title={entry.title}
+                className="text-xl font-bold text-zinc-950 dark:text-white tracking-tight break-words sm:truncate leading-tight"
+              >
                 {entry.title}
               </h2>
-              <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+              <div className="flex items-center gap-x-2 gap-y-1 mt-1.5 flex-wrap sm:flex-nowrap sm:overflow-hidden">
                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 uppercase tracking-wider whitespace-nowrap shrink-0">
                   {getEntryTemplate(entry)}
                 </span>
@@ -425,10 +428,9 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                       </span>
                     );
                   })}
-                <span className="text-xs leading-none text-zinc-300 dark:text-zinc-700">•</span>
-                <span className="flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
+                <span className="flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums whitespace-nowrap truncate">
                   <Clock size={11} className="shrink-0" />
-                  {t("detail.updatedAt", { date: formatDate(entry.updated_at) })}
+                  <span className="truncate">{t("detail.updatedAt", { date: formatDate(entry.updated_at) })}</span>
                 </span>
               </div>
             </div>
@@ -478,14 +480,17 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                     />
                   </button>
                 </Tooltip>
-                <button
-                  type="button"
-                  onClick={() => onEdit(entry)}
-                  className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-50 dark:hover:bg-zinc-800 shadow-2xs transition-all cursor-pointer active:scale-[0.98]"
-                >
-                  <Edit3 size={13} className="text-zinc-500 dark:text-zinc-400" />
-                  <span>{t("detail.edit")}</span>
-                </button>
+                <Tooltip content={t("detail.edit")} placement="top">
+                  <button
+                    type="button"
+                    onClick={() => onEdit(entry)}
+                    aria-label={t("detail.edit")}
+                    className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-2 lg:px-3 py-2 sm:py-1.5 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-50 dark:hover:bg-zinc-800 shadow-2xs transition-all cursor-pointer active:scale-[0.98]"
+                  >
+                    <Edit3 size={14} className="text-zinc-500 dark:text-zinc-400 shrink-0" />
+                    <span className="sm:hidden lg:inline">{t("detail.edit")}</span>
+                  </button>
+                </Tooltip>
                 {onDuplicate && (
                   <Tooltip content={t("entry.duplicate")} placement="top">
                     <button
@@ -498,14 +503,17 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                     </button>
                   </Tooltip>
                 )}
-                <button
-                  type="button"
-                  onClick={() => onDelete(entry.id)}
-                  className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-semibold border border-transparent bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-all cursor-pointer active:scale-[0.98]"
-                >
-                  <Trash2 size={13} />
-                  <span>{t("detail.delete")}</span>
-                </button>
+                <Tooltip content={t("detail.delete")} placement="top">
+                  <button
+                    type="button"
+                    onClick={() => onDelete(entry.id)}
+                    aria-label={t("detail.delete")}
+                    className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-2 lg:px-3 py-2 sm:py-1.5 rounded-xl text-xs font-semibold border border-transparent bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-all cursor-pointer active:scale-[0.98]"
+                  >
+                    <Trash2 size={14} className="shrink-0" />
+                    <span className="sm:hidden lg:inline">{t("detail.delete")}</span>
+                  </button>
+                </Tooltip>
               </>
             )}
           </div>
@@ -523,7 +531,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
         >
           <div
             ref={innerRef}
-            className="flex flex-col pb-8 transition-transform duration-150 ease-out will-change-transform"
+            className="flex flex-col pb-[calc(2rem+env(safe-area-inset-bottom))] sm:pb-8 transition-transform duration-150 ease-out will-change-transform"
           >
       {/* Trashed Entry Banner */}
       {isTrashed && (
@@ -808,35 +816,47 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
           </div>
         )}
 
-        {/* 3c. Encrypted Attachments */}
+        {/* 3c. Encrypted Attachments (collapsed hairline row when empty; Rule 8 flat rows when populated) */}
         {!isTrashed && (
-          <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800/90 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] flex flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
-                <Paperclip size={12} />
-                <span>{t("att.title")}</span>
-                {attachments.length > 0 && (
-                  <span className="font-mono text-[10px] text-zinc-400">({attachments.length})</span>
-                )}
+          attachments.length === 0 ? (
+            <div className="py-2.5 px-1 border-t border-zinc-200/80 dark:border-zinc-800/80 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                <Paperclip size={13} className="shrink-0" />
+                <span>{t("att.empty")}</span>
               </div>
               <button
                 type="button"
                 disabled={isAttBusy}
                 onClick={handleAddAttachment}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer disabled:opacity-50"
+                className="flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer disabled:opacity-50"
               >
                 <Plus size={12} />
                 <span>{t("att.add")}</span>
               </button>
             </div>
-            {attachments.length === 0 ? (
-              <p className="text-xs text-zinc-400 dark:text-zinc-500">{t("att.empty")}</p>
-            ) : (
-              <div className="flex flex-col gap-1.5">
+          ) : (
+            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800/90 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
+                  <Paperclip size={12} />
+                  <span>{t("att.title")}</span>
+                  <span className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500">({attachments.length})</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={isAttBusy}
+                  onClick={handleAddAttachment}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Plus size={12} />
+                  <span>{t("att.add")}</span>
+                </button>
+              </div>
+              <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800/70 border-t border-zinc-200/70 dark:border-zinc-800/70">
                 {attachments.map((att) => (
                   <div
                     key={att.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950/80 border border-zinc-200/70 dark:border-zinc-800/70"
+                    className="flex items-center justify-between gap-2 py-2.5 first:pt-2.5 last:pb-0"
                   >
                     <div className="flex flex-col min-w-0">
                       <span className="text-xs font-medium text-zinc-800 dark:text-zinc-200 truncate">
@@ -853,7 +873,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                           disabled={isAttBusy}
                           onClick={() => handleDownloadAttachment(att)}
                           aria-label={`${t("att.download")} ${att.filename}`}
-                          className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                          className="p-2 sm:p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                         >
                           <Download size={13} />
                         </button>
@@ -864,7 +884,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                           disabled={isAttBusy}
                           onClick={() => handleDeleteAttachment(att.id)}
                           aria-label={`${t("att.delete")} ${att.filename}`}
-                          className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                          className="p-2 sm:p-1.5 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-rose-500 dark:hover:text-rose-400 hover:bg-rose-500/10 dark:hover:bg-rose-500/15 transition-colors cursor-pointer"
                         >
                           <Trash2 size={13} />
                         </button>
@@ -873,8 +893,8 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                   </div>
                 ))}
               </div>
-            )}
-          </div>
+            </div>
+          )
         )}
 
         {/* 4. Collapsible Password History */}

@@ -7,7 +7,7 @@
 
 import React, { useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
-import { BuiltinTemplate, CustomCategory, EntrySortBy, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
+import { BuiltinTemplate, CustomCategory, EntrySortBy, isBuiltinTemplate, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
 import { ThemeMode } from "../../hooks/useTheme";
 import { useI18n } from "../../i18n";
 import { MobileAppBar } from "../mobile/MobileAppBar";
@@ -194,13 +194,21 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   sharedOverlays,
 }) => {
   const { t } = useI18n();
-  const [pickedTemplate, setPickedTemplate] = useState<BuiltinTemplate | null>(null);
+  const [pickedTemplate, setPickedTemplate] = useState<BuiltinTemplate | null>(() =>
+    isFormOpen && !editingEntry && !isPromotingFromTotp && newEntryCategory && isBuiltinTemplate(newEntryCategory)
+      ? (newEntryCategory as BuiltinTemplate)
+      : null
+  );
 
   useEffect(() => {
     if (!isFormOpen) {
       setPickedTemplate(null);
+      return;
     }
-  }, [isFormOpen]);
+    if (!editingEntry && !isPromotingFromTotp && newEntryCategory && isBuiltinTemplate(newEntryCategory)) {
+      setPickedTemplate(newEntryCategory as BuiltinTemplate);
+    }
+  }, [isFormOpen, editingEntry, isPromotingFromTotp, newEntryCategory]);
 
   const showMobileTemplatePicker =
     isFormOpen && !editingEntry && !isPromotingFromTotp && pickedTemplate === null;
@@ -399,7 +407,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                     )}
                     {isTrashView && headers.length > 0 && (
                       <div className="px-3 py-2 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 flex items-center justify-between gap-2 min-w-0">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 truncate min-w-0">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 truncate min-w-0">
                           {t("trash.itemsCount", { count: headers.length })}
                         </span>
                         <button

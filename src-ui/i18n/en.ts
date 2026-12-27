@@ -15,6 +15,7 @@ export const en = {
 
   // Setup & Lock screens
   "setup.title": "Create Master Password",
+  "setup.subtitle": "Encrypted locally with zero-knowledge security. Memorize it carefully — it cannot be recovered if forgotten.",
   "setup.createLabel": "Create Master Password",
   "setup.createPlaceholder": "At least 8 characters",
   "setup.confirmLabel": "Confirm Master Password",
@@ -478,7 +479,7 @@ export const en = {
   "health.badgeStale": "Old ({days}d)",
   "health.badgeMissing2fa": "No 2FA",
   "health.badgeBreached": "Exposed ({count}x)",
-  "health.openCard": "Fix Card",
+  "health.openCard": "Review Item",
   "health.allClearTitle": "Everything Looks Healthy",
   "health.allClearSubtitle": "No weak, reused, stale, or unprotected logins detected in your vault.",
   "health.noFilterIssues": "No issues found in this category.",

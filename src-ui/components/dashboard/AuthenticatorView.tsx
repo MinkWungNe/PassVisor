@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Check,
+  Copy,
   Edit3,
   MoreVertical,
   Plus,
@@ -349,26 +350,28 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
     <div className="flex-1 flex flex-col bg-zinc-50/50 dark:bg-zinc-950/60 overflow-hidden select-none">
       {/* Desktop Header */}
       {!isMobile && (
-        <header className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <h2 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
-              {t("auth2fa.title")}
-            </h2>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-              {items.length} {t("nav.authenticatorShort")}
-            </p>
-          </div>
+        <header className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center">
+          <div className="max-w-4xl w-full mx-auto flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <h1 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
+                {t("auth2fa.title")}
+              </h1>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+                {t("list.itemsCount", { count: items.length })}
+              </p>
+            </div>
 
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            onClick={() => handleOpenAdd()}
-            className="shrink-0"
-          >
-            <Plus size={14} />
-            <span>{t("auth2fa.addBtn")}</span>
-          </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => handleOpenAdd()}
+              className="shrink-0"
+            >
+              <Plus size={14} />
+              <span>{t("auth2fa.addBtn")}</span>
+            </Button>
+          </div>
         </header>
       )}
 
@@ -380,7 +383,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
             : "px-6 pt-3 pb-2.5 border-b border-zinc-200/70 dark:border-zinc-800/70 shrink-0 bg-zinc-100/70 dark:bg-zinc-950/60"
         }
       >
-        <div className={isMobile ? "" : "max-w-5xl mx-auto"}>
+        <div className={isMobile ? "" : "max-w-4xl mx-auto"}>
           <SearchBar
             value={searchQuery}
             onChange={setSearchQuery}
@@ -403,7 +406,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
           }}
           className={`h-full overflow-y-auto px-4 sm:px-6 py-4 ${isMobile ? "pb-24" : ""}`}
         >
-          <div ref={innerRef} className="max-w-5xl mx-auto">
+          <div ref={innerRef} className="max-w-4xl mx-auto">
             {isLoading ? null : filteredItems.length === 0 ? (
               <div className="py-14 flex flex-col items-center justify-center text-center gap-3">
                 <div className="w-12 h-12 rounded-2xl bg-zinc-200/70 dark:bg-zinc-900 border border-zinc-300/70 dark:border-zinc-800 flex items-center justify-center text-zinc-500">
@@ -447,31 +450,27 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
                   return (
                     <div
                       key={`${item.entry_id}:${item.field_id}`}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={t("auth2fa.copyAria", { title: item.entry_title })}
-                      onClick={() => {
-                        if (!item.is_invalid && item.code) {
-                          onCopy(item.code, copyKey, true);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if ((e.key === "Enter" || e.key === " ") && !item.is_invalid && item.code) {
-                          e.preventDefault();
-                          onCopy(item.code, copyKey, true);
-                        }
-                      }}
                       className={`relative group spotlight-card p-4 rounded-2xl border bg-white dark:bg-zinc-900 flex flex-col gap-3 shadow-xs transition-all text-left ${
                         item.is_invalid
                           ? "border-rose-300/80 dark:border-rose-900/50 cursor-default"
                           : isCopied
-                          ? "border-emerald-500/60 bg-emerald-50/40 dark:bg-emerald-950/20 cursor-pointer"
+                          ? "border-zinc-400 dark:border-zinc-600 cursor-pointer"
                           : "border-zinc-200/90 dark:border-zinc-800/90 hover:border-zinc-400 dark:hover:border-zinc-700 active:scale-[0.99] cursor-pointer"
                       }`}
                     >
                       <SpotlightBorder radius={16} />
+                      {!item.is_invalid && item.code && (
+                        <button
+                          type="button"
+                          aria-label={t("auth2fa.copyAria", { title: item.entry_title })}
+                          onClick={() => {
+                            if (item.code) onCopy(item.code, copyKey, true);
+                          }}
+                          className="absolute inset-0 z-0 rounded-2xl cursor-pointer"
+                        />
+                      )}
                       {/* Top Row: <Service>: <Account> (~90% width) + single Overflow Action */}
-                      <div className="flex items-start justify-between gap-2">
+                      <div className="relative z-10 flex items-start justify-between gap-2 pointer-events-none">
                         <p className="text-sm leading-snug line-clamp-2 break-words min-w-0 flex-1 pt-0.5">
                           {item.is_standalone && item.is_favorite && (
                             <Star
@@ -490,17 +489,14 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
                           )}
                         </p>
 
-                        <div
-                          className="shrink-0 -mr-1 -mt-0.5"
-                          onClick={(e) => e.stopPropagation()}
-                        >
+                        <div className="shrink-0 -mr-1.5 -mt-1 pointer-events-auto">
                           {!item.is_standalone ? (
                             <Tooltip content={t("auth2fa.openCard")} placement="top">
                               <button
                                 type="button"
                                 aria-label={t("auth2fa.openCard")}
                                 onClick={() => onOpenLinkedEntry(item.entry_id)}
-                                className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                                className="w-11 h-11 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                               >
                                 <ArrowUpRight size={15} />
                               </button>
@@ -525,7 +521,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
                                   const right = Math.max(8, window.innerWidth - rect.right);
                                   setOpenMenu({ item, top, right, openUpward });
                                 }}
-                                className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                                className="w-11 h-11 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                               >
                                 <MoreVertical size={16} />
                               </button>
@@ -536,7 +532,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
 
                       {/* Bottom Row: Live Code + Ring + Copy Indicator */}
                       {item.is_invalid ? (
-                        <div className="flex items-center justify-between text-xs text-rose-600 dark:text-rose-400 pt-1">
+                        <div className="relative z-10 flex items-center justify-between text-xs text-rose-600 dark:text-rose-400 pt-1">
                           <span className="flex items-center gap-1.5 font-medium">
                             <AlertTriangle size={14} />
                             {t("auth2fa.invalidShort")}
@@ -544,10 +540,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
                           {!item.is_standalone && (
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenLinkedEntry(item.entry_id);
-                              }}
+                              onClick={() => onOpenLinkedEntry(item.entry_id)}
                               className="underline font-semibold cursor-pointer"
                             >
                               {t("auth2fa.openCard")}
@@ -555,7 +548,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
                           )}
                         </div>
                       ) : (
-                        <div className="flex items-center justify-between gap-3 pt-1">
+                        <div className="relative z-10 flex items-center justify-between gap-3 pt-1 pointer-events-none">
                           <div className="flex items-center gap-3">
                             <TotpCountdownRing
                               remaining={item.remaining_seconds}
@@ -573,11 +566,17 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
                             </span>
                           </div>
 
-                          {isCopied && (
+                          {isCopied ? (
                             <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 animate-fade-in">
                               <Check size={13} />
                               {t("detail.copied")}
                             </span>
+                          ) : (
+                            <Copy
+                              size={14}
+                              aria-hidden="true"
+                              className="text-zinc-400 dark:text-zinc-500 group-hover:text-zinc-700 dark:group-hover:text-zinc-300 transition-colors shrink-0"
+                            />
                           )}
                         </div>
                       )}
