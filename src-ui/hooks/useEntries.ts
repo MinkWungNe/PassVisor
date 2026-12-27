@@ -76,24 +76,48 @@ export interface EntriesHookState {
   clearCache: () => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. sortHeaders
+// - Returns a sorted copy of entry headers according to the selected sort mode.
+//
+// Args:
+//   - list: Array of vault entry headers to sort.
+//   - sortBy: Sort order mode (defaults to "favorites_first").
+//
+// Return:
+//   - VaultEntryHeader[]: Newly sorted array of entry headers.
+// ----------------------------------------------------------------------------
 function sortHeaders(list: VaultEntryHeader[], sortBy: EntrySortBy = "favorites_first"): VaultEntryHeader[] {
   return [...list].sort((a, b) => {
-    if (sortBy === "title_asc") {
-      return a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+    switch (sortBy) {
+      case "title_asc":
+        return a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+
+      case "title_desc":
+        return b.title.localeCompare(a.title, undefined, { sensitivity: "base" });
+
+      case "updated_desc":
+        return b.updated_at - a.updated_at;
+
+      case "favorites_first":
+        if (a.is_favorite !== b.is_favorite) {
+          return a.is_favorite ? -1 : 1;
+        }
+        return b.updated_at - a.updated_at;
     }
-    if (sortBy === "title_desc") {
-      return b.title.localeCompare(a.title, undefined, { sensitivity: "base" });
-    }
-    if (sortBy === "updated_desc") {
-      return b.updated_at - a.updated_at;
-    }
-    if (a.is_favorite !== b.is_favorite) {
-      return a.is_favorite ? -1 : 1;
-    }
-    return b.updated_at - a.updated_at;
   });
 }
 
+// ----------------------------------------------------------------------------
+// 2. useEntries
+// - Manages vault entries, categories, trash, deep search, and CRUD operations.
+//
+// Args:
+//   - isUnlocked: Whether the vault is currently unlocked and readable.
+//
+// Return:
+//   - EntriesHookState: Filtered headers, counts, selection state, and actions.
+// ----------------------------------------------------------------------------
 export function useEntries(isUnlocked: boolean): EntriesHookState {
   const [allHeaders, setAllHeaders] = useState<VaultEntryHeader[]>([]);
   const [trashedHeaders, setTrashedHeaders] = useState<VaultEntryHeader[]>([]);
@@ -112,6 +136,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
   const searchRequestIdRef = useRef(0);
   const detailRequestIdRef = useRef(0);
 
+  // --------------------------------------------------------------------------
+  // Handler: clearCache
+  // - Resets all in-memory entry state and invalidates in-flight requests.
+  // --------------------------------------------------------------------------
   const clearCache = useCallback(() => {
     headersRequestIdRef.current += 1;
     searchRequestIdRef.current += 1;
@@ -127,6 +155,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     setError(null);
   }, []);
 
+  // --------------------------------------------------------------------------
+  // Handler: reloadHeaders
+  // - Fetches entry headers, custom categories, and trash list from backend.
+  // --------------------------------------------------------------------------
   const reloadHeaders = useCallback(async () => {
     if (!isUnlocked) {
       clearCache();
@@ -162,6 +194,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     void reloadHeaders();
   }, [reloadHeaders]);
 
+  // --------------------------------------------------------------------------
+  // Handler: setSelectedCategory
+  // - Switches active category filter and clears mismatched trash selection.
+  // --------------------------------------------------------------------------
   const setSelectedCategory = useCallback(
     (nextCategory: string) => {
       const wasTrash = selectedCategory === "trash";
@@ -325,6 +361,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     return sortHeaders(filtered, sortBy);
   }, [vaultHeaders, trashedHeaders, searchMatches, selectedCategory, sortBy, searchQuery]);
 
+  // --------------------------------------------------------------------------
+  // Handler: selectEntryById
+  // - Selects an entry and decrypts its full payload from the backend.
+  // --------------------------------------------------------------------------
   const selectEntryById = useCallback(async (id: string | null) => {
     const requestId = ++detailRequestIdRef.current;
     setSelectedId(id);
@@ -346,6 +386,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     }
   }, []);
 
+  // --------------------------------------------------------------------------
+  // Handler: saveEntry
+  // - Creates or updates an entry, then reloads headers and reselects it.
+  // --------------------------------------------------------------------------
   const saveEntry = useCallback(
     async (entry: VaultEntry, isNew: boolean): Promise<boolean> => {
       try {
@@ -366,6 +410,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     [reloadHeaders, selectEntryById]
   );
 
+  // --------------------------------------------------------------------------
+  // Handler: duplicateVaultEntry
+  // - Duplicates an existing entry on the backend and selects the copy.
+  // --------------------------------------------------------------------------
   const duplicateVaultEntry = useCallback(
     async (id: string): Promise<VaultEntry | null> => {
       try {
@@ -382,6 +430,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     [reloadHeaders, selectEntryById]
   );
 
+  // --------------------------------------------------------------------------
+  // Handler: bulkMoveEntriesCategory
+  // - Moves multiple entries into a target category and refreshes state.
+  // --------------------------------------------------------------------------
   const bulkMoveEntriesCategory = useCallback(
     async (ids: string[], category: string): Promise<number> => {
       try {
@@ -402,6 +454,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     [selectedId, selectEntryById, reloadHeaders]
   );
 
+  // --------------------------------------------------------------------------
+  // Handler: bulkRemoveEntries
+  // - Soft-deletes multiple entries into trash and clears affected selection.
+  // --------------------------------------------------------------------------
   const bulkRemoveEntries = useCallback(
     async (ids: string[]): Promise<number> => {
       try {
@@ -424,6 +480,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     [selectedId, reloadHeaders]
   );
 
+  // --------------------------------------------------------------------------
+  // Handler: bulkRestoreTrashedEntries
+  // - Restores multiple trashed entries back to the active vault.
+  // --------------------------------------------------------------------------
   const bulkRestoreTrashedEntries = useCallback(
     async (ids: string[]): Promise<number> => {
       try {
@@ -446,6 +506,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     [selectedId, reloadHeaders]
   );
 
+  // --------------------------------------------------------------------------
+  // Handler: removeEntry
+  // - Soft-deletes a single entry into trash and reloads vault headers.
+  // --------------------------------------------------------------------------
   const removeEntry = useCallback(
     async (id: string): Promise<boolean> => {
       try {
@@ -468,6 +532,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     [selectedId, reloadHeaders]
   );
 
+  // --------------------------------------------------------------------------
+  // Handler: restoreTrashedEntry
+  // - Restores a single trashed entry back to the active vault.
+  // --------------------------------------------------------------------------
   const restoreTrashedEntry = useCallback(
     async (id: string): Promise<boolean> => {
       try {
@@ -490,6 +558,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     [selectedId, reloadHeaders]
   );
 
+  // --------------------------------------------------------------------------
+  // Handler: purgeTrashedEntry
+  // - Permanently deletes a single trashed entry from the database.
+  // --------------------------------------------------------------------------
   const purgeTrashedEntry = useCallback(
     async (id: string): Promise<boolean> => {
       try {
@@ -512,6 +584,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     [selectedId, reloadHeaders]
   );
 
+  // --------------------------------------------------------------------------
+  // Handler: emptyAllTrash
+  // - Permanently purges all trashed entries and clears trash selection.
+  // --------------------------------------------------------------------------
   const emptyAllTrash = useCallback(async (): Promise<number> => {
     try {
       const count = await emptyTrash();
@@ -529,6 +605,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     }
   }, [isSelectedEntryTrashed, reloadHeaders]);
 
+  // --------------------------------------------------------------------------
+  // Handler: toggleEntryFavorite
+  // - Toggles an entry's favorite flag and updates local header caches.
+  // --------------------------------------------------------------------------
   const toggleEntryFavorite = useCallback(async (id: string) => {
     try {
       const newFav = await toggleFavorite(id);
@@ -557,6 +637,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     }
   }, []);
 
+  // --------------------------------------------------------------------------
+  // Handler: addCategory
+  // - Creates a new custom category and reloads vault metadata.
+  // --------------------------------------------------------------------------
   const addCategory = useCallback(
     async (name: string): Promise<CustomCategory> => {
       const created = await createCategory(name);
@@ -566,6 +650,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     [reloadHeaders]
   );
 
+  // --------------------------------------------------------------------------
+  // Handler: removeCategory
+  // - Deletes a custom category, cleans up its label style, and reloads state.
+  // --------------------------------------------------------------------------
   const removeCategory = useCallback(
     async (id: string): Promise<boolean> => {
       try {
@@ -603,6 +691,10 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     [customCategories, selectedCategory, selectedEntry?.category, reloadHeaders]
   );
 
+  // --------------------------------------------------------------------------
+  // Handler: renameCustomCategory
+  // - Renames a custom category and updates active filter and selected entry.
+  // --------------------------------------------------------------------------
   const renameCustomCategory = useCallback(
     async (id: string, name: string): Promise<boolean> => {
       try {

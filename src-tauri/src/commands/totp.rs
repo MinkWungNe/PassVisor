@@ -14,7 +14,17 @@ use crate::db::{self, TotpItemSummary};
 use super::error::CommandError;
 use super::state::AppState;
 
-/// Parses and validates an `otpauth://totp/...` URI or raw Base32 secret string.
+// ----------------------------------------------------------------------------
+// 1. exec_parse_totp_uri
+// - Parses and validates an `otpauth://totp/...` URI or raw Base32 secret string.
+//
+// Args:
+//   - state: Shared application state requiring an active unlocked session.
+//   - input: Zeroized otpauth URI or Base32 secret string.
+//
+// Return:
+//   - Result<ParsedTotpUri, CommandError>: Normalized TOTP parameters and metadata.
+// ----------------------------------------------------------------------------
 pub async fn exec_parse_totp_uri(
     state: &AppState,
     input: Zeroizing<String>,
@@ -31,6 +41,7 @@ pub async fn exec_parse_totp_uri(
     })
 }
 
+/// Tauri IPC wrapper parsing a TOTP URI or Base32 secret.
 #[tauri::command]
 pub async fn parse_totp_uri(
     state: State<'_, AppState>,
@@ -39,7 +50,17 @@ pub async fn parse_totp_uri(
     exec_parse_totp_uri(&state, Zeroizing::new(input)).await
 }
 
-/// Generates a live RFC 6238 code and remaining window seconds for an unlocked vault.
+// ----------------------------------------------------------------------------
+// 2. exec_generate_totp_code
+// - Generates a live RFC 6238 TOTP code and remaining window seconds.
+//
+// Args:
+//   - state: Shared application state requiring an active unlocked session.
+//   - input: Zeroized otpauth URI or Base32 secret string.
+//
+// Return:
+//   - Result<TotpCodeResult, CommandError>: Live OTP code and remaining period seconds.
+// ----------------------------------------------------------------------------
 pub async fn exec_generate_totp_code(
     state: &AppState,
     input: Zeroizing<String>,
@@ -49,6 +70,7 @@ pub async fn exec_generate_totp_code(
     Ok(crypto::generate_totp_now(&cfg)?)
 }
 
+/// Tauri IPC wrapper generating a live TOTP code.
 #[tauri::command]
 pub async fn generate_totp_code(
     state: State<'_, AppState>,
@@ -57,7 +79,16 @@ pub async fn generate_totp_code(
     exec_generate_totp_code(&state, Zeroizing::new(input)).await
 }
 
-/// Lists all TOTP authenticator items (standalone and card-linked) with live OTP codes.
+// ----------------------------------------------------------------------------
+// 3. exec_list_totp_codes
+// - Lists all standalone and card-linked TOTP authenticator items with live codes.
+//
+// Args:
+//   - state: Shared application state holding the SQLite connection and session.
+//
+// Return:
+//   - Result<Vec<TotpItemSummary>, CommandError>: Live TOTP summaries for the authenticator hub.
+// ----------------------------------------------------------------------------
 pub async fn exec_list_totp_codes(state: &AppState) -> Result<Vec<TotpItemSummary>, CommandError> {
     let key = state.get_active_session_key()?;
     let db = Arc::clone(&state.db);
@@ -69,12 +100,24 @@ pub async fn exec_list_totp_codes(state: &AppState) -> Result<Vec<TotpItemSummar
     .map_err(|e| CommandError::InternalError(e.to_string()))?
 }
 
+/// Tauri IPC wrapper listing all vault TOTP items with live codes.
 #[tauri::command]
 pub async fn list_totp_codes(state: State<'_, AppState>) -> Result<Vec<TotpItemSummary>, CommandError> {
     exec_list_totp_codes(&state).await
 }
 
-/// Atomically moves a standalone 2FA entry into an existing vault card.
+// ----------------------------------------------------------------------------
+// 4. exec_link_totp_to_entry
+// - Atomically merges a standalone TOTP entry into an existing vault card.
+//
+// Args:
+//   - state: Shared application state holding the SQLite connection and session.
+//   - standalone_id: UUID of the standalone TOTP entry to merge.
+//   - target_entry_id: UUID of the destination vault card.
+//
+// Return:
+//   - Result<(), CommandError>: Ok once the TOTP field is linked and the standalone removed.
+// ----------------------------------------------------------------------------
 pub async fn exec_link_totp_to_entry(
     state: &AppState,
     standalone_id: String,
@@ -95,6 +138,7 @@ pub async fn exec_link_totp_to_entry(
     .map_err(|e| CommandError::InternalError(e.to_string()))?
 }
 
+/// Tauri IPC wrapper linking a standalone TOTP entry to an existing vault card.
 #[tauri::command]
 pub async fn link_totp_to_entry(
     state: State<'_, AppState>,
@@ -104,6 +148,7 @@ pub async fn link_totp_to_entry(
     exec_link_totp_to_entry(&state, standalone_id, target_entry_id).await
 }
 
+/// Result payload returned from the native Android QR code scanner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QrScanResponse {
     pub status: String,
@@ -111,6 +156,17 @@ pub struct QrScanResponse {
     pub error_message: Option<String>,
 }
 
+// ----------------------------------------------------------------------------
+// 5. call_android_qr_scanner
+// - Invokes the native Android QrScannerManager over JNI and decodes the scan result.
+//
+// Args:
+//   - title: Optional scanner screen title string.
+//   - hint: Optional instructional hint displayed in the scanner UI.
+//
+// Return:
+//   - QrScanResponse: Status, scanned QR content (if any), and optional error message.
+// ----------------------------------------------------------------------------
 #[cfg(target_os = "android")]
 fn call_android_qr_scanner(title: Option<String>, hint: Option<String>) -> QrScanResponse {
     use jni::objects::{JObject, JValue};
@@ -158,6 +214,18 @@ fn call_android_qr_scanner(title: Option<String>, hint: Option<String>) -> QrSca
     })
 }
 
+// ----------------------------------------------------------------------------
+// 6. scan_android_qr_code
+// - Launches the native QR scanner on Android or returns UNAVAILABLE on desktop.
+//
+// Args:
+//   - title: Optional scanner overlay title.
+//   - hint: Optional scanner helper text.
+//
+// Return:
+//   - Result<QrScanResponse, CommandError>: QR scan status and decoded payload.
+// ----------------------------------------------------------------------------
+/// Tauri IPC command invoking the native Android QR code scanner.
 #[tauri::command]
 pub async fn scan_android_qr_code(
     title: Option<String>,

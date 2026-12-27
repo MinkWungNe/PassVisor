@@ -27,6 +27,21 @@ export interface VaultFabSpeedDialProps {
   onSelectCategory: (category: string) => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. VaultFabSpeedDial
+// - Portaled speed-dial FAB for creating vault entries by built-in or custom type.
+//
+// Args:
+//   - customCategories: User-defined custom categories shown inline or in sheet.
+//   - isOpen: Controls expanded speed-dial menu visibility.
+//   - onOpenChange: Callback toggling the speed-dial open state.
+//   - isSheetOpen: Controls overflow custom category picker modal visibility.
+//   - onSheetOpenChange: Callback toggling the overflow category modal.
+//   - onSelectCategory: Callback invoked when a category is chosen for creation.
+//
+// Return:
+//   - JSX.Element: Portaled speed-dial FAB overlay and overflow category modal.
+// ----------------------------------------------------------------------------
 export const VaultFabSpeedDial: React.FC<VaultFabSpeedDialProps> = ({
   customCategories,
   isOpen,
@@ -61,6 +76,10 @@ export const VaultFabSpeedDial: React.FC<VaultFabSpeedDialProps> = ({
     return customCategories.filter((c) => c.name.toLowerCase().includes(q));
   }, [customCategories, catQuery]);
 
+  // --------------------------------------------------------------------------
+  // Handler: handlePickCategory
+  // - Closes speed-dial/sheet overlays, resets search, and triggers item creation.
+  // --------------------------------------------------------------------------
   const handlePickCategory = (category: string) => {
     onOpenChange(false);
     onSheetOpenChange(false);

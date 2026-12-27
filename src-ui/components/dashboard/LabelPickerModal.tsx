@@ -20,6 +20,20 @@ export interface LabelPickerModalProps {
   onToggleLabel: (labelName: string) => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. LabelPickerModal
+// - Searchable multi-select checklist modal for assigning custom labels to an entry.
+//
+// Args:
+//   - isOpen: Controls modal visibility and resets search query on close.
+//   - onClose: Callback invoked when closing the modal.
+//   - availableLabels: Complete list of custom label categories.
+//   - selectedLabels: Currently assigned label names.
+//   - onToggleLabel: Toggles assignment of a single label by name.
+//
+// Return:
+//   - React.ReactElement: Rendered label checklist modal dialog.
+// ----------------------------------------------------------------------------
 export const LabelPickerModal: React.FC<LabelPickerModalProps> = ({
   isOpen,
   onClose,

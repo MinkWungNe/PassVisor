@@ -5,7 +5,16 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Returns the current UTC Unix timestamp in seconds.
+// ----------------------------------------------------------------------------
+// 1. unix_now_secs
+// - Returns the current UTC Unix timestamp in whole seconds.
+//
+// Args:
+//   - None
+//
+// Return:
+//   - i64: Seconds elapsed since the Unix epoch.
+// ----------------------------------------------------------------------------
 pub(crate) fn unix_now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -13,7 +22,16 @@ pub(crate) fn unix_now_secs() -> i64 {
         .as_secs() as i64
 }
 
-/// Returns the current UTC Unix timestamp in milliseconds.
+// ----------------------------------------------------------------------------
+// 2. unix_now_millis
+// - Returns the current UTC Unix timestamp in milliseconds.
+//
+// Args:
+//   - None
+//
+// Return:
+//   - u128: Milliseconds elapsed since the Unix epoch.
+// ----------------------------------------------------------------------------
 pub(crate) fn unix_now_millis() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -21,7 +39,16 @@ pub(crate) fn unix_now_millis() -> u128 {
         .as_millis()
 }
 
-/// Generates a random RFC 4122 UUID v4 string using the OS CSPRNG.
+// ----------------------------------------------------------------------------
+// 3. uuid_v4
+// - Generates a random RFC 4122 UUID v4 string using the OS CSPRNG.
+//
+// Args:
+//   - None
+//
+// Return:
+//   - String: Lowercase hyphenated UUID v4 string.
+// ----------------------------------------------------------------------------
 pub(crate) fn uuid_v4() -> String {
     let mut bytes: [u8; 16] = rand::random();
     bytes[6] = (bytes[6] & 0x0f) | 0x40;

@@ -21,6 +21,18 @@ export interface LabelStyleControlsProps {
   disabled?: boolean;
 }
 
+// ----------------------------------------------------------------------------
+// 1. LabelStyleControls
+// - Renders color swatch and outline/filled icon style controls for custom labels.
+//
+// Args:
+//   - style: Current label color and icon style configuration.
+//   - onChange: Callback invoked with the updated LabelStyle.
+//   - disabled: Disables all style buttons while saving.
+//
+// Return:
+//   - React.ReactElement: Rendered label color and icon style picker controls.
+// ----------------------------------------------------------------------------
 export const LabelStyleControls: React.FC<LabelStyleControlsProps> = ({
   style,
   onChange,

@@ -25,7 +25,17 @@ const RESERVED_CATEGORIES: &[&str] = &[
     "trash",
 ];
 
-/// Sanitizes and enforces whitelist + reserved-name checks for custom categories.
+// ----------------------------------------------------------------------------
+// 1. validate_category_name
+// - Sanitizes a raw category name and enforces length, character whitelist,
+//   and built-in reserved-name checks.
+//
+// Args:
+//   - raw: User-supplied category name string.
+//
+// Return:
+//   - Result<(String, String), DbError>: Sanitized display name and lowercased key.
+// ----------------------------------------------------------------------------
 pub fn validate_category_name(raw: &str) -> Result<(String, String), DbError> {
     if raw.chars().any(|c| c.is_control() || (c.is_whitespace() && c != ' ')) {
         return Err(DbError::InvalidCategoryName(
@@ -68,7 +78,16 @@ pub fn validate_category_name(raw: &str) -> Result<(String, String), DbError> {
     Ok((clean, normalized))
 }
 
-/// Lists all active user-defined categories ordered alphabetically.
+// ----------------------------------------------------------------------------
+// 2. list_categories
+// - Lists all active user-defined categories ordered alphabetically.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<Vec<CustomCategory>, DbError>: Active custom categories list.
+// ----------------------------------------------------------------------------
 pub fn list_categories(conn: &Connection) -> Result<Vec<CustomCategory>, DbError> {
     let mut stmt = conn.prepare(
         "SELECT id, name, created_at, updated_at
@@ -110,7 +129,18 @@ fn ensure_category_name_unique(
     Ok(())
 }
 
-/// Validates, deduplicates (Unicode case-insensitive among active categories), and inserts a custom category.
+// ----------------------------------------------------------------------------
+// 3. create_category
+// - Validates, deduplicates (Unicode case-insensitive among active categories),
+//   and inserts a new custom category row.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - raw_name: Raw category display name to create.
+//
+// Return:
+//   - Result<CustomCategory, DbError>: Newly created custom category record.
+// ----------------------------------------------------------------------------
 pub fn create_category(conn: &Connection, raw_name: &str) -> Result<CustomCategory, DbError> {
     let (name, normalized) = validate_category_name(raw_name)?;
     ensure_category_name_unique(conn, &name, &normalized, None)?;
@@ -132,7 +162,18 @@ pub fn create_category(conn: &Connection, raw_name: &str) -> Result<CustomCatego
     })
 }
 
-/// Soft-deletes a custom category (creating a sync tombstone) and reassigns active entries to 'note' atomically.
+// ----------------------------------------------------------------------------
+// 4. delete_category
+// - Soft-deletes a custom category (creating a sync tombstone) and atomically
+//   reassigns referencing active entries to 'note'.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - id: Unique identifier of the category to delete.
+//
+// Return:
+//   - Result<bool, DbError>: True if an active category was deleted, else false.
+// ----------------------------------------------------------------------------
 pub fn delete_category(conn: &Connection, id: &str) -> Result<bool, DbError> {
     let name_opt: Option<String> = conn
         .query_row(
@@ -167,7 +208,19 @@ pub fn delete_category(conn: &Connection, id: &str) -> Result<bool, DbError> {
     Ok(true)
 }
 
-/// Atomically renames an active custom category and updates all referencing active entries.
+// ----------------------------------------------------------------------------
+// 5. rename_category
+// - Atomically renames an active custom category and updates all referencing
+//   active entries in a single transaction.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - id: Unique identifier of the category to rename.
+//   - raw_new_name: Proposed new category display name.
+//
+// Return:
+//   - Result<CustomCategory, DbError>: Updated custom category record.
+// ----------------------------------------------------------------------------
 pub fn rename_category(
     conn: &Connection,
     id: &str,

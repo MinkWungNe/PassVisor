@@ -10,6 +10,17 @@ interface GoogleDriveIconProps {
   className?: string;
 }
 
+// ----------------------------------------------------------------------------
+// 1. GoogleDriveIcon
+// - Renders the multi-color Google Drive SVG emblem scaled to the given width.
+//
+// Args:
+//   - size: Target icon width in pixels (defaults to 18).
+//   - className: Optional additional CSS classes.
+//
+// Return:
+//   - JSX.Element: Rendered Google Drive SVG icon.
+// ----------------------------------------------------------------------------
 export const GoogleDriveIcon: React.FC<GoogleDriveIconProps> = ({
   size = 18,
   className = "",

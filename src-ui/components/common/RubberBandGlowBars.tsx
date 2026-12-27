@@ -17,6 +17,21 @@ export interface RubberBandGlowBarsProps {
   zIndexClass?: string;
 }
 
+// ----------------------------------------------------------------------------
+// 1. RubberBandGlowBars
+// - Renders start/end edge tension glow bars for overscroll boundary feedback.
+//
+// Args:
+//   - axis: Scroll axis orientation ("x" for horizontal, "y" for vertical).
+//   - startRef: Ref attached to the leading-edge glow element.
+//   - endRef: Ref attached to the trailing-edge glow element.
+//   - startTestId: Optional data-testid for the start glow bar.
+//   - endTestId: Optional data-testid for the end glow bar.
+//   - zIndexClass: Optional Tailwind z-index utility (defaults to "z-30").
+//
+// Return:
+//   - JSX.Element: Fragment containing start and end edge glow bar overlays.
+// ----------------------------------------------------------------------------
 export const RubberBandGlowBars: React.FC<RubberBandGlowBarsProps> = ({
   axis,
   startRef,

@@ -20,6 +20,19 @@ export interface LabelIconProps {
   className?: string;
 }
 
+// ----------------------------------------------------------------------------
+// 1. LabelIcon
+// - Renders a Tag icon styled with a label's resolved color and fill variant.
+//
+// Args:
+//   - labelName: Label name used to look up persisted style when no override is set.
+//   - styleOverride: Optional explicit LabelStyle bypassing stored lookup.
+//   - size: Icon size in pixels (defaults to 14).
+//   - className: Optional additional CSS classes.
+//
+// Return:
+//   - JSX.Element: Styled Tag icon reflecting live label style updates.
+// ----------------------------------------------------------------------------
 export const LabelIcon: React.FC<LabelIconProps> = ({
   labelName,
   styleOverride,

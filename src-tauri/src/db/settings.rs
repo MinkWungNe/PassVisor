@@ -12,7 +12,17 @@ const SETTING_AUTO_LOCK_TIMEOUT: &str = "auto_lock_timeout_secs";
 const SETTING_LOCAL_DEVICE_ID: &str = "local_device_id";
 const SETTING_MINIMIZE_TO_TRAY: &str = "minimize_to_tray";
 
-/// Reads a raw string value from `app_settings`.
+// ----------------------------------------------------------------------------
+// 1. get_setting
+// - Reads a raw string value from the `app_settings` table by key.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - key: Setting key identifier.
+//
+// Return:
+//   - Result<Option<String>, DbError>: Stored value if present, or None.
+// ----------------------------------------------------------------------------
 pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>, DbError> {
     Ok(conn
         .query_row(
@@ -23,7 +33,18 @@ pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>, DbErr
         .optional()?)
 }
 
-/// Inserts or updates a raw string value in `app_settings`.
+// ----------------------------------------------------------------------------
+// 2. set_setting
+// - Inserts or updates a raw string value in the `app_settings` table.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - key: Setting key identifier.
+//   - value: Raw string value to persist.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on successful upsert.
+// ----------------------------------------------------------------------------
 pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<(), DbError> {
     conn.execute(
         "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
@@ -33,7 +54,18 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<(), DbEr
     Ok(())
 }
 
-/// Reads saved auto-lock timeout from app_settings, falling back to default_secs.
+// ----------------------------------------------------------------------------
+// 3. get_auto_lock_timeout_secs
+// - Reads the validated auto-lock timeout from `app_settings`, falling back
+//   to `default_secs` when absent or outside the allowed list.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - default_secs: Fallback timeout in seconds.
+//
+// Return:
+//   - Result<u64, DbError>: Validated auto-lock timeout in seconds.
+// ----------------------------------------------------------------------------
 pub fn get_auto_lock_timeout_secs(conn: &Connection, default_secs: u64) -> Result<u64, DbError> {
     if let Some(raw) = get_setting(conn, SETTING_AUTO_LOCK_TIMEOUT)? {
         if let Ok(secs) = raw.parse::<u64>() {
@@ -45,12 +77,32 @@ pub fn get_auto_lock_timeout_secs(conn: &Connection, default_secs: u64) -> Resul
     Ok(default_secs)
 }
 
-/// Persists user-configured auto-lock timeout into app_settings.
+// ----------------------------------------------------------------------------
+// 4. set_auto_lock_timeout_secs
+// - Persists the user-configured auto-lock timeout into `app_settings`.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - secs: Auto-lock timeout duration in seconds.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on success.
+// ----------------------------------------------------------------------------
 pub fn set_auto_lock_timeout_secs(conn: &Connection, secs: u64) -> Result<(), DbError> {
     set_setting(conn, SETTING_AUTO_LOCK_TIMEOUT, &secs.to_string())
 }
 
-/// Retrieves the persistent non-PII local device UUID, generating and storing one if absent.
+// ----------------------------------------------------------------------------
+// 5. get_or_create_local_device_id
+// - Retrieves the persistent non-PII local device UUID, generating and saving
+//   a new UUID v4 if none exists.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<String, DbError>: Persistent local device identifier.
+// ----------------------------------------------------------------------------
 pub fn get_or_create_local_device_id(conn: &Connection) -> Result<String, DbError> {
     if let Some(id) = get_setting(conn, SETTING_LOCAL_DEVICE_ID)? {
         if !id.trim().is_empty() {
@@ -63,7 +115,16 @@ pub fn get_or_create_local_device_id(conn: &Connection) -> Result<String, DbErro
     Ok(device_id)
 }
 
-/// Reads whether closing the desktop window minimizes PassVisor to the system tray.
+// ----------------------------------------------------------------------------
+// 6. get_minimize_to_tray
+// - Reads whether closing the desktop window minimizes PassVisor to the tray.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<bool, DbError>: True if minimize-to-tray is enabled.
+// ----------------------------------------------------------------------------
 pub fn get_minimize_to_tray(conn: &Connection) -> Result<bool, DbError> {
     Ok(matches!(
         get_setting(conn, SETTING_MINIMIZE_TO_TRAY)?.as_deref(),
@@ -71,7 +132,17 @@ pub fn get_minimize_to_tray(conn: &Connection) -> Result<bool, DbError> {
     ))
 }
 
-/// Persists the desktop minimize-to-tray preference into app_settings.
+// ----------------------------------------------------------------------------
+// 7. set_minimize_to_tray
+// - Persists the desktop minimize-to-tray preference into `app_settings`.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - enabled: Whether closing the window should minimize to the system tray.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on success.
+// ----------------------------------------------------------------------------
 pub fn set_minimize_to_tray(conn: &Connection, enabled: bool) -> Result<(), DbError> {
     set_setting(conn, SETTING_MINIMIZE_TO_TRAY, if enabled { "1" } else { "0" })
 }

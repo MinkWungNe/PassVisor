@@ -14,6 +14,17 @@ use crate::db::{self, AttachmentMeta, MAX_ATTACHMENT_BYTES};
 use super::error::CommandError;
 use super::state::AppState;
 
+// ----------------------------------------------------------------------------
+// 1. read_attachment_path
+// - Reads an attachment from a file path or content/file URI within size limits.
+//
+// Args:
+//   - app: Tauri application handle used for URI-based filesystem access.
+//   - file_path: Local filesystem path or `content://` / `file://` URI.
+//
+// Return:
+//   - Result<(String, Zeroizing<Vec<u8>>), CommandError>: Inferred filename and zeroized bytes.
+// ----------------------------------------------------------------------------
 fn read_attachment_path(app: &AppHandle, file_path: &str) -> Result<(String, Zeroizing<Vec<u8>>), CommandError> {
     if file_path.starts_with("content://") || file_path.starts_with("file://") {
         let url = tauri::Url::parse(file_path)
@@ -59,6 +70,18 @@ fn read_attachment_path(app: &AppHandle, file_path: &str) -> Result<(String, Zer
     }
 }
 
+// ----------------------------------------------------------------------------
+// 2. write_attachment_path
+// - Writes decrypted attachment bytes to a local path or content/file URI.
+//
+// Args:
+//   - app: Tauri application handle used for URI-based filesystem access.
+//   - file_path: Destination filesystem path or `content://` / `file://` URI.
+//   - data: Plaintext attachment bytes to write.
+//
+// Return:
+//   - Result<(), CommandError>: Ok on successful write or I/O error.
+// ----------------------------------------------------------------------------
 fn write_attachment_path(app: &AppHandle, file_path: &str, data: &[u8]) -> Result<(), CommandError> {
     if file_path.starts_with("content://") || file_path.starts_with("file://") {
         let url = tauri::Url::parse(file_path)
@@ -77,6 +100,17 @@ fn write_attachment_path(app: &AppHandle, file_path: &str, data: &[u8]) -> Resul
     }
 }
 
+// ----------------------------------------------------------------------------
+// 3. exec_list_entry_attachments
+// - Lists encrypted attachment metadata for a vault entry under an active session.
+//
+// Args:
+//   - state: Shared application state holding the SQLite connection and session.
+//   - entry_id: Target vault entry UUID.
+//
+// Return:
+//   - Result<Vec<AttachmentMeta>, CommandError>: Metadata records for entry attachments.
+// ----------------------------------------------------------------------------
 pub async fn exec_list_entry_attachments(
     state: &AppState,
     entry_id: String,
@@ -86,6 +120,7 @@ pub async fn exec_list_entry_attachments(
     Ok(db::list_entry_attachments(&conn, &entry_id)?)
 }
 
+/// Tauri IPC wrapper returning attachment metadata for a vault entry.
 #[tauri::command]
 pub async fn list_entry_attachments(
     state: State<'_, AppState>,
@@ -94,6 +129,21 @@ pub async fn list_entry_attachments(
     exec_list_entry_attachments(&state, entry_id).await
 }
 
+// ----------------------------------------------------------------------------
+// 4. add_entry_attachment
+// - Reads a user-selected file, encrypts it, and attaches it to a vault entry.
+//
+// Args:
+//   - app: Tauri application handle for reading local paths or URIs.
+//   - state: Managed application state containing the unlocked session and DB.
+//   - entry_id: Target vault entry UUID.
+//   - file_path: Source file path or URI to attach.
+//   - override_filename: Optional display filename overriding the inferred name.
+//
+// Return:
+//   - Result<AttachmentMeta, CommandError>: Metadata for the newly stored attachment.
+// ----------------------------------------------------------------------------
+/// Tauri IPC command attaching an encrypted file to a vault entry.
 #[tauri::command]
 pub async fn add_entry_attachment(
     app: AppHandle,
@@ -113,6 +163,20 @@ pub async fn add_entry_attachment(
     Ok(db::add_entry_attachment(&conn, &key, &entry_id, filename, None, &raw_bytes)?)
 }
 
+// ----------------------------------------------------------------------------
+// 5. export_entry_attachment
+// - Decrypts a stored attachment and writes its plaintext bytes to a chosen path.
+//
+// Args:
+//   - app: Tauri application handle for writing local paths or URIs.
+//   - state: Managed application state containing the unlocked session and DB.
+//   - attachment_id: Target attachment UUID to export.
+//   - dest_path: Destination file path or URI.
+//
+// Return:
+//   - Result<usize, CommandError>: Number of plaintext bytes written.
+// ----------------------------------------------------------------------------
+/// Tauri IPC command exporting a decrypted attachment to disk.
 #[tauri::command]
 pub async fn export_entry_attachment(
     app: AppHandle,
@@ -133,6 +197,17 @@ pub async fn export_entry_attachment(
     Ok(len)
 }
 
+// ----------------------------------------------------------------------------
+// 6. exec_delete_entry_attachment
+// - Permanently deletes an attachment record from the vault database.
+//
+// Args:
+//   - state: Shared application state holding the SQLite connection and session.
+//   - attachment_id: Target attachment UUID to delete.
+//
+// Return:
+//   - Result<bool, CommandError>: True if an attachment row was deleted.
+// ----------------------------------------------------------------------------
 pub async fn exec_delete_entry_attachment(
     state: &AppState,
     attachment_id: String,
@@ -142,6 +217,7 @@ pub async fn exec_delete_entry_attachment(
     Ok(db::delete_entry_attachment(&conn, &attachment_id)?)
 }
 
+/// Tauri IPC wrapper deleting an attachment by ID.
 #[tauri::command]
 pub async fn delete_entry_attachment(
     state: State<'_, AppState>,

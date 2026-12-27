@@ -29,6 +29,16 @@ export interface UseRubberBandResult {
   };
 }
 
+// ----------------------------------------------------------------------------
+// 1. useRubberBand
+// - Provides zero-re-render overscroll rubber-band bounce and edge glow bars.
+//
+// Args:
+//   - options: Scroll axis, wheel/touch toggles, and maximum pull distances.
+//
+// Return:
+//   - UseRubberBandResult: Container/glow refs and wheel/touch event handlers.
+// ----------------------------------------------------------------------------
 export function useRubberBand({
   axis,
   enableWheel = true,
@@ -61,6 +71,10 @@ export function useRubberBand({
     setGlowScale(bar, 0.75);
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: resetAllBounce
+  // - Resets wheel overscroll transform, active timer, and boundary glow bars.
+  // --------------------------------------------------------------------------
   const resetAllBounce = () => {
     if (bounceTimerRef.current) {
       clearTimeout(bounceTimerRef.current);
@@ -74,6 +88,10 @@ export function useRubberBand({
     resetGlowBar(endGlowRef.current);
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: resetTouchBounce
+  // - Springs touch overscroll back to zero and fades boundary glow bars.
+  // --------------------------------------------------------------------------
   const resetTouchBounce = () => {
     touchAnchorRef.current = null;
     touchPullDirRef.current = null;
@@ -94,6 +112,10 @@ export function useRubberBand({
     };
   }, []);
 
+  // --------------------------------------------------------------------------
+  // Handler: onWheel
+  // - Applies damped bounce and glow when wheel scrolling hits container edges.
+  // --------------------------------------------------------------------------
   const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (!enableWheel) return;
     const el = scrollRef.current;
@@ -130,6 +152,10 @@ export function useRubberBand({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: onTouchStart
+  // - Records initial single-touch anchor and cancels any pending wheel bounce.
+  // --------------------------------------------------------------------------
   const onTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (!enableTouch || e.touches.length !== 1) return;
     if (bounceTimerRef.current) {
@@ -140,6 +166,10 @@ export function useRubberBand({
     touchPullDirRef.current = null;
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: onTouchMove
+  // - Computes asymptotic touch overscroll pull and updates edge glow intensity.
+  // --------------------------------------------------------------------------
   const onTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     if (!enableTouch || e.touches.length !== 1) return;
     const el = scrollRef.current;
@@ -193,6 +223,10 @@ export function useRubberBand({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: onTouchEnd
+  // - Releases active touch overscroll pull and clears the touch anchor.
+  // --------------------------------------------------------------------------
   const onTouchEnd = () => {
     if (touchPullDirRef.current !== null) {
       resetTouchBounce();

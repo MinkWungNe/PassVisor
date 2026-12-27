@@ -20,6 +20,18 @@ export interface RecoveryUnlockModalProps {
   onRecovered: () => Promise<void> | void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. RecoveryUnlockModal
+// - Emergency recovery modal unlocking the vault and resetting Master Password.
+//
+// Args:
+//   - isOpen: Controls modal visibility.
+//   - onClose: Callback closing the recovery modal.
+//   - onRecovered: Async callback invoked after vault recovery succeeds.
+//
+// Return:
+//   - JSX.Element: Rendered recovery unlock modal dialog.
+// ----------------------------------------------------------------------------
 export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
   isOpen,
   onClose,
@@ -32,6 +44,10 @@ export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { error, isShaking, triggerError, clearError } = useFormError();
 
+  // --------------------------------------------------------------------------
+  // Handler: handleClose
+  // - Clears sensitive recovery inputs and errors before closing the modal.
+  // --------------------------------------------------------------------------
   const handleClose = () => {
     setRecoveryKey("");
     setNewPassword("");
@@ -40,6 +56,10 @@ export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
     onClose();
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleSubmit
+  // - Validates recovery key and new password, then executes vault recovery.
+  // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     clearError();
@@ -88,12 +108,14 @@ export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
           }}
           placeholder={t("recovery.keyPlaceholder")}
           disabled={isSubmitting}
+          spotlight
           autoFocus
         />
 
         <Input
           label={t("recovery.newPwdLabel")}
           isPassword
+          spotlight
           value={newPassword}
           onChange={(e) => {
             setNewPassword(e.target.value);
@@ -106,6 +128,7 @@ export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
         <Input
           label={t("recovery.confirmPwdLabel")}
           isPassword
+          spotlight
           value={confirmPassword}
           onChange={(e) => {
             setConfirmPassword(e.target.value);

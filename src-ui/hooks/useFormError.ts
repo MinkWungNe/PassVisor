@@ -6,6 +6,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+// ----------------------------------------------------------------------------
+// 1. useFormError
+// - Manages form error state paired with a 500ms shake animation flag.
+//
+// Args:
+//   - None.
+//
+// Return:
+//   - Object: Error state, shake flag, and trigger/clear helper callbacks.
+// ----------------------------------------------------------------------------
 export function useFormError() {
   const [error, setError] = useState<string | null>(null);
   const [isShaking, setIsShaking] = useState(false);
@@ -20,6 +30,10 @@ export function useFormError() {
 
   useEffect(() => clearTimer, [clearTimer]);
 
+  // --------------------------------------------------------------------------
+  // Handler: triggerError
+  // - Sets an error message and triggers a timed 500ms shake animation.
+  // --------------------------------------------------------------------------
   const triggerError = useCallback(
     (message: string) => {
       clearTimer();
@@ -33,6 +47,10 @@ export function useFormError() {
     [clearTimer]
   );
 
+  // --------------------------------------------------------------------------
+  // Handler: clearError
+  // - Clears the active error message and cancels any pending shake timer.
+  // --------------------------------------------------------------------------
   const clearError = useCallback(() => {
     clearTimer();
     setError(null);

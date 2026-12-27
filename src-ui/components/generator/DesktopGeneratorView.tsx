@@ -47,7 +47,17 @@ const CHAR_SETS: Array<{
   { key: "symbols", labelKey: "gen.symbols", poolSize: 26 },
 ];
 
-// Assumes 100 billion (10^11) offline guesses/second for a conservative estimate.
+// ----------------------------------------------------------------------------
+// 1. formatCrackTime
+// - Estimates offline brute-force crack duration at 10^11 guesses per second.
+//
+// Args:
+//   - entropyBits: Calculated password or passphrase entropy in bits.
+//   - t: Localization lookup function supporting interpolation variables.
+//
+// Return:
+//   - string: Localized human-readable crack time estimate.
+// ----------------------------------------------------------------------------
 function formatCrackTime(
   entropyBits: number,
   t: (key: TranslationKey, vars?: Record<string, string | number>) => string
@@ -67,6 +77,16 @@ function formatCrackTime(
   return t("gen.crackYears", { count: Math.round(years) });
 }
 
+// ----------------------------------------------------------------------------
+// 2. DesktopGeneratorView
+// - Full-canvas desktop password and passphrase generator with live metrics.
+//
+// Args:
+//   - onCopy: Callback copying the generated secret to clipboard securely.
+//
+// Return:
+//   - JSX.Element: Rendered desktop password generator workspace.
+// ----------------------------------------------------------------------------
 export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
   onCopy,
 }) => {
@@ -135,6 +155,10 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
     }
   })();
 
+  // --------------------------------------------------------------------------
+  // Handler: handleRegenerate
+  // - Generates a fresh CSPRNG password or passphrase using current options.
+  // --------------------------------------------------------------------------
   const handleRegenerate = () => {
     setPassword(
       mode === "passphrase" ? generatePassphrase(passphraseOptions) : generatePassword(options)
@@ -142,6 +166,10 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
     setCopied(false);
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleCopyPassword
+  // - Copies current generated secret and shows temporary copied feedback.
+  // --------------------------------------------------------------------------
   const handleCopyPassword = () => {
     if (!password) return;
     onCopy(password, "desktop_generator_field", true);

@@ -20,6 +20,23 @@ export interface SearchBarProps {
   shortcutHint?: string;
 }
 
+// ----------------------------------------------------------------------------
+// 1. SearchBar
+// - Renders a spotlight-bordered search input with clear button and shortcut hint.
+//
+// Args:
+//   - value: Current search query string.
+//   - onChange: Callback invoked when query text changes or is cleared.
+//   - placeholder: Input placeholder text.
+//   - ariaLabel: Optional accessible label (defaults to placeholder).
+//   - clearAriaLabel: Accessible label and tooltip for the clear button.
+//   - inputRef: Optional ref forwarded to the underlying input element.
+//   - isMobile: Enables mobile padding/font sizing and hides shortcut badge.
+//   - shortcutHint: Optional keyboard shortcut hint displayed on desktop.
+//
+// Return:
+//   - JSX.Element: Styled search bar container.
+// ----------------------------------------------------------------------------
 export const SearchBar: React.FC<SearchBarProps> = ({
   value,
   onChange,

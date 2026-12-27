@@ -19,10 +19,32 @@ export interface QrScannerModalProps {
   onScanned: (totpUri: string) => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. isNativeMobileTauri
+// - Checks whether the app is running inside the native Android Tauri runtime.
+//
+// Args:
+//   - None.
+//
+// Return:
+//   - boolean: True when both Tauri IPC and Android platform are active.
+// ----------------------------------------------------------------------------
 function isNativeMobileTauri(): boolean {
   return isTauri() && isAndroidPlatform();
 }
 
+// ----------------------------------------------------------------------------
+// 2. QrScannerModal
+// - Adaptive 2FA QR scanner supporting Android native camera, desktop webcam, and image upload.
+//
+// Args:
+//   - isOpen: Controls modal visibility and camera lifecycle.
+//   - onClose: Callback invoked when dismissing the scanner modal.
+//   - onScanned: Callback invoked with a validated otpauth://totp/ URI.
+//
+// Return:
+//   - React.ReactElement: Rendered QR scanner modal dialog.
+// ----------------------------------------------------------------------------
 export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   isOpen,
   onClose,
@@ -38,6 +60,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const [status, setStatus] = useState<"loading" | "streaming" | "denied" | "native">("loading");
   const [error, setError] = useState<string | null>(null);
 
+  // --------------------------------------------------------------------------
+  // Handler: stopCamera
+  // - Clears the frame-polling interval and releases all active MediaStream tracks.
+  // --------------------------------------------------------------------------
   const stopCamera = useCallback(() => {
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
@@ -52,6 +78,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     }
   }, []);
 
+  // --------------------------------------------------------------------------
+  // Handler: validateAndAccept
+  // - Verifies a decoded string is a valid TOTP URI before notifying the caller.
+  // --------------------------------------------------------------------------
   const validateAndAccept = useCallback(
     async (rawText: string) => {
       const trimmed = rawText.trim();
@@ -157,6 +187,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     };
   }, [isOpen, startDesktopCamera, startNativeMobileScan, stopCamera]);
 
+  // --------------------------------------------------------------------------
+  // Handler: handleImageUpload
+  // - Decodes a QR code from a user-selected image file using an offscreen canvas and jsQR.
+  // --------------------------------------------------------------------------
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";

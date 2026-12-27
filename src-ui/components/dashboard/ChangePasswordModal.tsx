@@ -21,6 +21,16 @@ export interface ChangePasswordModalProps {
   onSuccess: () => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. isWrongCurrentPasswordError
+// - Checks whether a backend error represents an invalid current master password.
+//
+// Args:
+//   - err: Unknown error thrown by changeMasterPassword.
+//
+// Return:
+//   - boolean: True when the error code is INVALID_MASTER_PASSWORD.
+// ----------------------------------------------------------------------------
 function isWrongCurrentPasswordError(err: unknown): boolean {
   if (typeof err === "object" && err !== null && "code" in err) {
     return (err as { code?: unknown }).code === "INVALID_MASTER_PASSWORD";
@@ -28,6 +38,18 @@ function isWrongCurrentPasswordError(err: unknown): boolean {
   return false;
 }
 
+// ----------------------------------------------------------------------------
+// 2. ChangePasswordModal
+// - Modal dialog for atomically rotating the vault Master Password with strength feedback.
+//
+// Args:
+//   - isOpen: Controls modal visibility and clears secret fields on close.
+//   - onClose: Callback invoked when dismissing the modal.
+//   - onSuccess: Callback invoked after the master password is updated.
+//
+// Return:
+//   - React.ReactElement: Rendered change-password modal form.
+// ----------------------------------------------------------------------------
 export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   isOpen,
   onClose,
@@ -62,6 +84,10 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
     onClose();
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleSubmit
+  // - Validates password rules, invokes atomic master password rotation, and clears secrets.
+  // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (isSubmitting) return;

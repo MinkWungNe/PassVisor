@@ -21,6 +21,24 @@ export interface MobileAppBarProps {
   onSyncNow?: () => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. MobileAppBar
+// - 3-slot mobile top app bar with centered title, back/trash, sync, and lock.
+//
+// Args:
+//   - title: Centered header title text.
+//   - showBack: Displays contextual back navigation button when true.
+//   - onBack: Callback invoked when tapping the back button.
+//   - onOpenTrash: Optional callback opening Trash from the left slot.
+//   - trashCount: Number of trashed items shown on the trash badge.
+//   - onLock: Optional callback locking the vault immediately.
+//   - syncStatus: Current BYOS cloud sync state for status dot indicators.
+//   - isSyncing: Indicates an active cloud sync operation.
+//   - onSyncNow: Optional callback triggering a manual cloud sync.
+//
+// Return:
+//   - JSX.Element: Safe-area-aware mobile top header bar.
+// ----------------------------------------------------------------------------
 export const MobileAppBar: React.FC<MobileAppBarProps> = ({
   title,
   showBack = false,

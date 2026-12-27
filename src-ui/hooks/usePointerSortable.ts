@@ -27,6 +27,16 @@ interface DragSession {
   autoScrollRaf: number | null;
 }
 
+// ----------------------------------------------------------------------------
+// 1. findScrollParent
+// - Walks ancestor elements to find the nearest vertically scrollable container.
+//
+// Args:
+//   - el: Starting DOM element to search upward from.
+//
+// Return:
+//   - HTMLElement | null: Nearest scrollable ancestor, or null if none exists.
+// ----------------------------------------------------------------------------
 function findScrollParent(el: HTMLElement | null): HTMLElement | null {
   let node = el?.parentElement ?? null;
   while (node) {
@@ -39,6 +49,16 @@ function findScrollParent(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
+// ----------------------------------------------------------------------------
+// 2. clearRowStyle
+// - Resets inline transform, transition, and will-change styles on a row.
+//
+// Args:
+//   - row: Target row element to reset.
+//
+// Return:
+//   - void
+// ----------------------------------------------------------------------------
 function clearRowStyle(row: HTMLDivElement | null) {
   if (!row) return;
   row.style.transform = "";
@@ -67,6 +87,16 @@ export interface UsePointerSortableResult {
   getHandleProps: (index: number) => PointerSortableHandleProps;
 }
 
+// ----------------------------------------------------------------------------
+// 3. usePointerSortable
+// - Provides zero-re-render vertical drag-and-drop sorting via Pointer Events.
+//
+// Args:
+//   - options: Item count and reorder callback invoked on drop commit.
+//
+// Return:
+//   - UsePointerSortableResult: Container/row refs, drag state, and handle props.
+// ----------------------------------------------------------------------------
 export function usePointerSortable({
   itemCount,
   onReorder,
@@ -111,6 +141,10 @@ export function usePointerSortable({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: applyDragFrame
+  // - Updates dragged row, sibling slide offsets, and drop placeholder live.
+  // --------------------------------------------------------------------------
   const applyDragFrame = (clientY: number) => {
     const session = dragSessionRef.current;
     if (!session) return;
@@ -192,6 +226,10 @@ export function usePointerSortable({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: updateAutoScroll
+  // - Starts or stops edge auto-scrolling when the pointer nears container bounds.
+  // --------------------------------------------------------------------------
   const updateAutoScroll = () => {
     const session = dragSessionRef.current;
     if (!session?.scrollParent) return;
@@ -238,6 +276,10 @@ export function usePointerSortable({
     session.autoScrollRaf = requestAnimationFrame(step);
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleDragStart
+  // - Captures pointer, snapshots row geometry, and initializes a drag session.
+  // --------------------------------------------------------------------------
   const handleDragStart = (e: React.PointerEvent<HTMLButtonElement>, index: number) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     e.preventDefault();
@@ -313,6 +355,10 @@ export function usePointerSortable({
     setDraggedIndex(index);
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleDragMove
+  // - Processes pointer movement to update drag transforms and auto-scroll.
+  // --------------------------------------------------------------------------
   const handleDragMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const session = dragSessionRef.current;
     if (!session || session.pointerId !== e.pointerId) return;
@@ -320,6 +366,10 @@ export function usePointerSortable({
     updateAutoScroll();
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: finishDrag
+  // - Ends the drag session, commits reorder if applicable, and runs FLIP settle.
+  // --------------------------------------------------------------------------
   const finishDrag = (e: React.PointerEvent<HTMLButtonElement>, commit: boolean) => {
     const session = dragSessionRef.current;
     if (!session || session.pointerId !== e.pointerId) return;
@@ -367,6 +417,10 @@ export function usePointerSortable({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: getHandleProps
+  // - Returns Pointer Event handlers bound to a specific sortable row index.
+  // --------------------------------------------------------------------------
   const getHandleProps = (index: number): PointerSortableHandleProps => ({
     onPointerDown: (e) => handleDragStart(e, index),
     onPointerMove: handleDragMove,

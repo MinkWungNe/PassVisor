@@ -22,6 +22,24 @@ export interface AddEditTotpModalProps {
   onNotify: (message: string, type?: "info" | "error") => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. AddEditTotpModal
+// - Desktop modal wrapper around TotpForm for adding, editing, and promoting 2FA entries.
+//
+// Args:
+//   - isOpen: Controls modal visibility.
+//   - onClose: Callback invoked when closing the modal.
+//   - editingEntry: Existing TOTP entry to edit, or null when creating new.
+//   - initialSecret: Optional prefilled secret or otpauth URI.
+//   - vaultHeaders: Available vault entry headers for linking standalone 2FA codes.
+//   - onSaveEntry: Persists a new or updated vault entry.
+//   - onPromoteToCard: Converts a standalone TOTP entry into a full vault card.
+//   - onVaultChanged: Notifies parent to refresh vault state after mutations.
+//   - onNotify: Displays status or error toast notifications.
+//
+// Return:
+//   - React.ReactElement: Rendered modal dialog containing TotpForm.
+// ----------------------------------------------------------------------------
 export const AddEditTotpModal: React.FC<AddEditTotpModalProps> = ({
   isOpen,
   onClose,

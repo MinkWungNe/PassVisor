@@ -8,12 +8,32 @@ import { useEffect, useState } from "react";
 
 const MOBILE_BREAKPOINT_PX = 768;
 
+// ----------------------------------------------------------------------------
+// 1. detectMobilePlatform
+// - Checks Android WebView bridge and user agent to detect mobile platforms.
+//
+// Args:
+//   - None.
+//
+// Return:
+//   - boolean: True when running on a mobile OS or Android WebView host.
+// ----------------------------------------------------------------------------
 function detectMobilePlatform(): boolean {
   if (typeof window === "undefined") return false;
   if (typeof window.AndroidInsets !== "undefined") return true;
   return /Android|iPhone|iPad|iPod/i.test(window.navigator.userAgent);
 }
 
+// ----------------------------------------------------------------------------
+// 2. useResponsiveLayout
+// - Tracks viewport width and platform type to drive adaptive shell layout.
+//
+// Args:
+//   - None.
+//
+// Return:
+//   - Object: `isMobile` flag and current `viewportWidth` in pixels.
+// ----------------------------------------------------------------------------
 export function useResponsiveLayout(): {
   isMobile: boolean;
   viewportWidth: number;

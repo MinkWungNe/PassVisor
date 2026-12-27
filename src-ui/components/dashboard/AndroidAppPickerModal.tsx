@@ -21,6 +21,20 @@ export interface AndroidAppPickerModalProps {
   onAppsLoaded?: (apps: InstalledAndroidApp[]) => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. AndroidAppPickerModal
+// - Searchable modal listing installed Android apps to link package IDs to a login card.
+//
+// Args:
+//   - isOpen: Controls modal visibility and triggers app list loading.
+//   - onClose: Callback invoked when dismissing the modal.
+//   - selectedPackages: Currently linked Android package names.
+//   - onTogglePackage: Adds or removes a package from the linked selection.
+//   - onAppsLoaded: Optional callback receiving the loaded installed app list.
+//
+// Return:
+//   - React.ReactElement: Rendered searchable Android app picker modal.
+// ----------------------------------------------------------------------------
 export const AndroidAppPickerModal: React.FC<AndroidAppPickerModalProps> = ({
   isOpen,
   onClose,

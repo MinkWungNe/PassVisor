@@ -29,6 +29,19 @@ export interface RenameCategoryModalProps {
   onRename: (id: string, newName: string) => Promise<boolean>;
 }
 
+// ----------------------------------------------------------------------------
+// 1. RenameCategoryModal
+// - Modal dialog for renaming a custom category and updating its visual label style.
+//
+// Args:
+//   - category: CustomCategory currently being renamed, or null when closed.
+//   - existingCategories: All custom categories used for duplicate-name validation.
+//   - onClose: Callback invoked when closing the modal.
+//   - onRename: Persists the renamed category and returns whether it succeeded.
+//
+// Return:
+//   - React.ReactElement: Rendered rename-category modal dialog.
+// ----------------------------------------------------------------------------
 export const RenameCategoryModal: React.FC<RenameCategoryModalProps> = ({
   category,
   existingCategories,
@@ -49,6 +62,10 @@ export const RenameCategoryModal: React.FC<RenameCategoryModalProps> = ({
     }
   }, [category, clearError]);
 
+  // --------------------------------------------------------------------------
+  // Handler: handleSubmit
+  // - Validates the new name, commits the rename if changed, and migrates the label style.
+  // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (!category) return;

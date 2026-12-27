@@ -15,6 +15,17 @@ export interface BottomNavProps {
   onTabChange: (tab: MobileTab) => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. BottomNav
+// - Fixed mobile bottom navigation bar switching between primary app tabs.
+//
+// Args:
+//   - currentTab: Active mobile tab identifier.
+//   - onTabChange: Callback invoked when the user taps a navigation tab.
+//
+// Return:
+//   - JSX.Element: Safe-area-aware bottom navigation bar.
+// ----------------------------------------------------------------------------
 export const BottomNav: React.FC<BottomNavProps> = ({
   currentTab,
   onTabChange,

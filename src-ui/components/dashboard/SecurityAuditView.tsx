@@ -42,6 +42,19 @@ export interface SecurityAuditViewProps {
   isMobile?: boolean;
 }
 
+// ----------------------------------------------------------------------------
+// 1. SecurityAuditView
+// - Offline vault health dashboard auditing weak, reused, stale, expired, and breached passwords.
+//
+// Args:
+//   - isUnlocked: Whether the vault is unlocked and eligible for analysis.
+//   - onOpenEntry: Navigates to a flagged vault card by entry ID.
+//   - onClose: Optional close callback for mobile viewports.
+//   - isMobile: Adjusts header and scroll gesture handling for mobile layout.
+//
+// Return:
+//   - React.ReactElement: Rendered security audit dashboard view.
+// ----------------------------------------------------------------------------
 export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
   isUnlocked,
   onOpenEntry,
@@ -62,6 +75,10 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
     enableTouch: isMobile,
   });
 
+  // --------------------------------------------------------------------------
+  // Handler: runLocalAudit
+  // - Executes offline vault health analysis and updates the local audit report state.
+  // --------------------------------------------------------------------------
   const runLocalAudit = useCallback(async () => {
     if (!isUnlocked) {
       setReport(null);
@@ -85,6 +102,10 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
     void runLocalAudit();
   }, [runLocalAudit]);
 
+  // --------------------------------------------------------------------------
+  // Handler: handleCheckBreaches
+  // - Runs an opt-in HIBP k-Anonymity breach check across vault passwords.
+  // --------------------------------------------------------------------------
   const handleCheckBreaches = async () => {
     if (!isUnlocked || isCheckingBreaches) return;
     setIsCheckingBreaches(true);
@@ -178,6 +199,10 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
     },
   ];
 
+  // --------------------------------------------------------------------------
+  // Handler: renderIssueBadge
+  // - Renders the localized severity badge for a specific flattened health issue.
+  // --------------------------------------------------------------------------
   const renderIssueBadge = (entry: FlattenedIssue) => {
     switch (entry.kind) {
       case "weak":

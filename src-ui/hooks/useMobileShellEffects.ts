@@ -6,6 +6,17 @@
 
 import { useEffect, useRef } from "react";
 
+// ----------------------------------------------------------------------------
+// 1. useMobileShellEffects
+// - Wires Android status bar insets, hardware back bridge, and keyboard scroll.
+//
+// Args:
+//   - isMobile: Whether the app is currently rendered in mobile layout.
+//   - onHardwareBack: Callback invoked on Android back press; returns true if handled.
+//
+// Return:
+//   - void
+// ----------------------------------------------------------------------------
 export function useMobileShellEffects(
   isMobile: boolean,
   onHardwareBack: () => boolean

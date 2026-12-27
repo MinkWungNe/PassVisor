@@ -96,6 +96,13 @@ export const LABEL_COLOR_TOKENS: Record<
 
 type LabelStyleMap = Record<string, LabelStyle>;
 
+// ----------------------------------------------------------------------------
+// 1. loadLabelStyles
+// - Loads the persisted map of normalized label names to visual styles.
+//
+// Return:
+//   - LabelStyleMap: Parsed style map from localStorage, or empty object on error.
+// ----------------------------------------------------------------------------
 export function loadLabelStyles(): LabelStyleMap {
   try {
     const raw = window.localStorage.getItem(LABEL_STYLES_KEY);
@@ -107,6 +114,16 @@ export function loadLabelStyles(): LabelStyleMap {
   }
 }
 
+// ----------------------------------------------------------------------------
+// 2. getLabelStyle
+// - Looks up the saved color and icon style for a label, falling back to default.
+//
+// Args:
+//   - labelName: Display name of the custom label.
+//
+// Return:
+//   - LabelStyle: Stored style if valid, otherwise DEFAULT_LABEL_STYLE.
+// ----------------------------------------------------------------------------
 export function getLabelStyle(labelName: string): LabelStyle {
   const key = labelName.trim().toLowerCase();
   const map = loadLabelStyles();
@@ -117,6 +134,14 @@ export function getLabelStyle(labelName: string): LabelStyle {
   return DEFAULT_LABEL_STYLE;
 }
 
+// ----------------------------------------------------------------------------
+// 3. saveLabelStyle
+// - Persists a label's visual style and broadcasts a change event for subscribers.
+//
+// Args:
+//   - labelName: Display name of the custom label.
+//   - style: Color and icon style configuration to save.
+// ----------------------------------------------------------------------------
 export function saveLabelStyle(labelName: string, style: LabelStyle): void {
   const key = labelName.trim().toLowerCase();
   if (!key) return;
@@ -130,6 +155,15 @@ export function saveLabelStyle(labelName: string, style: LabelStyle): void {
   }
 }
 
+// ----------------------------------------------------------------------------
+// 4. renameLabelStyle
+// - Migrates a stored label style entry when a custom label is renamed.
+//
+// Args:
+//   - oldName: Previous label name.
+//   - newName: New label name.
+//   - style: Optional replacement style; preserves previous style if omitted.
+// ----------------------------------------------------------------------------
 export function renameLabelStyle(oldName: string, newName: string, style?: LabelStyle): void {
   const oldKey = oldName.trim().toLowerCase();
   const newKey = newName.trim().toLowerCase();
@@ -148,6 +182,13 @@ export function renameLabelStyle(oldName: string, newName: string, style?: Label
   }
 }
 
+// ----------------------------------------------------------------------------
+// 5. deleteLabelStyle
+// - Removes a custom label's persisted visual style and notifies subscribers.
+//
+// Args:
+//   - labelName: Display name of the deleted label.
+// ----------------------------------------------------------------------------
 export function deleteLabelStyle(labelName: string): void {
   const key = labelName.trim().toLowerCase();
   if (!key) return;
@@ -163,6 +204,13 @@ export function deleteLabelStyle(labelName: string): void {
   }
 }
 
+// ----------------------------------------------------------------------------
+// 6. useLabelStylesVersion
+// - React hook that increments a counter whenever label styles change in storage.
+//
+// Return:
+//   - number: Monotonically increasing version counter triggering re-renders.
+// ----------------------------------------------------------------------------
 export function useLabelStylesVersion(): number {
   const [version, setVersion] = useState(0);
   useEffect(() => {

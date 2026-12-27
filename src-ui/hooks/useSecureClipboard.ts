@@ -27,6 +27,16 @@ export interface SecureClipboardState {
   clearSensitiveClipboard: () => Promise<void>;
 }
 
+// ----------------------------------------------------------------------------
+// 1. useSecureClipboard
+// - Copies text to clipboard with 30-second auto-clear for sensitive values.
+//
+// Args:
+//   - None.
+//
+// Return:
+//   - SecureClipboardState: Copied field state, toast message, and copy/clear actions.
+// ----------------------------------------------------------------------------
 export function useSecureClipboard(): SecureClipboardState {
   const { t } = useI18n();
   const [copiedFieldId, setCopiedFieldId] = useState<string | null>(null);
@@ -36,6 +46,10 @@ export function useSecureClipboard(): SecureClipboardState {
   const clearTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
+  // --------------------------------------------------------------------------
+  // Handler: scheduleToastClear
+  // - Resets the clipboard feedback toast after the specified delay.
+  // --------------------------------------------------------------------------
   const scheduleToastClear = useCallback((delayMs: number) => {
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -47,6 +61,10 @@ export function useSecureClipboard(): SecureClipboardState {
     }, delayMs);
   }, []);
 
+  // --------------------------------------------------------------------------
+  // Handler: clearClipboardIfMatching
+  // - Clears the system clipboard only if it still holds the copied secret.
+  // --------------------------------------------------------------------------
   const clearClipboardIfMatching = useCallback(async () => {
     const pending = sensitiveTargetRef.current;
     if (!pending) return;
@@ -127,6 +145,10 @@ export function useSecureClipboard(): SecureClipboardState {
     };
   }, []);
 
+  // --------------------------------------------------------------------------
+  // Handler: copyToClipboard
+  // - Writes text to Android bridge or Web Clipboard API and schedules auto-clear.
+  // --------------------------------------------------------------------------
   const copyToClipboard = useCallback(
     async (text: string, fieldId?: string, isSensitive: boolean = true): Promise<boolean> => {
       if (!text) return false;

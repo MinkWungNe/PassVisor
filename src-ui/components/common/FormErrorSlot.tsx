@@ -12,6 +12,18 @@ export interface FormErrorSlotProps {
   className?: string;
 }
 
+// ----------------------------------------------------------------------------
+// 1. FormErrorSlot
+// - Renders a fixed-height error container preventing layout shift on errors.
+//
+// Args:
+//   - error: Current error message or null when hidden.
+//   - align: Horizontal text alignment ("left" or "center").
+//   - className: Optional additional Tailwind utility classes.
+//
+// Return:
+//   - JSX.Element: Accessible aria-live error message slot.
+// ----------------------------------------------------------------------------
 export const FormErrorSlot: React.FC<FormErrorSlotProps> = ({
   error,
   align = "left",

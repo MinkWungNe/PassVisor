@@ -46,6 +46,20 @@ const SEPARATOR_CHOICES: Array<{ value: PassphraseSeparator; labelKey: Translati
   { value: "_", labelKey: "gen.sepUnderscore" },
 ];
 
+// ----------------------------------------------------------------------------
+// 1. PasswordGeneratorContent
+// - Shared CSPRNG password and passphrase generator body for modal and mobile.
+//
+// Args:
+//   - active: Triggers fresh generation when the container becomes active.
+//   - variant: Layout presentation mode ("modal" or "mobile").
+//   - onCopy: Callback copying the generated secret to clipboard securely.
+//   - onApply: Optional callback applying the generated secret to a form field.
+//   - onClose: Optional callback closing the enclosing modal dialog.
+//
+// Return:
+//   - JSX.Element: Rendered generator controls, output box, and entropy gauge.
+// ----------------------------------------------------------------------------
 export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> = ({
   active = true,
   variant = "modal",
@@ -74,6 +88,10 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
 
   const isMobile = variant === "mobile";
 
+  // --------------------------------------------------------------------------
+  // Handler: handleRegenerate
+  // - Generates a fresh CSPRNG password or passphrase using current options.
+  // --------------------------------------------------------------------------
   const handleRegenerate = () => {
     setPassword(
       mode === "passphrase" ? generatePassphrase(passphraseOptions) : generatePassword(options)
@@ -120,6 +138,10 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
     }
   })();
 
+  // --------------------------------------------------------------------------
+  // Handler: handleCopyPassword
+  // - Copies the generated secret to clipboard and flashes copied feedback.
+  // --------------------------------------------------------------------------
   const handleCopyPassword = () => {
     if (!password) return;
     onCopy(password, isMobile ? "mobile_generator_field" : "generator_pass", true);
@@ -130,6 +152,10 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
     copiedTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleApplyPassword
+  // - Passes the generated password to the caller field and closes the modal.
+  // --------------------------------------------------------------------------
   const handleApplyPassword = () => {
     if (onApply) {
       onApply(password);

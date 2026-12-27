@@ -8,6 +8,16 @@ import { useEffect } from "react";
 
 const SPOTLIGHT_SELECTOR = ".spotlight-card, .spotlight-splitter";
 
+// ----------------------------------------------------------------------------
+// 1. useSpotlight
+// - Tracks pointer coordinates via rAF to drive CSS and SVG spotlight glows.
+//
+// Args:
+//   - None.
+//
+// Return:
+//   - void
+// ----------------------------------------------------------------------------
 export function useSpotlight(): void {
   useEffect(() => {
     if (typeof window === "undefined") return;

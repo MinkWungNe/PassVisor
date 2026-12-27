@@ -15,6 +15,19 @@ export interface PasswordGeneratorModalProps {
   onCopy: (text: string, fieldId?: string, isSensitive?: boolean) => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. PasswordGeneratorModal
+// - Modal wrapper hosting PasswordGeneratorContent for desktop form workflows.
+//
+// Args:
+//   - isOpen: Controls modal visibility and triggers fresh password generation.
+//   - onClose: Callback closing the modal dialog.
+//   - onApply: Optional callback applying the generated password to a form field.
+//   - onCopy: Callback copying the generated password to clipboard securely.
+//
+// Return:
+//   - JSX.Element: Rendered password generator modal dialog.
+// ----------------------------------------------------------------------------
 export const PasswordGeneratorModal: React.FC<PasswordGeneratorModalProps> = ({
   isOpen,
   onClose,

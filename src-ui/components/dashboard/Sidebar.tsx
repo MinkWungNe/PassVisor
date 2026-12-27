@@ -63,6 +63,36 @@ export interface SidebarProps {
   onSyncNow?: () => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. Sidebar
+// - Resizable desktop navigation rail for built-in categories, custom labels, tools, and vault lock.
+//
+// Args:
+//   - selectedCategory: Currently active category or label filter key.
+//   - onSelectCategory: Selects a built-in category, custom label, or trash view.
+//   - customCategories: User-defined custom labels listed in the collapsible section.
+//   - onOpenCreateCategory: Opens the modal to create a new custom label.
+//   - onRenameCategory: Optional handler to open the rename modal for a custom label.
+//   - onDeleteCategory: Handler to delete a custom label.
+//   - onOpenGenerator: Activates the password generator workspace.
+//   - onOpenAuthenticator: Activates the 2FA Authenticator Hub view.
+//   - onOpenSecurityAudit: Activates the Security Audit view.
+//   - onOpenSettings: Activates the Settings view.
+//   - onLock: Locks the vault immediately.
+//   - isAuthenticatorActive: Highlights the Authenticator navigation item.
+//   - isSecurityAuditActive: Highlights the Security Audit navigation item.
+//   - isGeneratorActive: Highlights the Generator navigation item.
+//   - isSettingsActive: Highlights the Settings navigation item.
+//   - counts: Optional item count map keyed by category/label ID.
+//   - width: Current sidebar pixel width (collapses to icon mode below 100px).
+//   - isSnapping: Enables smooth width transition when snapping between widths.
+//   - syncStatus: Current sync status used to render the quick sync button state.
+//   - isSyncing: Indicates whether a sync cycle is in progress.
+//   - onSyncNow: Triggers an immediate sync from the sidebar footer.
+//
+// Return:
+//   - React.ReactElement: Rendered desktop sidebar navigation panel.
+// ----------------------------------------------------------------------------
 export const Sidebar: React.FC<SidebarProps> = ({
   selectedCategory,
   onSelectCategory,
@@ -183,6 +213,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   }, [openLabelMenu]);
 
+  // --------------------------------------------------------------------------
+  // Handler: handleToggleLabelMenu
+  // - Positions and toggles the portal context menu for renaming or deleting a custom label.
+  // --------------------------------------------------------------------------
   const handleToggleLabelMenu = (e: React.MouseEvent<HTMLButtonElement>, cat: CustomCategory) => {
     e.stopPropagation();
     if (openLabelMenu?.cat.id === cat.id) {
@@ -199,6 +233,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setOpenLabelMenu({ cat, top, left, openUp });
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: toggleCustomExpanded
+  // - Toggles and persists the expanded state of the custom labels section.
+  // --------------------------------------------------------------------------
   const toggleCustomExpanded = () => {
     setIsCustomExpanded((prev) => {
       const next = !prev;
@@ -211,6 +249,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: toggleToolsCompact
+  // - Toggles and persists compact icon-row mode for the bottom tools section.
+  // --------------------------------------------------------------------------
   const toggleToolsCompact = () => {
     setIsToolsCompact((prev) => {
       const next = !prev;

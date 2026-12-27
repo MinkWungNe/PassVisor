@@ -30,6 +30,24 @@ export interface TotpFormProps {
   isMobilePage?: boolean;
 }
 
+// ----------------------------------------------------------------------------
+// 1. TotpForm
+// - Reusable 2FA TOTP creation/edit form supporting QR scanning, card linking, and promotion.
+//
+// Args:
+//   - editingEntry: Existing standalone TOTP entry being edited, or null when creating.
+//   - initialSecret: Optional prefilled secret or otpauth URI.
+//   - vaultHeaders: Vault entry headers available for linking TOTP codes.
+//   - onSaveEntry: Persists a standalone TOTP entry or appends a TOTP field to an existing card.
+//   - onPromoteToCard: Opens the entry form to convert a standalone TOTP entry into a full card.
+//   - onVaultChanged: Refreshes vault state after TOTP changes.
+//   - onNotify: Displays status or error toast notifications.
+//   - onCancel: Closes the form or modal.
+//   - isMobilePage: Adjusts spacing and autofocus behavior for full-screen mobile pages.
+//
+// Return:
+//   - React.ReactElement: Rendered TOTP creation/edit form and QR scanner modal.
+// ----------------------------------------------------------------------------
 export const TotpForm: React.FC<TotpFormProps> = ({
   editingEntry,
   initialSecret,
@@ -94,6 +112,10 @@ export const TotpForm: React.FC<TotpFormProps> = ({
     onCancel();
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleQrScanned
+  // - Populates secret, service name, and account hint from a scanned otpauth URI.
+  // --------------------------------------------------------------------------
   const handleQrScanned = async (uri: string) => {
     setSecretInput(uri);
     clearError();
@@ -110,6 +132,10 @@ export const TotpForm: React.FC<TotpFormProps> = ({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleSubmit
+  // - Validates TOTP inputs and saves either a standalone entry or a field on an existing card.
+  // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (isBusy) return;
@@ -243,6 +269,10 @@ export const TotpForm: React.FC<TotpFormProps> = ({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleLinkToExisting
+  // - Moves a standalone TOTP entry onto the selected existing vault card.
+  // --------------------------------------------------------------------------
   const handleLinkToExisting = async () => {
     if (!editingEntry || !linkCardId || isBusy) return;
     clearError();

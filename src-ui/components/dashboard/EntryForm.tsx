@@ -52,6 +52,28 @@ export interface EntryFormProps {
   isAndroid?: boolean;
 }
 
+// ----------------------------------------------------------------------------
+// 1. EntryForm
+// - Reusable vault entry editor supporting templates, dynamic fields, labels, and Android app links.
+//
+// Args:
+//   - initialEntry: Existing entry to edit, or null/undefined when creating a new card.
+//   - initialCategory: Active sidebar category or custom label used to seed defaults.
+//   - initialTemplate: Explicit built-in template selected before opening the form.
+//   - onChangeTemplate: Optional callback to return to the template picker for new entries.
+//   - customCategories: Available custom labels for multi-label assignment.
+//   - onSave: Persists the assembled VaultEntry and returns whether saving succeeded.
+//   - onCancel: Closes the form or modal without saving.
+//   - onOpenGeneratorForField: Opens the password generator targeting a concealed field ID.
+//   - generatedPassword: Newly generated password payload to inject into the target field.
+//   - onConsumeGeneratedPassword: Clears the pending generated password after injection.
+//   - isMobilePage: Adjusts spacing when rendered as a full-screen mobile page.
+//   - isPromotingFromTotp: Preserves TOTP fields when converting a standalone 2FA entry into a card.
+//   - isAndroid: Optional platform override controlling Android app linker visibility.
+//
+// Return:
+//   - React.ReactElement: Rendered vault entry creation/editing form.
+// ----------------------------------------------------------------------------
 export const EntryForm: React.FC<EntryFormProps> = ({
   initialEntry,
   initialCategory,
@@ -113,6 +135,10 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     onReorder: handleReorderField,
   });
 
+  // --------------------------------------------------------------------------
+  // Handler: getTemplateFields
+  // - Returns the default field list for a given built-in entry template.
+  // --------------------------------------------------------------------------
   const getTemplateFields = (cat: string): CustomField[] => {
     switch (cat) {
       case "login":
@@ -269,6 +295,10 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     setFields((prev) => prev.map((f) => (f.id === id ? { ...f, field_type } : f)));
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleAddField
+  // - Appends a new blank custom field up to MAX_FIELDS_PER_ENTRY.
+  // --------------------------------------------------------------------------
   const handleAddField = () => {
     if (fields.length >= MAX_FIELDS_PER_ENTRY) return;
     const newId = `field_${Date.now()}`;
@@ -288,6 +318,10 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     setFields((prev) => prev.filter((f) => f.id !== id));
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleAddAndroidPackage
+  // - Validates and appends a manually entered Android package identifier.
+  // --------------------------------------------------------------------------
   const handleAddAndroidPackage = () => {
     const normalized = newPackageInput.trim().toLowerCase();
     if (!normalized) return;
@@ -331,6 +365,10 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     });
   }, []);
 
+  // --------------------------------------------------------------------------
+  // Handler: handleSubmit
+  // - Validates the entry title, builds the VaultEntry payload, and submits it via onSave.
+  // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (!title.trim()) {

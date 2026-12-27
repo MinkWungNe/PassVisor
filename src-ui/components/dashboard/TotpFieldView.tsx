@@ -16,6 +16,16 @@ export interface TotpFieldViewProps {
   onCopy: (text: string, fieldId?: string, isSensitive?: boolean) => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. formatTotpDigits
+// - Groups 6-digit or 8-digit TOTP codes with a center space for readability.
+//
+// Args:
+//   - code: Raw numeric TOTP code string.
+//
+// Return:
+//   - string: Space-grouped code string, or original code for other lengths.
+// ----------------------------------------------------------------------------
 export function formatTotpDigits(code: string): string {
   if (code.length === 6) return `${code.slice(0, 3)} ${code.slice(3)}`;
   if (code.length === 8) return `${code.slice(0, 4)} ${code.slice(4)}`;
@@ -28,6 +38,18 @@ export interface TotpCountdownRingProps {
   ariaLabel: string;
 }
 
+// ----------------------------------------------------------------------------
+// 2. TotpCountdownRing
+// - Circular SVG countdown indicator displaying remaining seconds for a TOTP period.
+//
+// Args:
+//   - remaining: Seconds left before the current TOTP code expires.
+//   - period: Total TOTP window duration in seconds (defaults to 30 if non-positive).
+//   - ariaLabel: Accessible label announcing remaining time.
+//
+// Return:
+//   - React.ReactElement: Rendered SVG countdown ring with numeric label.
+// ----------------------------------------------------------------------------
 export const TotpCountdownRing: React.FC<TotpCountdownRingProps> = ({
   remaining,
   period,
@@ -81,6 +103,18 @@ export const TotpCountdownRing: React.FC<TotpCountdownRingProps> = ({
   );
 };
 
+// ----------------------------------------------------------------------------
+// 3. TotpFieldView
+// - Displays a live TOTP code with countdown ring, wake resync, and sensitive copy button.
+//
+// Args:
+//   - field: CustomField containing a Base32 secret or otpauth URI.
+//   - isCopied: Highlights the copy button when this field was just copied.
+//   - onCopy: Copies the raw TOTP code to the clipboard with sensitive handling.
+//
+// Return:
+//   - React.ReactElement: Rendered live TOTP field box or error/empty fallback.
+// ----------------------------------------------------------------------------
 export const TotpFieldView: React.FC<TotpFieldViewProps> = ({
   field,
   isCopied,

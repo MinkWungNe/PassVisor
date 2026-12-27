@@ -71,7 +71,17 @@ fn normalize_base32(raw: &str) -> String {
         .collect()
 }
 
-/// Decodes an RFC 4648 Base32 string (case-insensitive, ignoring spaces/hyphens and optional '=' padding).
+// ----------------------------------------------------------------------------
+// 1. decode_base32
+// - Decodes an RFC 4648 Base32 secret string into zeroized raw bytes,
+//   ignoring whitespace, hyphens, case, and optional `=` padding.
+//
+// Args:
+//   - raw: Base32-encoded TOTP secret string.
+//
+// Return:
+//   - Result<Zeroizing<Vec<u8>>, CryptoError>: Decoded key bytes or validation error.
+// ----------------------------------------------------------------------------
 pub fn decode_base32(raw: &str) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     let cleaned = normalize_base32(raw);
     let trimmed = cleaned.trim_end_matches('=');
@@ -140,7 +150,17 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
-/// Parses either a full `otpauth://totp/...` URI or a raw Base32 secret string.
+// ----------------------------------------------------------------------------
+// 2. parse_totp_input
+// - Parses either a full `otpauth://totp/...` URI or a raw Base32 secret string
+//   into a validated `TotpConfig`.
+//
+// Args:
+//   - raw_input: Raw Base32 secret or `otpauth://totp/` URI string.
+//
+// Return:
+//   - Result<TotpConfig, CryptoError>: Normalized TOTP configuration or parse error.
+// ----------------------------------------------------------------------------
 pub fn parse_totp_input(raw_input: &str) -> Result<TotpConfig, CryptoError> {
     let trimmed = raw_input.trim();
     if trimmed.is_empty() {
@@ -274,6 +294,19 @@ pub fn parse_totp_input(raw_input: &str) -> Result<TotpConfig, CryptoError> {
     })
 }
 
+// ----------------------------------------------------------------------------
+// 3. compute_hmac_digest
+// - Computes the HMAC digest of an 8-byte big-endian time counter using the
+//   configured SHA-1, SHA-256, or SHA-512 hash algorithm.
+//
+// Args:
+//   - algorithm: HMAC hash algorithm (`SHA1`, `SHA256`, or `SHA512`).
+//   - key: Decoded TOTP secret key bytes.
+//   - counter_bytes: 8-byte big-endian RFC 6238 time-step counter.
+//
+// Return:
+//   - Result<Zeroizing<Vec<u8>>, CryptoError>: Zeroized HMAC digest bytes or error.
+// ----------------------------------------------------------------------------
 fn compute_hmac_digest(
     algorithm: TotpAlgorithm,
     key: &[u8],
@@ -301,7 +334,18 @@ fn compute_hmac_digest(
     }
 }
 
-/// Generates a live RFC 6238 TOTP code for the specified Unix timestamp (seconds).
+// ----------------------------------------------------------------------------
+// 4. generate_totp_at
+// - Generates a formatted RFC 6238 TOTP code and remaining validity window for
+//   the given Unix timestamp in seconds.
+//
+// Args:
+//   - config: Validated `TotpConfig` parameters and Base32 secret.
+//   - unix_timestamp: UTC Unix timestamp in seconds.
+//
+// Return:
+//   - Result<TotpCodeResult, CryptoError>: Zero-padded OTP code and metadata.
+// ----------------------------------------------------------------------------
 pub fn generate_totp_at(
     config: &TotpConfig,
     unix_timestamp: u64,
@@ -333,7 +377,16 @@ pub fn generate_totp_at(
     })
 }
 
-/// Generates a TOTP code using the current system UTC clock.
+// ----------------------------------------------------------------------------
+// 5. generate_totp_now
+// - Generates a live RFC 6238 TOTP code using the current system UTC clock.
+//
+// Args:
+//   - config: Validated `TotpConfig` parameters and Base32 secret.
+//
+// Return:
+//   - Result<TotpCodeResult, CryptoError>: Zero-padded OTP code and metadata.
+// ----------------------------------------------------------------------------
 pub fn generate_totp_now(config: &TotpConfig) -> Result<TotpCodeResult, CryptoError> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)

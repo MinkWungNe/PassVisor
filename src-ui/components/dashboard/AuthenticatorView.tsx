@@ -51,6 +51,29 @@ export interface AuthenticatorViewProps {
   isMobile?: boolean;
 }
 
+// ----------------------------------------------------------------------------
+// 1. AuthenticatorView
+// - Centralized 2FA hub displaying live TOTP codes with search, copy, and CRUD controls.
+//
+// Args:
+//   - isUnlocked: Whether the vault is currently unlocked.
+//   - vaultHeaders: Vault entry headers used for linking and refresh triggers.
+//   - copiedFieldId: Currently highlighted copied field identifier.
+//   - onCopy: Copies a TOTP code to the clipboard with feedback.
+//   - onOpenLinkedEntry: Navigates to the vault card owning a linked TOTP field.
+//   - onSaveEntry: Persists standalone TOTP entries created or edited here.
+//   - onDeleteStandalone: Requests deletion of a standalone TOTP entry.
+//   - onToggleFavoriteStandalone: Toggles favorite state on a standalone TOTP entry.
+//   - onPromoteToCard: Promotes a standalone TOTP entry into a full vault card.
+//   - onVaultChanged: Refreshes parent vault state after TOTP mutations.
+//   - onNotify: Displays status or error toast messages.
+//   - onOpenAddTotp: Optional mobile handler to open the full-page add-TOTP flow.
+//   - onOpenEditTotp: Optional mobile handler to open the full-page edit-TOTP flow.
+//   - isMobile: Switches layout and FAB controls for mobile viewports.
+//
+// Return:
+//   - React.ReactElement: Rendered 2FA Authenticator Hub view.
+// ----------------------------------------------------------------------------
 export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
   isUnlocked,
   vaultHeaders,
@@ -96,6 +119,10 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
     enableTouch: isMobile,
   });
 
+  // --------------------------------------------------------------------------
+  // Handler: refreshCodes
+  // - Fetches the latest TOTP codes from the backend while preventing overlapping requests.
+  // --------------------------------------------------------------------------
   const refreshCodes = useCallback(async () => {
     if (!isUnlocked) {
       setItems([]);
@@ -194,6 +221,10 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
     );
   }, [items, searchQuery]);
 
+  // --------------------------------------------------------------------------
+  // Handler: handleOpenAdd
+  // - Opens the add-TOTP flow via mobile callback or desktop modal with optional secret.
+  // --------------------------------------------------------------------------
   const handleOpenAdd = (prefillSecret?: string) => {
     if (onOpenAddTotp) {
       onOpenAddTotp(prefillSecret);
@@ -204,6 +235,10 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
     setIsModalOpen(true);
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleQuickQrScanned
+  // - Parses a scanned otpauth URI and directly saves a standalone 2FA entry or falls back to the form.
+  // --------------------------------------------------------------------------
   const handleQuickQrScanned = async (uri: string) => {
     try {
       const parsed = await parseTotpUri(uri);
@@ -257,6 +292,10 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleOpenEditStandalone
+  // - Loads the full standalone TOTP entry and opens it in edit mode.
+  // --------------------------------------------------------------------------
   const handleOpenEditStandalone = async (entryId: string) => {
     const full = await getEntry(entryId);
     if (!full) return;

@@ -158,7 +158,22 @@ fn hostname_from_url(raw_url: &str) -> Option<String> {
     crate::autofill::parse_url_host_and_scheme(raw_url).map(|parsed| parsed.host)
 }
 
-/// Parses an unencrypted Bitwarden JSON export into categories and VaultEntry items.
+// ----------------------------------------------------------------------------
+// Bitwarden Importers (JSON & CSV)
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// 1. parse_bitwarden_json
+// - Parses an unencrypted Bitwarden JSON export into custom categories and
+//   PassVisor `VaultEntry` items.
+//
+// Args:
+//   - raw: UTF-8 JSON export content.
+//
+// Return:
+//   - Result<ParsedImportBatch, DbError>: Parsed categories, entries, and
+//     skipped-row count.
+// ----------------------------------------------------------------------------
 pub fn parse_bitwarden_json(raw: &str) -> Result<ParsedImportBatch, DbError> {
     let export: BitwardenExport = serde_json::from_str(raw).map_err(|e| {
         DbError::InvalidBackupFormat(format!("Invalid Bitwarden JSON file: {}", e))
@@ -319,7 +334,17 @@ fn build_imported_entry(
     }
 }
 
-/// Parses a Bitwarden CSV export into categories and VaultEntry items.
+// ----------------------------------------------------------------------------
+// 2. parse_bitwarden_csv
+// - Parses a Bitwarden CSV export into custom categories and `VaultEntry` items.
+//
+// Args:
+//   - raw: UTF-8 CSV export content.
+//
+// Return:
+//   - Result<ParsedImportBatch, DbError>: Parsed categories, entries, and
+//     skipped-row count.
+// ----------------------------------------------------------------------------
 pub fn parse_bitwarden_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
     let (mut reader, headers) = open_csv_reader(raw, "Bitwarden")?;
 
@@ -408,7 +433,20 @@ pub fn parse_bitwarden_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
     })
 }
 
-/// Parses a Chrome or Edge Password Manager CSV export (`name,url,username,password,note`).
+// ----------------------------------------------------------------------------
+// Browser & Password Manager CSV Importers
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// 3. parse_chrome_csv
+// - Parses a Chrome or Edge Password Manager CSV export into login entries.
+//
+// Args:
+//   - raw: UTF-8 CSV export content (`name,url,username,password,note`).
+//
+// Return:
+//   - Result<ParsedImportBatch, DbError>: Parsed login entries and skipped count.
+// ----------------------------------------------------------------------------
 pub fn parse_chrome_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
     let (mut reader, headers) = open_csv_reader(raw, "Chrome/Edge")?;
 
@@ -472,7 +510,17 @@ pub fn parse_chrome_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
     })
 }
 
-/// Parses a Mozilla Firefox Password Manager CSV export (`url,username,password,httpRealm,...`).
+// ----------------------------------------------------------------------------
+// 4. parse_firefox_csv
+// - Parses a Mozilla Firefox Password Manager CSV export into login entries,
+//   skipping internal `chrome://` and `about:` rows.
+//
+// Args:
+//   - raw: UTF-8 CSV export content (`url,username,password,httpRealm,...`).
+//
+// Return:
+//   - Result<ParsedImportBatch, DbError>: Parsed login entries and skipped count.
+// ----------------------------------------------------------------------------
 pub fn parse_firefox_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
     let (mut reader, headers) = open_csv_reader(raw, "Firefox")?;
 
@@ -542,7 +590,17 @@ pub fn parse_firefox_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
     })
 }
 
-/// Parses a 1Password CSV export (`Title,Url,Username,Password,OTPAuth,Notes,Type,Tags`).
+// ----------------------------------------------------------------------------
+// 5. parse_onepassword_csv
+// - Parses a 1Password CSV export into custom categories and `VaultEntry` items.
+//
+// Args:
+//   - raw: UTF-8 CSV export content (`Title,Url,Username,Password,OTPAuth,...`).
+//
+// Return:
+//   - Result<ParsedImportBatch, DbError>: Parsed categories, entries, and
+//     skipped-row count.
+// ----------------------------------------------------------------------------
 pub fn parse_onepassword_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
     let (mut reader, headers) = open_csv_reader(raw, "1Password")?;
 
@@ -624,12 +682,31 @@ pub fn parse_onepassword_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
     })
 }
 
-/// Parses a Google Passwords CSV export (`name,url,username,password,note`).
+// ----------------------------------------------------------------------------
+// 6. parse_google_csv
+// - Parses a Google Passwords CSV export by delegating to the Chrome CSV parser.
+//
+// Args:
+//   - raw: UTF-8 CSV export content (`name,url,username,password,note`).
+//
+// Return:
+//   - Result<ParsedImportBatch, DbError>: Parsed login entries and skipped count.
+// ----------------------------------------------------------------------------
 pub fn parse_google_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
     parse_chrome_csv(raw)
 }
 
-/// Parses an Apple Passwords / Safari CSV export (`Title,URL,Username,Password,Notes,OTPAuth`).
+// ----------------------------------------------------------------------------
+// 7. parse_apple_csv
+// - Parses an Apple Passwords / Safari CSV export into login entries with
+//   optional TOTP fields.
+//
+// Args:
+//   - raw: UTF-8 CSV export content (`Title,URL,Username,Password,Notes,OTPAuth`).
+//
+// Return:
+//   - Result<ParsedImportBatch, DbError>: Parsed login entries and skipped count.
+// ----------------------------------------------------------------------------
 pub fn parse_apple_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
     let (mut reader, headers) = open_csv_reader(raw, "Apple Passwords")?;
 
@@ -692,8 +769,23 @@ pub fn parse_apple_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
     })
 }
 
-/// Parses a KeePass 2.x / KeePassXC XML export (`<KeePassFile>...</KeePassFile>`).
-/// shortcut: binary .kdbx decryption is deferred; KeePass 2.x XML covers KeePass & KeePassXC exports offline.
+// ----------------------------------------------------------------------------
+// KeePass XML & 1Password 1PUX Archive Importers
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// 8. parse_keepass_xml
+// - Parses a KeePass 2.x / KeePassXC XML export into custom categories and
+//   `VaultEntry` items, skipping history and Recycle Bin entries.
+//   shortcut: binary .kdbx decryption is deferred; KeePass 2.x XML covers KeePass & KeePassXC exports offline.
+//
+// Args:
+//   - raw: UTF-8 XML export content (`<KeePassFile>...</KeePassFile>`).
+//
+// Return:
+//   - Result<ParsedImportBatch, DbError>: Parsed categories, entries, and
+//     skipped-row count.
+// ----------------------------------------------------------------------------
 pub fn parse_keepass_xml(raw: &str) -> Result<ParsedImportBatch, DbError> {
     if !raw.contains("<KeePassFile") && !raw.contains("<Entry") {
         return Err(DbError::InvalidBackupFormat(
@@ -1069,7 +1161,18 @@ struct OnePuxSectionField {
     value: serde_json::Value,
 }
 
-/// Parses a 1Password `.1pux` ZIP archive (or raw `export.data` JSON) into PassVisor entries.
+// ----------------------------------------------------------------------------
+// 9. parse_onepassword_1pux
+// - Parses a 1Password `.1pux` ZIP archive (or raw `export.data` JSON) into
+//   custom categories and `VaultEntry` items.
+//
+// Args:
+//   - raw_bytes: Raw bytes of a `.1pux` ZIP archive or uncompressed JSON.
+//
+// Return:
+//   - Result<ParsedImportBatch, DbError>: Parsed categories, entries, and
+//     skipped-row count.
+// ----------------------------------------------------------------------------
 pub fn parse_onepassword_1pux(raw_bytes: &[u8]) -> Result<ParsedImportBatch, DbError> {
     let json_bytes = if raw_bytes.starts_with(b"PK\x03\x04") {
         extract_1pux_export_data(raw_bytes)?
@@ -1179,7 +1282,21 @@ pub fn parse_onepassword_1pux(raw_bytes: &[u8]) -> Result<ParsedImportBatch, DbE
     })
 }
 
-/// Dispatches third-party file parsing by requested format (UTF-8 text formats).
+// ----------------------------------------------------------------------------
+// Unified Third-Party Import Dispatchers
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// 10. parse_third_party_import
+// - Dispatches UTF-8 third-party export parsing by requested `ThirdPartyFormat`.
+//
+// Args:
+//   - raw: UTF-8 export text content.
+//   - format: Third-party source format selector.
+//
+// Return:
+//   - Result<ParsedImportBatch, DbError>: Parsed import batch for the format.
+// ----------------------------------------------------------------------------
 pub fn parse_third_party_import(
     raw: &str,
     format: ThirdPartyFormat,
@@ -1197,7 +1314,18 @@ pub fn parse_third_party_import(
     }
 }
 
-/// Dispatches third-party file parsing from raw bytes (supports binary `.1pux` ZIP archives).
+// ----------------------------------------------------------------------------
+// 11. parse_third_party_import_bytes
+// - Dispatches third-party export parsing from raw bytes, supporting both
+//   binary `.1pux` ZIP archives and UTF-8 text formats.
+//
+// Args:
+//   - raw: Raw file byte slice.
+//   - format: Third-party source format selector.
+//
+// Return:
+//   - Result<ParsedImportBatch, DbError>: Parsed import batch for the format.
+// ----------------------------------------------------------------------------
 pub fn parse_third_party_import_bytes(
     raw: &[u8],
     format: ThirdPartyFormat,

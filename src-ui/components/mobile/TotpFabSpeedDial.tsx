@@ -21,6 +21,19 @@ export interface TotpFabSpeedDialProps {
   onManualEntry: () => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. TotpFabSpeedDial
+// - Portaled two-action speed-dial FAB for scanning QR codes or manual 2FA setup.
+//
+// Args:
+//   - isOpen: Controls expanded speed-dial menu visibility.
+//   - onOpenChange: Callback toggling the speed-dial open state.
+//   - onScanQr: Callback launching QR code scanning.
+//   - onManualEntry: Callback opening manual TOTP secret entry.
+//
+// Return:
+//   - React.ReactPortal | JSX.Element: Portaled speed-dial backdrop and FAB menu.
+// ----------------------------------------------------------------------------
 export const TotpFabSpeedDial: React.FC<TotpFabSpeedDialProps> = ({
   isOpen,
   onOpenChange,

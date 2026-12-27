@@ -12,6 +12,16 @@ export interface SelectedImportFile {
   webText?: string;
 }
 
+// ----------------------------------------------------------------------------
+// 1. extractBaseName
+// - Extracts the trailing filename from a filesystem path or Android content URI.
+//
+// Args:
+//   - pathOrUri: Native file path or `content://` URI string.
+//
+// Return:
+//   - string: Decoded filename segment, or the original input as fallback.
+// ----------------------------------------------------------------------------
 export function extractBaseName(pathOrUri: string): string {
   const decoded = pathOrUri.startsWith("content://")
     ? decodeURIComponent(pathOrUri)
@@ -20,6 +30,18 @@ export function extractBaseName(pathOrUri: string): string {
   return parts[parts.length - 1] || pathOrUri;
 }
 
+// ----------------------------------------------------------------------------
+// 2. pickSaveBackupPath
+// - Opens a native save dialog for encrypted backups or returns a web-download URI.
+//
+// Args:
+//   - defaultFileName: Suggested filename shown in the save dialog.
+//   - filterName: Display label for the file type filter.
+//   - extensions: Allowed file extensions without leading dots.
+//
+// Return:
+//   - Promise<string | null>: Selected destination path, or null if cancelled.
+// ----------------------------------------------------------------------------
 export async function pickSaveBackupPath(
   defaultFileName: string,
   filterName = "PassVisor Encrypted Backup",
@@ -36,6 +58,17 @@ export async function pickSaveBackupPath(
   return typeof selected === "string" && selected.length > 0 ? selected : null;
 }
 
+// ----------------------------------------------------------------------------
+// 3. pickOpenImportFile
+// - Opens a native file picker or browser file input for backup/import files.
+//
+// Args:
+//   - filterName: Display label for the native file filter.
+//   - extensions: Allowed file extensions without leading dots.
+//
+// Return:
+//   - Promise<SelectedImportFile | null>: Selected file metadata (and web text in dev).
+// ----------------------------------------------------------------------------
 export async function pickOpenImportFile(
   filterName: string,
   extensions: string[]
@@ -78,6 +111,13 @@ export async function pickOpenImportFile(
   return null;
 }
 
+// ----------------------------------------------------------------------------
+// 4. pickSyncFolder
+// - Opens a native directory picker for local-folder cloud sync, with dev fallback.
+//
+// Return:
+//   - Promise<string | null>: Selected folder path, or null if cancelled.
+// ----------------------------------------------------------------------------
 export async function pickSyncFolder(): Promise<string | null> {
   if (!isTauri()) {
     return "C:\\Users\\Demo\\OneDrive\\PassVisorSync";
@@ -90,6 +130,19 @@ export async function pickSyncFolder(): Promise<string | null> {
   return typeof selected === "string" && selected.length > 0 ? selected : null;
 }
 
+// ----------------------------------------------------------------------------
+// 5. saveTextFile
+// - Saves plain text content via native save dialog + fs plugin, or browser download.
+//
+// Args:
+//   - defaultFileName: Suggested output filename.
+//   - content: UTF-8 text payload to write.
+//   - filterName: Display label for the native file filter.
+//   - extensions: Allowed file extensions without leading dots.
+//
+// Return:
+//   - Promise<boolean>: True if saved successfully, false if user cancelled.
+// ----------------------------------------------------------------------------
 export async function saveTextFile(
   defaultFileName: string,
   content: string,

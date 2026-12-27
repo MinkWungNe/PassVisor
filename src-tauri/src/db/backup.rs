@@ -104,7 +104,19 @@ pub(crate) fn normalize_entry_key(title: &str, category: &str) -> (String, Strin
     (title.trim().to_lowercase(), category.trim().to_lowercase())
 }
 
-/// Collects all categories and decrypted entries from the unlocked vault into a Zeroizing payload.
+// ----------------------------------------------------------------------------
+// 1. collect_vault_backup_payload
+// - Collects all active categories, decrypted entries, and attachments from
+//   the unlocked vault into a zeroized backup payload.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//
+// Return:
+//   - Result<(VaultBackupPayload, [u8; 16], KdfParams), DbError>: Backup
+//     payload along with the vault's salt and Argon2id KDF parameters.
+// ----------------------------------------------------------------------------
 pub fn collect_vault_backup_payload(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -150,7 +162,20 @@ pub fn collect_vault_backup_payload(
     ))
 }
 
-/// Encrypts a VaultBackupPayload into a self-contained `.pvbackup` JSON byte vector.
+// ----------------------------------------------------------------------------
+// 2. seal_backup_payload
+// - Encrypts a `VaultBackupPayload` into a self-contained `.pvbackup` JSON
+//   envelope byte vector.
+//
+// Args:
+//   - payload: Decrypted vault backup payload to seal.
+//   - backup_key: 32-byte symmetric encryption key.
+//   - salt: 16-byte Argon2id salt recorded in the envelope header.
+//   - params: Argon2id KDF cost parameters recorded in the envelope header.
+//
+// Return:
+//   - Result<Vec<u8>, DbError>: Pretty-printed JSON bytes of `BackupEnvelope`.
+// ----------------------------------------------------------------------------
 pub fn seal_backup_payload(
     payload: &VaultBackupPayload,
     backup_key: &[u8; 32],
@@ -160,7 +185,20 @@ pub fn seal_backup_payload(
     seal_envelope_with_format(BACKUP_FORMAT_ID, payload, backup_key, salt, params)
 }
 
-/// Encrypts a VaultBackupPayload into an Encrypted JSON envelope (`passvisor-encrypted-json` v1).
+// ----------------------------------------------------------------------------
+// 3. seal_encrypted_json_payload
+// - Encrypts a `VaultBackupPayload` into a `passvisor-encrypted-json` v1
+//   envelope byte vector.
+//
+// Args:
+//   - payload: Decrypted vault backup payload to seal.
+//   - backup_key: 32-byte symmetric encryption key.
+//   - salt: 16-byte Argon2id salt recorded in the envelope header.
+//   - params: Argon2id KDF cost parameters recorded in the envelope header.
+//
+// Return:
+//   - Result<Vec<u8>, DbError>: Pretty-printed JSON bytes of `BackupEnvelope`.
+// ----------------------------------------------------------------------------
 pub fn seal_encrypted_json_payload(
     payload: &VaultBackupPayload,
     backup_key: &[u8; 32],
@@ -193,7 +231,17 @@ fn seal_envelope_with_format(
     Ok(serde_json::to_vec_pretty(&envelope)?)
 }
 
-/// Serializes vault entries into a plaintext CSV byte vector (caller must verify Master Password first).
+// ----------------------------------------------------------------------------
+// 4. serialize_vault_plaintext_csv
+// - Serializes decrypted vault entries (excluding standalone TOTP items) into
+//   a zeroized plaintext CSV byte vector.
+//
+// Args:
+//   - entries: Slice of decrypted vault entries to export.
+//
+// Return:
+//   - Result<Zeroizing<Vec<u8>>, DbError>: UTF-8 CSV bytes in zeroized memory.
+// ----------------------------------------------------------------------------
 pub fn serialize_vault_plaintext_csv(entries: &[VaultEntry]) -> Result<Zeroizing<Vec<u8>>, DbError> {
     let mut wtr = csv::Writer::from_writer(Vec::new());
     wtr.write_record([
@@ -254,7 +302,17 @@ pub fn serialize_vault_plaintext_csv(entries: &[VaultEntry]) -> Result<Zeroizing
     Ok(Zeroizing::new(bytes))
 }
 
-/// Parses and validates `.pvbackup` envelope headers & KDF cost bounds before key derivation.
+// ----------------------------------------------------------------------------
+// 5. parse_backup_envelope
+// - Parses and validates `.pvbackup` or encrypted-JSON envelope headers and
+//   enforces Argon2id KDF safety bounds before key derivation.
+//
+// Args:
+//   - raw: Raw UTF-8 JSON bytes of the backup envelope.
+//
+// Return:
+//   - Result<BackupEnvelope, DbError>: Validated backup envelope structure.
+// ----------------------------------------------------------------------------
 pub fn parse_backup_envelope(raw: &[u8]) -> Result<BackupEnvelope, DbError> {
     let envelope: BackupEnvelope = serde_json::from_slice(raw)?;
     if (envelope.format != BACKUP_FORMAT_ID && envelope.format != ENCRYPTED_JSON_FORMAT_ID)
@@ -279,7 +337,19 @@ pub fn parse_backup_envelope(raw: &[u8]) -> Result<BackupEnvelope, DbError> {
     Ok(envelope)
 }
 
-/// Decrypts an already-parsed BackupEnvelope using the supplied candidate key or password.
+// ----------------------------------------------------------------------------
+// 6. open_backup_envelope
+// - Decrypts a validated `BackupEnvelope` using either a candidate password
+//   or the active session master key.
+//
+// Args:
+//   - envelope: Validated backup envelope to decrypt.
+//   - password: Optional backup master password; uses active session key if None.
+//   - active_session_key: Current 32-byte unlocked vault master key.
+//
+// Return:
+//   - Result<VaultBackupPayload, DbError>: Decrypted vault backup payload.
+// ----------------------------------------------------------------------------
 pub fn open_backup_envelope(
     envelope: &BackupEnvelope,
     password: Option<Zeroizing<String>>,
@@ -309,7 +379,18 @@ pub fn open_backup_envelope(
     Ok(payload)
 }
 
-/// Computes preview counts (new entries vs conflicts) for incoming entries without mutating DB.
+// ----------------------------------------------------------------------------
+// 7. preview_entries_against_vault
+// - Computes new-entry and conflict counts for incoming entries without
+//   mutating the database.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - incoming: Slice of candidate entries to check against existing headers.
+//
+// Return:
+//   - Result<(usize, usize), DbError>: Tuple of `(new_entries, conflicts)`.
+// ----------------------------------------------------------------------------
 pub fn preview_entries_against_vault(
     conn: &Connection,
     incoming: &[VaultEntry],
@@ -336,7 +417,21 @@ pub fn preview_entries_against_vault(
     Ok((new_entries, conflicts))
 }
 
-/// Atomically imports categories and entries into the unlocked vault inside one SQLite transaction.
+// ----------------------------------------------------------------------------
+// 8. apply_vault_import
+// - Atomically imports categories and entries into the unlocked vault inside
+//   a single SQLite transaction.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - categories: Custom categories to create if absent.
+//   - entries: Decrypted entries to import under `conflict_mode`.
+//   - conflict_mode: Resolution strategy (`Skip`, `Overwrite`, or `KeepBoth`).
+//
+// Return:
+//   - Result<ImportResult, DbError>: Summary counts of the import operation.
+// ----------------------------------------------------------------------------
 pub fn apply_vault_import(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -347,7 +442,22 @@ pub fn apply_vault_import(
     apply_vault_import_with_attachments(conn, master_key, categories, entries, &[], conflict_mode)
 }
 
-/// Atomically imports categories, entries, and optional decrypted attachments inside one transaction.
+// ----------------------------------------------------------------------------
+// 9. apply_vault_import_with_attachments
+// - Atomically imports categories, entries, and optional decrypted attachments
+//   into the unlocked vault inside one IMMEDIATE SQLite transaction.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - categories: Custom categories to create if absent.
+//   - entries: Decrypted entries to import under `conflict_mode`.
+//   - attachments: Optional base64-encoded backup attachments to re-encrypt.
+//   - conflict_mode: Resolution strategy (`Skip`, `Overwrite`, or `KeepBoth`).
+//
+// Return:
+//   - Result<ImportResult, DbError>: Summary counts of the import operation.
+// ----------------------------------------------------------------------------
 pub fn apply_vault_import_with_attachments(
     conn: &Connection,
     master_key: &[u8; 32],

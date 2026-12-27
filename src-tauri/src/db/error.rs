@@ -6,6 +6,11 @@
 
 use thiserror::Error;
 
+// ----------------------------------------------------------------------------
+// 1. DbError
+// - Unified database error enum covering SQLite, cryptography, serialization,
+//   and vault domain state violations.
+// ----------------------------------------------------------------------------
 #[derive(Error, Debug)]
 pub enum DbError {
     #[error("SQLite database error: {0}")]

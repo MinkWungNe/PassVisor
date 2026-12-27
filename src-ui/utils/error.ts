@@ -3,10 +3,17 @@
 // Description: Shared error formatting utility for Tauri IPC and async hooks.
 // ============================================================================
 
-/**
- * Extracts a human-readable error message from Tauri CommandError objects,
- * standard Error instances, or arbitrary thrown values.
- */
+// ----------------------------------------------------------------------------
+// 1. getErrorMessage
+// - Extracts a human-readable message from Tauri errors, Error instances, or raw values.
+//
+// Args:
+//   - err: Thrown error value from IPC or async operations.
+//   - fallback: Optional default message when extraction yields nothing.
+//
+// Return:
+//   - string: Formatted error message suitable for display.
+// ----------------------------------------------------------------------------
 export function getErrorMessage(err: unknown, fallback?: string): string {
   if (typeof err === "object" && err !== null && "message" in err) {
     const msg = String((err as { message: unknown }).message);
@@ -16,9 +23,16 @@ export function getErrorMessage(err: unknown, fallback?: string): string {
   return fallback ?? String(err);
 }
 
-/**
- * Extracts the structured uppercase `code` string from a Tauri CommandError object.
- */
+// ----------------------------------------------------------------------------
+// 2. getErrorCode
+// - Extracts the structured uppercase error code from a Tauri CommandError.
+//
+// Args:
+//   - err: Thrown error object or Error instance containing a JSON payload.
+//
+// Return:
+//   - string | undefined: Machine-readable error code if present.
+// ----------------------------------------------------------------------------
 export function getErrorCode(err: unknown): string | undefined {
   if (typeof err === "object" && err !== null && "code" in err) {
     const code = (err as { code: unknown }).code;

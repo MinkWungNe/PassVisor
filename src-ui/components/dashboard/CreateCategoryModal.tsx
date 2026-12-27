@@ -25,6 +25,20 @@ export interface CreateCategoryModalProps {
   onCreated: (created: CustomCategory) => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. CreateCategoryModal
+// - Modal dialog for creating a custom vault label with validation and icon/color styling.
+//
+// Args:
+//   - isOpen: Controls modal visibility and resets form state on open.
+//   - onClose: Callback invoked when closing the modal.
+//   - existingNames: Existing category names used to prevent duplicates.
+//   - onCreateCategory: Persists the new custom category in the backend.
+//   - onCreated: Callback invoked with the newly created category record.
+//
+// Return:
+//   - React.ReactElement: Rendered create-category modal dialog.
+// ----------------------------------------------------------------------------
 export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
   isOpen,
   onClose,
@@ -47,6 +61,10 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
     }
   }, [isOpen, clearError]);
 
+  // --------------------------------------------------------------------------
+  // Handler: handleSubmit
+  // - Validates the category name, creates the category, and persists its visual style.
+  // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const check = validateCategoryName(name, existingNames);
@@ -82,6 +100,7 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
           }}
           placeholder={t("cat.namePlaceholder")}
           maxLength={32}
+          spotlight
           autoFocus
           disabled={isSaving}
         />

@@ -6,6 +6,17 @@
 import React from "react";
 import { KeyRound, CreditCard, FileText, Layers, Contact, Wifi, Terminal, Landmark } from "lucide-react";
 
+// ----------------------------------------------------------------------------
+// 1. getCategoryIcon
+// - Maps a vault item category identifier to its corresponding Lucide icon.
+//
+// Args:
+//   - category: Case-insensitive category key (e.g. login, card, note).
+//   - size: Optional icon pixel size (defaults to 15).
+//
+// Return:
+//   - React.ReactElement: Rendered Lucide icon for the category.
+// ----------------------------------------------------------------------------
 export function getCategoryIcon(category: string, size = 15): React.ReactElement {
   switch (category.toLowerCase()) {
     case "login":

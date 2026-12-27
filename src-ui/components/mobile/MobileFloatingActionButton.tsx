@@ -14,6 +14,17 @@ export interface MobileFloatingActionButtonProps {
   ariaLabel?: string;
 }
 
+// ----------------------------------------------------------------------------
+// 1. MobileFloatingActionButton
+// - Floating action button providing single-thumb access to item creation.
+//
+// Args:
+//   - onClick: Callback invoked when the FAB is tapped.
+//   - ariaLabel: Optional accessible label and tooltip text override.
+//
+// Return:
+//   - JSX.Element: Fixed bottom-right circular floating action button.
+// ----------------------------------------------------------------------------
 export const MobileFloatingActionButton: React.FC<
   MobileFloatingActionButtonProps
 > = ({ onClick, ariaLabel }) => {

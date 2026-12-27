@@ -19,6 +19,16 @@ const STOP_COLOR_STYLE: React.CSSProperties = {
   stopColor: "var(--glow-color, var(--spotlight-default-color))",
 };
 
+// ----------------------------------------------------------------------------
+// 1. supportsHover
+// - Detects whether the primary pointer supports hover interactions.
+//
+// Args:
+//   - none
+//
+// Return:
+//   - boolean: True when hover media query matches or window is unavailable.
+// ----------------------------------------------------------------------------
 function supportsHover(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
     return true;
@@ -26,10 +36,18 @@ function supportsHover(): boolean {
   return window.matchMedia("(hover: hover)").matches;
 }
 
-/**
- * Renders an overlay SVG stroke strictly along the container perimeter (`fill="none"`),
- * avoiding CSS `border-width` pixel-flooring and `mask-composite` corner thinning.
- */
+// ----------------------------------------------------------------------------
+// 2. SpotlightBorder
+// - Renders a single-pass SVG perimeter stroke driven by useSpotlight gradients.
+//
+// Args:
+//   - radius: Outer container border-radius in CSS pixels (defaults to 12).
+//   - glowSize: Radial spotlight gradient radius in pixels (defaults to 130).
+//   - strokeWidth: Vector stroke width in CSS pixels (defaults to 1.25).
+//
+// Return:
+//   - JSX.Element | null: Overlay SVG border or null on non-hover devices.
+// ----------------------------------------------------------------------------
 export const SpotlightBorder: React.FC<SpotlightBorderProps> = React.memo(
   ({ radius = 12, glowSize = 130, strokeWidth = 1.25 }) => {
     const rawId = useId();

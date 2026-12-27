@@ -21,6 +21,18 @@ export interface LabelBarProps {
   onToggleLabel: (labelName: string) => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. LabelBar
+// - Single-row label chip bar with an overflow popover and LabelPickerModal trigger.
+//
+// Args:
+//   - selectedLabels: Custom label names currently assigned to the entry.
+//   - availableLabels: Full list of custom categories available for assignment.
+//   - onToggleLabel: Adds or removes a label from the entry's selection.
+//
+// Return:
+//   - React.ReactElement: Rendered label strip with overflow popover and picker modal.
+// ----------------------------------------------------------------------------
 export const LabelBar: React.FC<LabelBarProps> = ({
   selectedLabels,
   availableLabels,

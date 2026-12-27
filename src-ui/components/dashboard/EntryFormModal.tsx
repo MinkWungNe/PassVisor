@@ -24,6 +24,25 @@ export interface EntryFormModalProps {
   isPromotingFromTotp?: boolean;
 }
 
+// ----------------------------------------------------------------------------
+// 1. EntryFormModal
+// - Desktop modal orchestrating template selection for new items and EntryForm editing.
+//
+// Args:
+//   - isOpen: Controls modal visibility and resets the picked template on close.
+//   - onClose: Callback invoked when dismissing the modal.
+//   - onSave: Persists a new or modified VaultEntry.
+//   - initialEntry: Existing entry to edit, or null/undefined when creating.
+//   - initialCategory: Active category or label used to prefill new entries.
+//   - customCategories: Available custom labels passed down to EntryForm.
+//   - onOpenGeneratorForField: Opens the password generator for a specific field ID.
+//   - generatedPassword: Generated password payload awaiting injection.
+//   - onConsumeGeneratedPassword: Clears the pending generated password after consumption.
+//   - isPromotingFromTotp: Indicates promotion from a standalone TOTP entry.
+//
+// Return:
+//   - React.ReactElement: Rendered modal displaying TemplatePickerContent or EntryForm.
+// ----------------------------------------------------------------------------
 export const EntryFormModal: React.FC<EntryFormModalProps> = ({
   isOpen,
   onClose,

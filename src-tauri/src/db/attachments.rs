@@ -57,10 +57,33 @@ pub struct RawAttachmentRow {
     pub sync_dirty: bool,
 }
 
+// ----------------------------------------------------------------------------
+// 1. attachment_aad
+// - Builds the versioned Associated Authenticated Data (AAD) binding an
+//   attachment ciphertext to its parent entry and attachment IDs.
+//
+// Args:
+//   - entry_id: Parent vault entry UUID.
+//   - attachment_id: Attachment UUID.
+//
+// Return:
+//   - Vec<u8>: UTF-8 AAD byte sequence.
+// ----------------------------------------------------------------------------
 pub fn attachment_aad(entry_id: &str, attachment_id: &str) -> Vec<u8> {
     format!("passvisor-att|v1|{}|{}", entry_id, attachment_id).into_bytes()
 }
 
+// ----------------------------------------------------------------------------
+// 2. sanitize_attachment_filename
+// - Strips directory components, rejects control characters or dot segments,
+//   and caps the filename length.
+//
+// Args:
+//   - raw: Raw user-supplied filename or path.
+//
+// Return:
+//   - Result<String, DbError>: Safe sanitized basename.
+// ----------------------------------------------------------------------------
 pub fn sanitize_attachment_filename(raw: &str) -> Result<String, DbError> {
     let base = raw
         .rsplit(['/', '\\'])
@@ -77,6 +100,17 @@ pub fn sanitize_attachment_filename(raw: &str) -> Result<String, DbError> {
     Ok(clean)
 }
 
+// ----------------------------------------------------------------------------
+// 3. infer_mime_type
+// - Infers a MIME type string from the file extension, defaulting to
+//   `application/octet-stream`.
+//
+// Args:
+//   - filename: Sanitized filename with optional extension.
+//
+// Return:
+//   - String: Inferred MIME content type.
+// ----------------------------------------------------------------------------
 pub fn infer_mime_type(filename: &str) -> String {
     let ext = filename
         .rsplit('.')
@@ -97,7 +131,17 @@ pub fn infer_mime_type(filename: &str) -> String {
     .to_string()
 }
 
-/// Lists lightweight metadata for all active attachments belonging to an entry.
+// ----------------------------------------------------------------------------
+// 4. list_entry_attachments
+// - Lists lightweight metadata for all active attachments belonging to an entry.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - entry_id: Parent vault entry UUID.
+//
+// Return:
+//   - Result<Vec<AttachmentMeta>, DbError>: Active attachment metadata records.
+// ----------------------------------------------------------------------------
 pub fn list_entry_attachments(
     conn: &Connection,
     entry_id: &str,
@@ -126,7 +170,22 @@ pub fn list_entry_attachments(
     Ok(out)
 }
 
-/// Encrypts raw attachment bytes with AAD binding and persists into `attachments`.
+// ----------------------------------------------------------------------------
+// 5. add_entry_attachment
+// - Validates size/count limits, encrypts raw attachment bytes with AAD
+//   binding, and persists the row into `attachments`.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - entry_id: Parent vault entry UUID.
+//   - filename: Raw filename to sanitize and store.
+//   - mime_type: Optional explicit MIME type override.
+//   - raw_bytes: Plaintext attachment byte slice.
+//
+// Return:
+//   - Result<AttachmentMeta, DbError>: Metadata of the newly stored attachment.
+// ----------------------------------------------------------------------------
 pub fn add_entry_attachment(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -211,7 +270,20 @@ pub fn add_entry_attachment(
     })
 }
 
-/// Decrypts a single active attachment's contents into a Zeroizing byte buffer.
+// ----------------------------------------------------------------------------
+// 6. get_entry_attachment_bytes
+// - Fetches and decrypts a single active attachment's contents into a
+//   zeroized byte buffer.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - attachment_id: Attachment UUID to decrypt.
+//
+// Return:
+//   - Result<Option<(AttachmentMeta, Zeroizing<Vec<u8>>)>, DbError>: Metadata
+//     and plaintext bytes, or None if not found.
+// ----------------------------------------------------------------------------
 pub fn get_entry_attachment_bytes(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -249,7 +321,18 @@ pub fn get_entry_attachment_bytes(
     Ok(Some((meta, plaintext)))
 }
 
-/// Scrubs and tombstones an attachment so deletion propagates cleanly via BYOS sync.
+// ----------------------------------------------------------------------------
+// 7. delete_entry_attachment
+// - Scrubs encrypted bytes and tombstones an attachment so deletion propagates
+//   cleanly via BYOS sync.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - attachment_id: Attachment UUID to delete.
+//
+// Return:
+//   - Result<bool, DbError>: True if an active attachment was tombstoned.
+// ----------------------------------------------------------------------------
 pub fn delete_entry_attachment(conn: &Connection, attachment_id: &str) -> Result<bool, DbError> {
     let now = current_unix_timestamp();
     let device_id = get_or_create_local_device_id(conn)?;
@@ -303,14 +386,46 @@ fn query_attachments(conn: &Connection, only_dirty: bool) -> Result<Vec<RawAttac
     Ok(out)
 }
 
+// ----------------------------------------------------------------------------
+// 8. list_all_attachments
+// - Lists all attachment rows (including tombstones) for full sync checkpoints.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<Vec<RawAttachmentRow>, DbError>: Complete list of attachment rows.
+// ----------------------------------------------------------------------------
 pub fn list_all_attachments(conn: &Connection) -> Result<Vec<RawAttachmentRow>, DbError> {
     query_attachments(conn, false)
 }
 
+// ----------------------------------------------------------------------------
+// 9. list_dirty_attachments
+// - Lists all attachment rows marked `sync_dirty = 1` awaiting sync upload.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<Vec<RawAttachmentRow>, DbError>: Pending dirty attachment rows.
+// ----------------------------------------------------------------------------
 pub fn list_dirty_attachments(conn: &Connection) -> Result<Vec<RawAttachmentRow>, DbError> {
     query_attachments(conn, true)
 }
 
+// ----------------------------------------------------------------------------
+// 10. mark_synced_attachment_revisions
+// - Clears `sync_dirty = 0` only for attachments whose revision still matches
+//   the uploaded revision.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - att_revs: Slice of `(attachment_id, revision)` pairs uploaded to remote.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on commit.
+// ----------------------------------------------------------------------------
 pub fn mark_synced_attachment_revisions(
     conn: &Connection,
     att_revs: &[(String, i64)],
@@ -331,7 +446,19 @@ pub fn mark_synced_attachment_revisions(
     Ok(())
 }
 
-/// Re-encrypts all active attachments from `old_key` to `new_key` inside an active transaction.
+// ----------------------------------------------------------------------------
+// 11. reencrypt_attachments_in_tx
+// - Re-encrypts all active attachments from `old_key` to `new_key` inside an
+//   active SQLite transaction during master-key rotation.
+//
+// Args:
+//   - tx: Active SQLite transaction.
+//   - old_key: Previous 32-byte master key.
+//   - new_key: New 32-byte master key.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on success.
+// ----------------------------------------------------------------------------
 pub(crate) fn reencrypt_attachments_in_tx(
     tx: &Transaction<'_>,
     old_key: &[u8; 32],

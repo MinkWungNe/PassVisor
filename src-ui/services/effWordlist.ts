@@ -47,6 +47,10 @@ const RAW_WORDS =
   "mole moll molt monk mono mood moon moor moot mope mops more morn moss most mote moth move mown much muck muff mugs " +
   "mule mull mumm mump mumps";
 
+// ----------------------------------------------------------------------------
+// 1. PASSPHRASE_WORDLIST
+// - Immutable 512-word Diceware dictionary (9.0 bits/word) derived from RAW_WORDS.
+// ----------------------------------------------------------------------------
 export const PASSPHRASE_WORDLIST: readonly string[] = Object.freeze(
   Array.from(
     new Set(

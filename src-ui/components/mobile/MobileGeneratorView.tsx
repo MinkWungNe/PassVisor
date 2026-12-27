@@ -10,6 +10,16 @@ export interface MobileGeneratorViewProps {
   onCopy: (text: string, fieldId?: string, isSensitive?: boolean) => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. MobileGeneratorView
+// - Fullscreen mobile wrapper hosting PasswordGeneratorContent in mobile mode.
+//
+// Args:
+//   - onCopy: Callback copying the generated password to clipboard securely.
+//
+// Return:
+//   - JSX.Element: Scrollable mobile password generator view.
+// ----------------------------------------------------------------------------
 export const MobileGeneratorView: React.FC<MobileGeneratorViewProps> = ({
   onCopy,
 }) => {

@@ -23,6 +23,16 @@ pub struct StorageLocation {
     pub db_path: PathBuf,
 }
 
+// ----------------------------------------------------------------------------
+// 1. has_portable_marker
+// - Checks whether a directory contains a `portable.flag` file or `data/` folder.
+//
+// Args:
+//   - dir: Executable directory to inspect.
+//
+// Return:
+//   - bool: `true` if Portable mode markers are present.
+// ----------------------------------------------------------------------------
 fn has_portable_marker(dir: &Path) -> bool {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -36,8 +46,18 @@ fn has_portable_marker(dir: &Path) -> bool {
     dir.join("data").is_dir()
 }
 
-/// Resolves whether PassVisor runs in True Portable mode (`<exe_dir>/data/vault.db`)
-/// or standard Installed mode (`<app_data_dir>/vault.db`).
+// ----------------------------------------------------------------------------
+// 2. resolve_desktop_storage_location
+// - Resolves whether PassVisor runs in True Portable mode (`<exe_dir>/data/vault.db`)
+//   or standard Installed mode (`<app_data_dir>/vault.db`).
+//
+// Args:
+//   - exe_dir: Optional directory containing the running executable.
+//   - app_data_dir: OS-managed application data directory for Installed mode.
+//
+// Return:
+//   - StorageLocation: Resolved storage mode, data directory, and SQLite DB path.
+// ----------------------------------------------------------------------------
 pub fn resolve_desktop_storage_location(
     exe_dir: Option<&Path>,
     app_data_dir: &Path,
@@ -61,13 +81,32 @@ pub fn resolve_desktop_storage_location(
     }
 }
 
-/// Resolves `<exe_dir>/data/webview` when running in Portable mode so desktop
-/// WebView2 cache and preferences also stay inside the portable folder.
+// ----------------------------------------------------------------------------
+// 3. resolve_portable_webview_dir
+// - Resolves `<exe_dir>/data/webview` when running in Portable mode so desktop
+//   WebView2 cache and preferences stay inside the portable folder.
+//
+// Args:
+//   - exe_dir: Optional directory containing the running executable.
+//
+// Return:
+//   - Option<PathBuf>: Portable WebView data directory, or `None` in Installed mode.
+// ----------------------------------------------------------------------------
 pub fn resolve_portable_webview_dir(exe_dir: Option<&Path>) -> Option<PathBuf> {
     exe_dir.filter(|dir| has_portable_marker(dir)).map(|dir| dir.join("data").join("webview"))
 }
 
-/// Creates storage directory if absent and verifies real write permissions before opening SQLite.
+// ----------------------------------------------------------------------------
+// 4. ensure_writable_storage_dir
+// - Creates the storage directory if absent and verifies real write permissions
+//   using a temporary probe file before opening SQLite.
+//
+// Args:
+//   - location: Resolved `StorageLocation` whose `data_dir` will be probed.
+//
+// Return:
+//   - Result<(), String>: `Ok(())` if writable, or an actionable error message.
+// ----------------------------------------------------------------------------
 pub fn ensure_writable_storage_dir(location: &StorageLocation) -> Result<(), String> {
     if let Err(err) = fs::create_dir_all(&location.data_dir) {
         return Err(format!(

@@ -22,6 +22,20 @@ export interface ModalProps {
 // Tracks open modal order so Escape only closes the topmost modal (LIFO).
 const modalStack: symbol[] = [];
 
+// ----------------------------------------------------------------------------
+// 1. Modal
+// - Portaled dialog overlay with LIFO Escape stack handling and backdrop dismiss.
+//
+// Args:
+//   - isOpen: Controls modal visibility and presence animation.
+//   - onClose: Callback invoked on backdrop click, close button, or Escape key.
+//   - title: Header title and accessible dialog label.
+//   - children: Dialog body content.
+//   - maxWidth: Optional dialog max-width preset ("sm" | "md" | "lg" | "xl").
+//
+// Return:
+//   - React.ReactPortal | JSX.Element | null: Rendered modal overlay or null.
+// ----------------------------------------------------------------------------
 export const Modal: React.FC<ModalProps> = ({
   isOpen,
   onClose,

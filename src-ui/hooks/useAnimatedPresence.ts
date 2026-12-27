@@ -10,6 +10,17 @@ export interface AnimatedPresenceState {
   shouldRender: boolean;
 }
 
+// ----------------------------------------------------------------------------
+// 1. useAnimatedPresence
+// - Pairs instant mount with delayed unmount so CSS exit animations complete.
+//
+// Args:
+//   - isOpen: Whether the target element should be visible.
+//   - exitDurationMs: Delay in milliseconds before unmounting on close.
+//
+// Return:
+//   - AnimatedPresenceState: Flag indicating whether the element should render.
+// ----------------------------------------------------------------------------
 export function useAnimatedPresence(
   isOpen: boolean,
   exitDurationMs = 240
@@ -34,14 +45,32 @@ export const FAB_ENTER_STAGGER_MS = 45;
 export const FAB_EXIT_STAGGER_MS = 60;
 export const FAB_EXIT_ANIM_MS = 170;
 
+// ----------------------------------------------------------------------------
+// 2. getFabExitDurationMs
+// - Computes total exit duration needed for staggered Speed-Dial FAB pills.
+//
+// Args:
+//   - total: Total number of Speed-Dial pill items.
+//
+// Return:
+//   - number: Exit animation duration in milliseconds including buffer.
+// ----------------------------------------------------------------------------
 export function getFabExitDurationMs(total: number): number {
   return FAB_EXIT_ANIM_MS + Math.max(0, total - 1) * FAB_EXIT_STAGGER_MS + 60;
 }
 
-/**
- * Returns right-anchored staggered zoom+slide CSS keyframe props for Speed-Dial pills.
- * Enter animates bottom-to-top from the FAB; exit collapses top-to-bottom back into it.
- */
+// ----------------------------------------------------------------------------
+// 3. getStaggeredFabPillMotion
+// - Builds staggered zoom and slide CSS motion props for Speed-Dial pills.
+//
+// Args:
+//   - isOpen: Whether the Speed-Dial menu is opening or closing.
+//   - index: Zero-based index of the pill in the menu list.
+//   - total: Total number of pills in the menu list.
+//
+// Return:
+//   - Object: Inline animationDelay style and Tailwind motion className.
+// ----------------------------------------------------------------------------
 export function getStaggeredFabPillMotion(
   isOpen: boolean,
   index: number,

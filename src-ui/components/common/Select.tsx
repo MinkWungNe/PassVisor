@@ -33,6 +33,27 @@ export interface SelectProps {
   className?: string;
 }
 
+// ----------------------------------------------------------------------------
+// 1. Select
+// - Portal-rendered accessible dropdown select with auto-flip and keyboard nav.
+//
+// Args:
+//   - value: Currently selected option value.
+//   - onChange: Callback invoked when an option is selected.
+//   - options: List of selectable options with optional icons and groups.
+//   - placeholder: Fallback label shown when no option matches value.
+//   - ariaLabel: Accessible label for trigger combobox and listbox menu.
+//   - disabled: Disables trigger interaction when true.
+//   - size: Visual density preset ("xs" | "sm" | "md").
+//   - variant: Trigger surface style ("default" | "ghost").
+//   - spotlight: Enables SpotlightBorder hover glow on the trigger.
+//   - align: Horizontal menu alignment relative to trigger ("left" | "right").
+//   - menuMinWidth: Minimum dropdown menu width in pixels.
+//   - className: Optional additional trigger classes.
+//
+// Return:
+//   - JSX.Element: Trigger button and portaled dropdown listbox.
+// ----------------------------------------------------------------------------
 export const Select: React.FC<SelectProps> = ({
   value,
   onChange,
@@ -78,6 +99,10 @@ export const Select: React.FC<SelectProps> = ({
     return sections;
   }, [options]);
 
+  // --------------------------------------------------------------------------
+  // Handler: computePosition
+  // - Calculates viewport-clamped dropdown coordinates and auto-flip direction.
+  // --------------------------------------------------------------------------
   const computePosition = () => {
     const trigger = triggerRef.current;
     if (!trigger) return { top: 0, left: 0, width: menuMinWidth, openUp: false };
@@ -122,36 +147,45 @@ export const Select: React.FC<SelectProps> = ({
     const handleResize = () => setIsOpen(false);
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        setIsOpen(false);
-        triggerRef.current?.focus();
-      } else if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setActiveIndex((prev) => {
-          for (let step = 1; step <= options.length; step += 1) {
-            const next = (prev + step) % options.length;
-            if (!options[next]?.disabled) return next;
-          }
-          return prev;
-        });
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setActiveIndex((prev) => {
-          for (let step = 1; step <= options.length; step += 1) {
-            const next = (prev - step + options.length) % options.length;
-            if (!options[next]?.disabled) return next;
-          }
-          return prev;
-        });
-      } else if (e.key === "Enter" || e.key === " ") {
-        if (activeIndex >= 0 && options[activeIndex] && !options[activeIndex].disabled) {
+      switch (e.key) {
+        case "Escape":
           e.preventDefault();
-          onChange(options[activeIndex].value);
+          e.stopPropagation();
           setIsOpen(false);
           triggerRef.current?.focus();
-        }
+          break;
+
+        case "ArrowDown":
+          e.preventDefault();
+          setActiveIndex((prev) => {
+            for (let step = 1; step <= options.length; step += 1) {
+              const next = (prev + step) % options.length;
+              if (!options[next]?.disabled) return next;
+            }
+            return prev;
+          });
+          break;
+
+        case "ArrowUp":
+          e.preventDefault();
+          setActiveIndex((prev) => {
+            for (let step = 1; step <= options.length; step += 1) {
+              const next = (prev - step + options.length) % options.length;
+              if (!options[next]?.disabled) return next;
+            }
+            return prev;
+          });
+          break;
+
+        case "Enter":
+        case " ":
+          if (activeIndex >= 0 && options[activeIndex] && !options[activeIndex].disabled) {
+            e.preventDefault();
+            onChange(options[activeIndex].value);
+            setIsOpen(false);
+            triggerRef.current?.focus();
+          }
+          break;
       }
     };
 

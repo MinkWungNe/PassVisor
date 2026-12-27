@@ -20,6 +20,17 @@ use crate::db::{
 use super::error::CommandError;
 use super::state::AppState;
 
+// ----------------------------------------------------------------------------
+// 1. read_user_selected_bytes
+// - Reads raw bytes from a user-selected filesystem path or content/file URI.
+//
+// Args:
+//   - app: Tauri application handle for URI-based filesystem access.
+//   - file_path: Local path or `content://` / `file://` URI.
+//
+// Return:
+//   - Result<Vec<u8>, CommandError>: Raw file bytes read from disk or URI.
+// ----------------------------------------------------------------------------
 fn read_user_selected_bytes(app: &AppHandle, file_path: &str) -> Result<Vec<u8>, CommandError> {
     if file_path.starts_with("content://") || file_path.starts_with("file://") {
         let url = tauri::Url::parse(file_path)
@@ -33,6 +44,18 @@ fn read_user_selected_bytes(app: &AppHandle, file_path: &str) -> Result<Vec<u8>,
     }
 }
 
+// ----------------------------------------------------------------------------
+// 2. write_user_selected_bytes
+// - Writes raw export bytes to a user-selected filesystem path or content/file URI.
+//
+// Args:
+//   - app: Tauri application handle for URI-based filesystem access.
+//   - file_path: Destination local path or `content://` / `file://` URI.
+//   - data: Byte slice to write.
+//
+// Return:
+//   - Result<(), CommandError>: Ok on successful write.
+// ----------------------------------------------------------------------------
 fn write_user_selected_bytes(
     app: &AppHandle,
     file_path: &str,
@@ -55,12 +78,32 @@ fn write_user_selected_bytes(
     }
 }
 
+// ----------------------------------------------------------------------------
+// 3. normalize_optional_password
+// - Wraps a non-empty optional password string in Zeroizing, dropping empty values.
+//
+// Args:
+//   - raw: Optional plaintext password supplied by the user.
+//
+// Return:
+//   - Option<Zeroizing<String>>: Zeroized password if non-empty, otherwise None.
+// ----------------------------------------------------------------------------
 fn normalize_optional_password(raw: Option<String>) -> Option<Zeroizing<String>> {
     raw.map(Zeroizing::new)
         .filter(|s| !s.is_empty())
 }
 
-/// Core execution logic for serializing and encrypting a `.pvbackup` payload.
+// ----------------------------------------------------------------------------
+// 4. exec_export_vault_backup_bytes
+// - Serializes and encrypts the unlocked vault into `.pvbackup` envelope bytes.
+//
+// Args:
+//   - state: Shared application state holding the SQLite connection and session.
+//   - backup_password: Optional dedicated backup password; defaults to master key.
+//
+// Return:
+//   - Result<Vec<u8>, CommandError>: Encrypted `.pvbackup` payload bytes.
+// ----------------------------------------------------------------------------
 pub async fn exec_export_vault_backup_bytes(
     state: &AppState,
     backup_password: Option<Zeroizing<String>>,
@@ -111,7 +154,19 @@ pub async fn exec_export_vault_backup_bytes(
     .map_err(|e| CommandError::InternalError(e.to_string()))?
 }
 
-/// Exports the vault in `.pvbackup`, Encrypted JSON, or Plaintext CSV after verifying Master Password.
+// ----------------------------------------------------------------------------
+// 5. exec_export_vault_with_reauth_bytes
+// - Re-verifies the Master Password and exports the vault in the requested format.
+//
+// Args:
+//   - state: Shared application state holding the SQLite connection and session.
+//   - format: Target export format (`.pvbackup`, Encrypted JSON, or Plaintext CSV).
+//   - master_password: Zeroized current Master Password for re-authentication.
+//   - backup_password: Optional separate encryption password for encrypted formats.
+//
+// Return:
+//   - Result<Zeroizing<Vec<u8>>, CommandError>: Serialized export bytes in zeroized memory.
+// ----------------------------------------------------------------------------
 pub async fn exec_export_vault_with_reauth_bytes(
     state: &AppState,
     format: ExportFormat,
@@ -219,7 +274,18 @@ pub async fn export_vault_backup(
     Ok(byte_len)
 }
 
-/// Decrypts raw `.pvbackup` bytes and computes preview stats without modifying SQLite.
+// ----------------------------------------------------------------------------
+// 6. exec_preview_vault_backup_bytes
+// - Decrypts `.pvbackup` bytes and computes import conflict counts without mutating SQLite.
+//
+// Args:
+//   - state: Shared application state holding the SQLite connection and session.
+//   - raw_bytes: Raw `.pvbackup` file bytes.
+//   - backup_password: Optional password used to open the backup envelope.
+//
+// Return:
+//   - Result<BackupPreview, CommandError>: Entry, category, and conflict preview counts.
+// ----------------------------------------------------------------------------
 pub async fn exec_preview_vault_backup_bytes(
     state: &AppState,
     raw_bytes: Vec<u8>,
@@ -266,7 +332,19 @@ pub async fn preview_vault_backup(
         .await
 }
 
-/// Decrypts raw `.pvbackup` bytes and commits entries/categories inside one SQLite transaction.
+// ----------------------------------------------------------------------------
+// 7. exec_import_vault_backup_bytes
+// - Decrypts `.pvbackup` bytes and atomically commits categories, entries, and attachments.
+//
+// Args:
+//   - state: Shared application state holding the SQLite connection and session.
+//   - raw_bytes: Raw `.pvbackup` file bytes.
+//   - backup_password: Optional password used to open the backup envelope.
+//   - conflict_mode: Resolution strategy when imported entry IDs already exist.
+//
+// Return:
+//   - Result<ImportResult, CommandError>: Summary of imported, updated, and skipped records.
+// ----------------------------------------------------------------------------
 pub async fn exec_import_vault_backup_bytes(
     state: &AppState,
     raw_bytes: Vec<u8>,
@@ -317,7 +395,18 @@ pub async fn import_vault_backup(
     .await
 }
 
-/// Parses raw Bitwarden JSON/CSV or Chrome CSV text and returns conflict preview counts.
+// ----------------------------------------------------------------------------
+// 8. exec_preview_third_party_bytes
+// - Parses third-party export text and computes conflict preview counts without writing.
+//
+// Args:
+//   - state: Shared application state holding the SQLite connection and session.
+//   - raw_text: Zeroized UTF-8 export contents (Bitwarden JSON/CSV or Chrome CSV).
+//   - format: Third-party export format identifier.
+//
+// Return:
+//   - Result<ThirdPartyPreview, CommandError>: Parsed entry, conflict, and skipped counts.
+// ----------------------------------------------------------------------------
 pub async fn exec_preview_third_party_bytes(
     state: &AppState,
     raw_text: Zeroizing<String>,
@@ -376,7 +465,19 @@ pub async fn preview_third_party_import(
     .map_err(|e| CommandError::InternalError(e.to_string()))?
 }
 
-/// Parses and atomically commits a Bitwarden JSON/CSV or Chrome/Edge CSV payload into SQLite.
+// ----------------------------------------------------------------------------
+// 9. exec_import_third_party_bytes
+// - Parses and atomically commits a third-party export text payload into SQLite.
+//
+// Args:
+//   - state: Shared application state holding the SQLite connection and session.
+//   - raw_text: Zeroized UTF-8 export contents (Bitwarden JSON/CSV or Chrome CSV).
+//   - format: Third-party export format identifier.
+//   - conflict_mode: Resolution strategy for existing entries.
+//
+// Return:
+//   - Result<ImportResult, CommandError>: Summary of imported, updated, and skipped records.
+// ----------------------------------------------------------------------------
 pub async fn exec_import_third_party_bytes(
     state: &AppState,
     raw_text: Zeroizing<String>,

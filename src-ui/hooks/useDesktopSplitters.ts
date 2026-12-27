@@ -6,6 +6,17 @@
 
 import React, { useEffect, useRef, useState } from "react";
 
+// ----------------------------------------------------------------------------
+// 1. updateSplitterY
+// - Updates the `--mouse-y` CSS variable on a splitter element for cursor glow.
+//
+// Args:
+//   - el: Target splitter DOM element.
+//   - clientY: Pointer vertical coordinate in viewport pixels.
+//
+// Return:
+//   - void
+// ----------------------------------------------------------------------------
 function updateSplitterY(el: HTMLDivElement | null, clientY: number) {
   if (!el) return;
   const rect = el.getBoundingClientRect();
@@ -24,6 +35,16 @@ export interface DesktopSplittersState {
   startListResize: (e: React.MouseEvent<HTMLDivElement>) => void;
 }
 
+// ----------------------------------------------------------------------------
+// 2. useDesktopSplitters
+// - Manages resizable sidebar and entry-list widths with collapse snapping.
+//
+// Args:
+//   - None.
+//
+// Return:
+//   - DesktopSplittersState: Column widths, resize flags, refs, and starters.
+// ----------------------------------------------------------------------------
 export function useDesktopSplitters(): DesktopSplittersState {
   const [sidebarWidth, setSidebarWidth] = useState<number>(224);
   const sidebarWidthRef = useRef<number>(sidebarWidth);
@@ -92,11 +113,19 @@ export function useDesktopSplitters(): DesktopSplittersState {
     };
   }, [isResizingSidebar, isResizingList]);
 
+  // --------------------------------------------------------------------------
+  // Handler: startSidebarResize
+  // - Begins horizontal drag resizing for the left navigation sidebar.
+  // --------------------------------------------------------------------------
   const startSidebarResize = (e: React.MouseEvent<HTMLDivElement>) => {
     updateSplitterY(sidebarSplitterRef.current, e.clientY);
     setIsResizingSidebar(true);
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: startListResize
+  // - Begins horizontal drag resizing for the middle entry list column.
+  // --------------------------------------------------------------------------
   const startListResize = (e: React.MouseEvent<HTMLDivElement>) => {
     updateSplitterY(listSplitterRef.current, e.clientY);
     setIsResizingList(true);

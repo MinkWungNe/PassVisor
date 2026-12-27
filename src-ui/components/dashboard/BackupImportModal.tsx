@@ -83,6 +83,16 @@ const CONFLICT_MODES: Array<{ id: ConflictMode; labelKey: TranslationKey }> = [
   { id: "keep_both", labelKey: "backup.conflictKeepBoth" },
 ];
 
+// ----------------------------------------------------------------------------
+// 1. extractErrorCode
+// - Extracts a structured backend error code from an error object or JSON message.
+//
+// Args:
+//   - err: Unknown thrown value from a Tauri command or promise rejection.
+//
+// Return:
+//   - string | null: Extracted error code string, or null if unavailable.
+// ----------------------------------------------------------------------------
 function extractErrorCode(err: unknown): string | null {
   if (typeof err === "object" && err !== null && "code" in err) {
     return String((err as { code?: unknown }).code);
@@ -103,6 +113,17 @@ interface WizardStepperProps {
   labels: [string, string];
 }
 
+// ----------------------------------------------------------------------------
+// 2. WizardStepper
+// - Renders a compact 2-step progress indicator for the export and import wizards.
+//
+// Args:
+//   - step: Active wizard step (1 or 2).
+//   - labels: Pair of localized step labels.
+//
+// Return:
+//   - React.ReactElement: Rendered horizontal stepper header.
+// ----------------------------------------------------------------------------
 const WizardStepper: React.FC<WizardStepperProps> = ({ step, labels }) => (
   <div className="flex items-center justify-center gap-2.5 py-0.5 text-[11px] font-medium select-none">
     {labels.map((label, idx) => {
@@ -146,6 +167,19 @@ const WizardStepper: React.FC<WizardStepperProps> = ({ step, labels }) => (
   </div>
 );
 
+// ----------------------------------------------------------------------------
+// 3. BackupImportModal
+// - Two-tab wizard modal for exporting encrypted/CSV backups and importing vault data.
+//
+// Args:
+//   - isOpen: Controls modal visibility and resets wizard state on close.
+//   - onClose: Callback invoked when closing the modal.
+//   - onNotify: Displays status or error toast notifications.
+//   - onImported: Refreshes vault data after a successful import.
+//
+// Return:
+//   - React.ReactElement: Rendered backup export and import wizard modal.
+// ----------------------------------------------------------------------------
 export const BackupImportModal: React.FC<BackupImportModalProps> = ({
   isOpen,
   onClose,
@@ -227,6 +261,10 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
     return t("backup.errGeneric");
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleExport
+  // - Validates export credentials, prompts for a save path, and writes the backup file.
+  // --------------------------------------------------------------------------
   const handleExport = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (isBusy) return;
@@ -298,6 +336,10 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: runInspection
+  // - Previews the selected backup or third-party file and detects whether a password is needed.
+  // --------------------------------------------------------------------------
   const runInspection = async (file: SelectedImportFile, passwordAttempt: string | null) => {
     const reqId = ++inspectIdRef.current;
     setIsInspecting(true);
@@ -376,6 +418,10 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
     setError(null);
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleExecuteImport
+  // - Commits the inspected backup or third-party file into the vault using the chosen conflict mode.
+  // --------------------------------------------------------------------------
   const handleExecuteImport = async () => {
     if (!selectedFile || isBusy || isInspecting) return;
     setError(null);

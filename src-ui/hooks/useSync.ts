@@ -42,6 +42,16 @@ export interface SyncHookState {
   dismissRemoteReauth: () => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. useSync
+// - Coordinates BYOS cloud sync triggers, single-flight locking, and re-auth.
+//
+// Args:
+//   - options: Unlock flag, remote-change callback, notifier, and i18n strings.
+//
+// Return:
+//   - SyncHookState: Sync status, progress flags, and sync/re-auth actions.
+// ----------------------------------------------------------------------------
 export function useSync({
   isUnlocked,
   onRemoteChangesApplied,
@@ -65,6 +75,10 @@ export function useSync({
   const translateRef = useRef(translate);
   translateRef.current = translate;
 
+  // --------------------------------------------------------------------------
+  // Handler: clearDebounce
+  // - Cancels any pending post-edit debounced sync timer.
+  // --------------------------------------------------------------------------
   const clearDebounce = useCallback(() => {
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
@@ -72,6 +86,10 @@ export function useSync({
     }
   }, []);
 
+  // --------------------------------------------------------------------------
+  // Handler: refreshSyncStatus
+  // - Queries backend sync configuration and latest status while unlocked.
+  // --------------------------------------------------------------------------
   const refreshSyncStatus = useCallback(async (): Promise<SyncStatus | null> => {
     if (!unlockedRef.current) return null;
     try {
@@ -85,6 +103,10 @@ export function useSync({
     }
   }, []);
 
+  // --------------------------------------------------------------------------
+  // Handler: triggerSyncNow
+  // - Runs a single-flight sync cycle, applies remote deltas, and handles errors.
+  // --------------------------------------------------------------------------
   const triggerSyncNow = useCallback(
     async (isManual = false): Promise<SyncCycleReport | null> => {
       if (!unlockedRef.current || inFlightRef.current) {
@@ -149,6 +171,10 @@ export function useSync({
     [clearDebounce, refreshSyncStatus]
   );
 
+  // --------------------------------------------------------------------------
+  // Handler: scheduleSync
+  // - Schedules a debounced background sync after local vault mutations.
+  // --------------------------------------------------------------------------
   const scheduleSync = useCallback(() => {
     if (!unlockedRef.current || !syncStatus?.configured || needsRemoteReauth) {
       return;
@@ -160,6 +186,10 @@ export function useSync({
     }, SYNC_DEBOUNCE_MS);
   }, [clearDebounce, needsRemoteReauth, syncStatus?.configured, triggerSyncNow]);
 
+  // --------------------------------------------------------------------------
+  // Handler: completeRemoteReauth
+  // - Re-authenticates with a rotated remote master password and reloads vault.
+  // --------------------------------------------------------------------------
   const completeRemoteReauth = useCallback(
     async (newMasterPassword: string): Promise<SyncCycleReport> => {
       inFlightRef.current = true;
@@ -179,6 +209,10 @@ export function useSync({
     [refreshSyncStatus]
   );
 
+  // --------------------------------------------------------------------------
+  // Handler: dismissRemoteReauth
+  // - Dismisses the remote key-rotation re-authentication prompt flag.
+  // --------------------------------------------------------------------------
   const dismissRemoteReauth = useCallback(() => {
     setNeedsRemoteReauth(false);
   }, []);

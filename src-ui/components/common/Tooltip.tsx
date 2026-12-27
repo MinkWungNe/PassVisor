@@ -40,6 +40,16 @@ const WARMUP_WINDOW_MS = 350;
 let lastClosedAt = 0;
 let activeDismiss: (() => void) | null = null;
 
+// ----------------------------------------------------------------------------
+// 1. supportsHover
+// - Detects whether the current device supports pointer hover interactions.
+//
+// Args:
+//   - none
+//
+// Return:
+//   - boolean: True when hover is supported or in non-browser environments.
+// ----------------------------------------------------------------------------
 function supportsHover(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
     return true;
@@ -47,6 +57,20 @@ function supportsHover(): boolean {
   return window.matchMedia("(hover: hover)").matches;
 }
 
+// ----------------------------------------------------------------------------
+// 2. computePosition
+// - Computes viewport-clamped tooltip coordinates with automatic edge flipping.
+//
+// Args:
+//   - triggerRect: Bounding box of the trigger element.
+//   - bubbleWidth: Measured tooltip bubble width in pixels.
+//   - bubbleHeight: Measured tooltip bubble height in pixels.
+//   - placement: Preferred side relative to the trigger.
+//   - offset: Pixel gap between trigger and tooltip bubble.
+//
+// Return:
+//   - { top: number; left: number }: Clamped fixed viewport coordinates.
+// ----------------------------------------------------------------------------
 function computePosition(
   triggerRect: DOMRect,
   bubbleWidth: number,
@@ -105,6 +129,25 @@ function computePosition(
   };
 }
 
+// ----------------------------------------------------------------------------
+// 3. Tooltip
+// - WCAG 1.4.13-compliant portal tooltip with warm-up delay and auto-flip.
+//
+// Args:
+//   - content: Primary tooltip text or inline node.
+//   - badge: Optional inline count or status pill.
+//   - shortcut: Optional keyboard shortcut badge.
+//   - placement: Preferred placement side ("top" | "bottom" | "left" | "right").
+//   - offset: Distance in pixels between trigger and tooltip.
+//   - delay: Cold-hover open delay in milliseconds.
+//   - disabled: Disables tooltip and returns children unmodified.
+//   - interactive: Keeps tooltip open while pointer hovers the bubble.
+//   - className: Optional extra classes for the tooltip bubble.
+//   - children: Single trigger element cloned with tooltip event handlers.
+//
+// Return:
+//   - JSX.Element: Trigger element and portaled tooltip bubble.
+// ----------------------------------------------------------------------------
 export const Tooltip: React.FC<TooltipProps> = ({
   content,
   badge,
@@ -132,6 +175,10 @@ export const Tooltip: React.FC<TooltipProps> = ({
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pointerDownAtRef = useRef<number>(-Infinity);
 
+  // --------------------------------------------------------------------------
+  // Handler: clearTimers
+  // - Cancels any pending open or close delay timers.
+  // --------------------------------------------------------------------------
   const clearTimers = useCallback(() => {
     if (openTimerRef.current) {
       clearTimeout(openTimerRef.current);
@@ -143,6 +190,10 @@ export const Tooltip: React.FC<TooltipProps> = ({
     }
   }, []);
 
+  // --------------------------------------------------------------------------
+  // Handler: hideNow
+  // - Immediately dismisses the tooltip and records close timestamp for warmup.
+  // --------------------------------------------------------------------------
   const hideNow = useCallback(() => {
     clearTimers();
     if (activeDismiss === dismissSelfRef.current) {
@@ -161,6 +212,10 @@ export const Tooltip: React.FC<TooltipProps> = ({
     dismissSelfRef.current();
   }, []);
 
+  // --------------------------------------------------------------------------
+  // Handler: openNow
+  // - Dismisses any other active tooltip and opens this tooltip immediately.
+  // --------------------------------------------------------------------------
   const openNow = useCallback(() => {
     if (activeDismiss && activeDismiss !== dismissSelf) {
       activeDismiss();
@@ -169,6 +224,10 @@ export const Tooltip: React.FC<TooltipProps> = ({
     setIsOpen(true);
   }, [dismissSelf]);
 
+  // --------------------------------------------------------------------------
+  // Handler: scheduleOpen
+  // - Opens immediately during warm-up window or after the configured delay.
+  // --------------------------------------------------------------------------
   const scheduleOpen = useCallback(
     (immediate = false) => {
       clearTimers();
@@ -189,6 +248,10 @@ export const Tooltip: React.FC<TooltipProps> = ({
     [clearTimers, delay, isDisabled, openNow]
   );
 
+  // --------------------------------------------------------------------------
+  // Handler: scheduleClose
+  // - Schedules tooltip dismissal after a short grace period for hover transfer.
+  // --------------------------------------------------------------------------
   const scheduleClose = useCallback(() => {
     clearTimers();
     closeTimerRef.current = setTimeout(() => {
@@ -201,6 +264,10 @@ export const Tooltip: React.FC<TooltipProps> = ({
     }, CLOSE_GRACE_MS);
   }, [clearTimers, dismissSelf]);
 
+  // --------------------------------------------------------------------------
+  // Handler: cancelClose
+  // - Aborts a pending close timer when pointer enters an interactive bubble.
+  // --------------------------------------------------------------------------
   const cancelClose = useCallback(() => {
     if (closeTimerRef.current) {
       clearTimeout(closeTimerRef.current);

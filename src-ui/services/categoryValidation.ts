@@ -28,6 +28,18 @@ export type CategoryValidationResult =
 const ALLOWED_CHARS_RE = /^[\p{L}\p{N} _\-+]+$/u;
 const CONTROL_OR_OTHER_WS_RE = /[\p{Cc}\p{Cf}\t\n\r\v\f]/u;
 
+// ----------------------------------------------------------------------------
+// 1. validateCategoryName
+// - Sanitizes and validates a custom category name against length, charset,
+//   reserved-name, and duplicate constraints.
+//
+// Args:
+//   - raw: User-entered category name string.
+//   - existingNames: Existing custom category names to check for duplicates.
+//
+// Return:
+//   - CategoryValidationResult: Validated/normalized name or i18n error payload.
+// ----------------------------------------------------------------------------
 export function validateCategoryName(
   raw: string,
   existingNames: string[] = []

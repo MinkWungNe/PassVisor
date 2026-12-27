@@ -21,6 +21,21 @@ export interface CategoryFilterChipsProps {
   counts?: Record<string, number>;
 }
 
+// ----------------------------------------------------------------------------
+// 1. CategoryFilterChips
+// - Horizontal rubber-band scrollable category filter chips for mobile vault.
+//
+// Args:
+//   - selectedCategory: Currently active built-in or custom category filter.
+//   - onSelectCategory: Callback updating the selected category filter.
+//   - customCategories: User-defined custom category labels.
+//   - onOpenCreateCategory: Callback opening the new category creation modal.
+//   - onDeleteCategory: Callback prompting deletion of a custom category.
+//   - counts: Optional map of entry counts per category key.
+//
+// Return:
+//   - JSX.Element: Horizontally scrollable category filter bar.
+// ----------------------------------------------------------------------------
 export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
   selectedCategory,
   onSelectCategory,
