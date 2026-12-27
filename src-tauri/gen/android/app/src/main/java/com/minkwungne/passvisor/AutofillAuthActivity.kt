@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
 import android.service.autofill.Dataset
+import android.util.Base64
 import android.view.View
 import android.view.WindowManager
 import android.view.autofill.AutofillId
@@ -23,6 +24,16 @@ import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
+import androidx.credentials.CreatePublicKeyCredentialRequest
+import androidx.credentials.CreatePublicKeyCredentialResponse
+import androidx.credentials.GetCredentialResponse
+import androidx.credentials.GetPublicKeyCredentialOption
+import androidx.credentials.PublicKeyCredential
+import androidx.credentials.exceptions.CreateCredentialCancellationException
+import androidx.credentials.exceptions.CreateCredentialUnknownException
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialUnknownException
+import androidx.credentials.provider.PendingIntentHandler
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -33,6 +44,8 @@ class AutofillAuthActivity : AppCompatActivity() {
     const val EXTRA_MODE = "com.minkwungne.passvisor.EXTRA_MODE"
     const val MODE_FILL = "fill"
     const val MODE_SAVE = "save"
+    const val MODE_PASSKEY_CREATE = "passkey_create"
+    const val MODE_PASSKEY_GET = "passkey_get"
     const val EXTRA_USERNAME_ID = "com.minkwungne.passvisor.EXTRA_USERNAME_ID"
     const val EXTRA_PASSWORD_ID = "com.minkwungne.passvisor.EXTRA_PASSWORD_ID"
     const val EXTRA_SAVE_USERNAME = "com.minkwungne.passvisor.EXTRA_SAVE_USERNAME"
@@ -59,6 +72,14 @@ class AutofillAuthActivity : AppCompatActivity() {
   private var webDomain: String? = null
   private var webScheme: String? = null
   private var packageNameTarget: String? = null
+  private var passkeyRpId: String = ""
+  private var passkeyRpName: String = ""
+  private var passkeyUserHandle: String = ""
+  private var passkeyUserName: String = ""
+  private var passkeyUserDisplayName: String = ""
+  private var passkeyChallenge: String = ""
+  private var passkeyOrigin: String = ""
+  private var passkeyAllowIdsJson: String = "[]"
   private lateinit var dbPath: String
 
   private var unlockedRawKey: ByteArray? = null
@@ -92,6 +113,10 @@ class AutofillAuthActivity : AppCompatActivity() {
     packageNameTarget = intent.getStringExtra(EXTRA_PACKAGE_NAME)
     dbPath = AutofillNativeBridge.resolveVaultDbPath(applicationContext)
 
+    if (mode == MODE_PASSKEY_CREATE || mode == MODE_PASSKEY_GET) {
+      parsePasskeyCredentialIntent()
+    }
+
     targetSubtitleView = findViewById(R.id.autofill_target_subtitle)
     errorView = findViewById(R.id.autofill_error_text)
     loadingBar = findViewById(R.id.autofill_loading)
@@ -105,7 +130,17 @@ class AutofillAuthActivity : AppCompatActivity() {
     emptyResultsView = findViewById(R.id.autofill_empty_results)
     candidatesList = findViewById(R.id.autofill_candidates_list)
 
-    targetSubtitleView.text = webDomain ?: packageNameTarget ?: getString(R.string.app_name)
+    targetSubtitleView.text = passkeyRpId.takeIf { it.isNotBlank() }
+      ?: webDomain
+      ?: packageNameTarget
+      ?: getString(R.string.app_name)
+    if (mode == MODE_PASSKEY_CREATE && passkeyRpId.isNotBlank()) {
+      val summary = listOfNotNull(passkeyRpId, passkeyUserName.takeIf { it.isNotBlank() })
+        .joinToString(" · ")
+      targetSubtitleView.text = "Passkey · $summary"
+    } else if (mode == MODE_PASSKEY_GET && passkeyRpId.isNotBlank()) {
+      targetSubtitleView.text = "Passkey · $passkeyRpId"
+    }
     if (mode == MODE_SAVE) {
       unlockPasswordBtn.text = getString(R.string.autofill_save_btn)
       val saveSummary = listOfNotNull(
@@ -118,8 +153,7 @@ class AutofillAuthActivity : AppCompatActivity() {
     }
 
     findViewById<Button>(R.id.autofill_cancel_btn).setOnClickListener {
-      setResult(Activity.RESULT_CANCELED)
-      finish()
+      finishWithCancel()
     }
 
     unlockPasswordBtn.setOnClickListener { submitMasterPassword() }
@@ -218,6 +252,43 @@ class AutofillAuthActivity : AppCompatActivity() {
         val rawKey = res.data.copyOf()
         res.data.fill(0)
 
+        if (mode == MODE_PASSKEY_CREATE) {
+          val clientDataJson = buildPasskeyClientDataJson("webauthn.create")
+          val pkJson = AutofillNativeBridge.createPasskeyWithRawKey(
+            dbPath,
+            rawKey.copyOf(),
+            passkeyRpId,
+            passkeyRpName,
+            passkeyUserHandle,
+            passkeyUserName,
+            passkeyUserDisplayName,
+            passkeyOrigin.takeIf { it.isNotBlank() }
+          )
+          rawKey.fill(0)
+          runOnUiThread {
+            setBusy(false)
+            handlePasskeyCreateResponse(pkJson, clientDataJson)
+          }
+          return@execute
+        }
+
+        if (mode == MODE_PASSKEY_GET) {
+          val clientDataJson = buildPasskeyClientDataJson("webauthn.get")
+          val pkJson = AutofillNativeBridge.assertPasskeyWithRawKey(
+            dbPath,
+            rawKey.copyOf(),
+            passkeyRpId,
+            clientDataJson,
+            passkeyAllowIdsJson
+          )
+          rawKey.fill(0)
+          runOnUiThread {
+            setBusy(false)
+            handlePasskeyGetResponse(pkJson, clientDataJson)
+          }
+          return@execute
+        }
+
         if (mode == MODE_SAVE) {
           val saveJson = AutofillNativeBridge.saveCredentialWithRawKey(
             dbPath,
@@ -271,6 +342,41 @@ class AutofillAuthActivity : AppCompatActivity() {
     setBusy(true)
     showError(null)
     worker.execute {
+      if (mode == MODE_PASSKEY_CREATE) {
+        val clientDataJson = buildPasskeyClientDataJson("webauthn.create")
+        val pkJson = AutofillNativeBridge.createPasskeyWithPassword(
+          dbPath,
+          pwd,
+          passkeyRpId,
+          passkeyRpName,
+          passkeyUserHandle,
+          passkeyUserName,
+          passkeyUserDisplayName,
+          passkeyOrigin.takeIf { it.isNotBlank() }
+        )
+        runOnUiThread {
+          setBusy(false)
+          handlePasskeyCreateResponse(pkJson, clientDataJson)
+        }
+        return@execute
+      }
+
+      if (mode == MODE_PASSKEY_GET) {
+        val clientDataJson = buildPasskeyClientDataJson("webauthn.get")
+        val pkJson = AutofillNativeBridge.assertPasskeyWithPassword(
+          dbPath,
+          pwd,
+          passkeyRpId,
+          clientDataJson,
+          passkeyAllowIdsJson
+        )
+        runOnUiThread {
+          setBusy(false)
+          handlePasskeyGetResponse(pkJson, clientDataJson)
+        }
+        return@execute
+      }
+
       if (mode == MODE_SAVE) {
         val saveJson = AutofillNativeBridge.saveCredentialWithPassword(
           dbPath,
@@ -494,6 +600,203 @@ class AutofillAuthActivity : AppCompatActivity() {
       errorView.visibility = View.VISIBLE
       errorView.text = msg
     }
+  }
+
+  private fun parsePasskeyCredentialIntent() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+    if (mode == MODE_PASSKEY_CREATE) {
+      val req = PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent) ?: return
+      val pkReq = req.callingRequest as? CreatePublicKeyCredentialRequest ?: return
+      val json = try {
+        JSONObject(pkReq.requestJson)
+      } catch (_: Throwable) {
+        return
+      }
+      val rp = json.optJSONObject("rp")
+      val user = json.optJSONObject("user")
+      passkeyRpId = rp?.optString("id", "") ?: ""
+      passkeyRpName = rp?.optString("name", passkeyRpId) ?: passkeyRpId
+      passkeyUserHandle = user?.optString("id", "") ?: ""
+      passkeyUserName = user?.optString("name", "") ?: ""
+      passkeyUserDisplayName = user?.optString("displayName", passkeyUserName) ?: passkeyUserName
+      passkeyChallenge = json.optString("challenge", "")
+      passkeyOrigin = req.callingAppInfo.origin ?: "https://$passkeyRpId"
+    } else if (mode == MODE_PASSKEY_GET) {
+      val req = PendingIntentHandler.retrieveProviderGetCredentialRequest(intent) ?: return
+      val opt = req.credentialOptions.filterIsInstance<GetPublicKeyCredentialOption>().firstOrNull()
+        ?: return
+      val json = try {
+        JSONObject(opt.requestJson)
+      } catch (_: Throwable) {
+        return
+      }
+      passkeyRpId = json.optString("rpId", "")
+      passkeyChallenge = json.optString("challenge", "")
+      passkeyOrigin = req.callingAppInfo.origin ?: "https://$passkeyRpId"
+      val allowArr = json.optJSONArray("allowCredentials")
+      val ids = JSONArray()
+      if (allowArr != null) {
+        for (i in 0 until allowArr.length()) {
+          val id = allowArr.optJSONObject(i)?.optString("id", "") ?: ""
+          if (id.isNotBlank()) ids.put(id)
+        }
+      }
+      passkeyAllowIdsJson = ids.toString()
+    }
+  }
+
+  private fun buildPasskeyClientDataJson(type: String): String {
+    return JSONObject().apply {
+      put("type", type)
+      put("challenge", passkeyChallenge)
+      put("origin", passkeyOrigin.ifBlank { "https://$passkeyRpId" })
+      put("crossOrigin", false)
+    }.toString()
+  }
+
+  private fun handlePasskeyCreateResponse(rawJson: String, clientDataJson: String) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      finishWithCancel()
+      return
+    }
+    val obj = try {
+      JSONObject(rawJson)
+    } catch (_: Throwable) {
+      showError(getString(R.string.autofill_err_generic))
+      return
+    }
+    if (!obj.optBoolean("ok", false)) {
+      val msg = when (obj.optString("code")) {
+        "INVALID_PASSWORD" -> getString(R.string.autofill_err_wrong_pwd)
+        else -> getString(R.string.autofill_err_generic)
+      }
+      showError(msg)
+      return
+    }
+    val data = obj.optJSONObject("data") ?: run {
+      val reply = Intent()
+      PendingIntentHandler.setCreateCredentialException(
+        reply,
+        CreateCredentialUnknownException("Missing passkey payload")
+      )
+      setResult(Activity.RESULT_OK, reply)
+      finish()
+      return
+    }
+
+    val clientDataB64 = Base64.encodeToString(
+      clientDataJson.toByteArray(Charsets.UTF_8),
+      Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+    )
+    val credId = data.optString("credential_id", "")
+    val regJson = JSONObject().apply {
+      put("id", credId)
+      put("rawId", credId)
+      put("type", "public-key")
+      put("authenticatorAttachment", "platform")
+      put("clientExtensionResults", JSONObject())
+      put("response", JSONObject().apply {
+        put("clientDataJSON", clientDataB64)
+        put("attestationObject", data.optString("attestation_object", ""))
+        put("authenticatorData", data.optString("authenticator_data", ""))
+        put("publicKey", data.optString("public_key_spki", ""))
+        put("publicKeyAlgorithm", data.optInt("algorithm", -7))
+        put("transports", JSONArray(listOf("internal", "hybrid")))
+      })
+    }.toString()
+
+    val reply = Intent()
+    PendingIntentHandler.setCreateCredentialResponse(
+      reply,
+      CreatePublicKeyCredentialResponse(regJson)
+    )
+    setResult(Activity.RESULT_OK, reply)
+    finish()
+  }
+
+  private fun handlePasskeyGetResponse(rawJson: String, clientDataJson: String) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      finishWithCancel()
+      return
+    }
+    val obj = try {
+      JSONObject(rawJson)
+    } catch (_: Throwable) {
+      showError(getString(R.string.autofill_err_generic))
+      return
+    }
+    if (!obj.optBoolean("ok", false)) {
+      val msg = when (obj.optString("code")) {
+        "INVALID_PASSWORD" -> getString(R.string.autofill_err_wrong_pwd)
+        else -> getString(R.string.autofill_err_generic)
+      }
+      showError(msg)
+      return
+    }
+    val data = obj.optJSONObject("data") ?: run {
+      val reply = Intent()
+      PendingIntentHandler.setGetCredentialException(
+        reply,
+        GetCredentialUnknownException("No matching passkey found")
+      )
+      setResult(Activity.RESULT_OK, reply)
+      finish()
+      return
+    }
+
+    val clientDataB64 = Base64.encodeToString(
+      clientDataJson.toByteArray(Charsets.UTF_8),
+      Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+    )
+    val credId = data.optString("credential_id", "")
+    val authJson = JSONObject().apply {
+      put("id", credId)
+      put("rawId", credId)
+      put("type", "public-key")
+      put("authenticatorAttachment", "platform")
+      put("clientExtensionResults", JSONObject())
+      put("response", JSONObject().apply {
+        put("clientDataJSON", clientDataB64)
+        put("authenticatorData", data.optString("authenticator_data", ""))
+        put("signature", data.optString("signature", ""))
+        put("userHandle", data.optString("user_handle", ""))
+      })
+    }.toString()
+
+    val reply = Intent()
+    PendingIntentHandler.setGetCredentialResponse(
+      reply,
+      GetCredentialResponse(PublicKeyCredential(authJson))
+    )
+    setResult(Activity.RESULT_OK, reply)
+    finish()
+  }
+
+  private fun finishWithCancel() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      if (mode == MODE_PASSKEY_CREATE) {
+        val reply = Intent()
+        PendingIntentHandler.setCreateCredentialException(
+          reply,
+          CreateCredentialCancellationException("User cancelled")
+        )
+        setResult(Activity.RESULT_OK, reply)
+        finish()
+        return
+      }
+      if (mode == MODE_PASSKEY_GET) {
+        val reply = Intent()
+        PendingIntentHandler.setGetCredentialException(
+          reply,
+          GetCredentialCancellationException("User cancelled")
+        )
+        setResult(Activity.RESULT_OK, reply)
+        finish()
+        return
+      }
+    }
+    setResult(Activity.RESULT_CANCELED)
+    finish()
   }
 
   private fun decodeHex(hex: String): ByteArray {

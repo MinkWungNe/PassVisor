@@ -861,6 +861,121 @@ pub fn save_autofill_credential_with_password(
     )
 }
 
+pub fn create_passkey_with_raw_key(
+    db_path: &str,
+    master_key: &[u8; 32],
+    rp_id: &str,
+    rp_name: &str,
+    user_handle: &str,
+    user_name: &str,
+    user_display_name: &str,
+    origin_url: Option<&str>,
+) -> Result<crate::crypto::passkey::PasskeyCreateResponse, AutofillError> {
+    let conn = open_autofill_db(db_path)?;
+    if !db::is_vault_initialized(&conn)? {
+        return Err(AutofillError::VaultUninitialized);
+    }
+    if !db::verify_master_key(&conn, master_key)? {
+        return Err(AutofillError::InvalidKey);
+    }
+    let (cred, resp) = crate::crypto::passkey::create_passkey_credential(
+        rp_id,
+        rp_name,
+        user_handle,
+        user_name,
+        user_display_name,
+    )
+    .map_err(AutofillError::Database)?;
+    db::save_passkey_to_vault(&conn, master_key, cred, origin_url)?;
+    Ok(resp)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn create_passkey_with_password(
+    db_path: &str,
+    master_password: Zeroizing<String>,
+    rp_id: &str,
+    rp_name: &str,
+    user_handle: &str,
+    user_name: &str,
+    user_display_name: &str,
+    origin_url: Option<&str>,
+) -> Result<crate::crypto::passkey::PasskeyCreateResponse, AutofillError> {
+    let conn = open_autofill_db(db_path)?;
+    if !db::is_vault_initialized(&conn)? {
+        return Err(AutofillError::VaultUninitialized);
+    }
+    let salt = db::get_vault_salt(&conn)?;
+    let params = db::get_vault_kdf_params(&conn)?;
+    let candidate_key = kdf::derive_key_with_params(master_password, &salt, &params)
+        .map_err(|e| AutofillError::Database(e.to_string()))?;
+    if !db::verify_master_key(&conn, &candidate_key)? {
+        return Err(AutofillError::InvalidPassword);
+    }
+    let (cred, resp) = crate::crypto::passkey::create_passkey_credential(
+        rp_id,
+        rp_name,
+        user_handle,
+        user_name,
+        user_display_name,
+    )
+    .map_err(AutofillError::Database)?;
+    db::save_passkey_to_vault(&conn, &candidate_key, cred, origin_url)?;
+    Ok(resp)
+}
+
+pub fn assert_passkey_with_raw_key(
+    db_path: &str,
+    master_key: &[u8; 32],
+    rp_id: &str,
+    client_data_json: &str,
+    allow_credentials: &[String],
+) -> Result<crate::crypto::passkey::PasskeyAssertionResponse, AutofillError> {
+    let conn = open_autofill_db(db_path)?;
+    if !db::is_vault_initialized(&conn)? {
+        return Err(AutofillError::VaultUninitialized);
+    }
+    if !db::verify_master_key(&conn, master_key)? {
+        return Err(AutofillError::InvalidKey);
+    }
+    let matches = db::find_passkeys_for_rp(&conn, master_key, rp_id, allow_credentials)?;
+    let Some((entry_id, _title, cred)) = matches.into_iter().next() else {
+        return Err(AutofillError::Database("PASSKEY_NOT_FOUND".to_string()));
+    };
+    let assertion = crate::crypto::passkey::sign_passkey_assertion(&cred, client_data_json.as_bytes())
+        .map_err(AutofillError::Database)?;
+    let _ = db::touch_passkey_last_used(&conn, master_key, &entry_id, &cred.credential_id);
+    Ok(assertion)
+}
+
+pub fn assert_passkey_with_password(
+    db_path: &str,
+    master_password: Zeroizing<String>,
+    rp_id: &str,
+    client_data_json: &str,
+    allow_credentials: &[String],
+) -> Result<crate::crypto::passkey::PasskeyAssertionResponse, AutofillError> {
+    let conn = open_autofill_db(db_path)?;
+    if !db::is_vault_initialized(&conn)? {
+        return Err(AutofillError::VaultUninitialized);
+    }
+    let salt = db::get_vault_salt(&conn)?;
+    let params = db::get_vault_kdf_params(&conn)?;
+    let candidate_key = kdf::derive_key_with_params(master_password, &salt, &params)
+        .map_err(|e| AutofillError::Database(e.to_string()))?;
+    if !db::verify_master_key(&conn, &candidate_key)? {
+        return Err(AutofillError::InvalidPassword);
+    }
+    let matches = db::find_passkeys_for_rp(&conn, &candidate_key, rp_id, allow_credentials)?;
+    let Some((entry_id, _title, cred)) = matches.into_iter().next() else {
+        return Err(AutofillError::Database("PASSKEY_NOT_FOUND".to_string()));
+    };
+    let assertion = crate::crypto::passkey::sign_passkey_assertion(&cred, client_data_json.as_bytes())
+        .map_err(AutofillError::Database)?;
+    let _ = db::touch_passkey_last_used(&conn, &candidate_key, &entry_id, &cred.credential_id);
+    Ok(assertion)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

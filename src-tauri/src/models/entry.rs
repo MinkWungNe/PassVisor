@@ -13,6 +13,12 @@ fn default_payload_version() -> u32 {
     PAYLOAD_VERSION_V1
 }
 
+// ----------------------------------------------------------------------------
+// 1. Core Field, History & Passkey Models
+// - Zeroized in-memory structures for custom fields, password history snapshots,
+//   and WebAuthn passkey credentials with redacted `Debug` formatting.
+// ----------------------------------------------------------------------------
+
 /// Supported field types for customizable vault cards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Zeroize)]
 #[serde(rename_all = "lowercase")]
@@ -79,7 +85,93 @@ impl std::fmt::Debug for PasswordHistoryItem {
     }
 }
 
-/// Encrypted payload containing all dynamic fields and notes of a card.
+/// Encrypted Passkey (WebAuthn / FIDO2) credential stored inside `VaultItemPayload`.
+/// The PKCS#8 private key is zeroized on drop and never exposed to the WebView.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct PasskeyCredential {
+    #[zeroize(skip)]
+    pub credential_id: String, // Base64URL (32 bytes)
+
+    #[zeroize(skip)]
+    pub rp_id: String,
+
+    #[zeroize(skip)]
+    pub rp_name: String,
+
+    #[zeroize(skip)]
+    pub user_handle: String, // Base64URL
+
+    #[zeroize(skip)]
+    pub user_name: String,
+
+    #[zeroize(skip)]
+    pub user_display_name: String,
+
+    #[zeroize(skip)]
+    #[serde(default = "default_passkey_alg")]
+    pub algorithm: i32, // -7 (ES256)
+
+    pub private_key_pkcs8_b64: String,
+
+    #[zeroize(skip)]
+    #[serde(default)]
+    pub sign_count: u32,
+
+    #[zeroize(skip)]
+    pub created_at: i64,
+
+    #[zeroize(skip)]
+    #[serde(default)]
+    pub last_used_at: Option<i64>,
+}
+
+fn default_passkey_alg() -> i32 {
+    -7
+}
+
+impl std::fmt::Debug for PasskeyCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasskeyCredential")
+            .field("credential_id", &self.credential_id)
+            .field("rp_id", &self.rp_id)
+            .field("user_name", &self.user_name)
+            .field("algorithm", &self.algorithm)
+            .field("private_key_pkcs8_b64", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Safe non-secret Passkey metadata exposed across Tauri IPC to the frontend UI.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PasskeySummary {
+    pub credential_id: String,
+    pub rp_id: String,
+    pub rp_name: String,
+    pub user_name: String,
+    pub user_display_name: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+}
+
+impl From<&PasskeyCredential> for PasskeySummary {
+    fn from(c: &PasskeyCredential) -> Self {
+        Self {
+            credential_id: c.credential_id.clone(),
+            rp_id: c.rp_id.clone(),
+            rp_name: c.rp_name.clone(),
+            user_name: c.user_name.clone(),
+            user_display_name: c.user_display_name.clone(),
+            created_at: c.created_at,
+            last_used_at: c.last_used_at,
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 2. VaultItemPayload
+// - Encrypted JSON payload containing all dynamic fields, notes, history,
+//   categories, template metadata, and passkeys for a vault entry.
+// ----------------------------------------------------------------------------
 #[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct VaultItemPayload {
     #[zeroize(skip)]
@@ -107,6 +199,9 @@ pub struct VaultItemPayload {
     #[zeroize(skip)]
     #[serde(default)]
     pub template: Option<String>,
+
+    #[serde(default)]
+    pub passkeys: Vec<PasskeyCredential>,
 }
 
 impl Default for VaultItemPayload {
@@ -120,11 +215,22 @@ impl Default for VaultItemPayload {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            passkeys: Vec::new(),
         }
     }
 }
 
-/// Built-in item template identifiers that define field structure and system behavior.
+// ----------------------------------------------------------------------------
+// 3. is_builtin_template
+// - Checks whether a normalized template string matches one of PassVisor's
+//   built-in item template identifiers.
+//
+// Args:
+//   - raw: Template or category string to check.
+//
+// Return:
+//   - bool: `true` if `raw` matches a built-in template.
+// ----------------------------------------------------------------------------
 pub fn is_builtin_template(raw: &str) -> bool {
     matches!(
         raw.trim().to_lowercase().as_str(),
@@ -132,7 +238,18 @@ pub fn is_builtin_template(raw: &str) -> bool {
     )
 }
 
-/// Resolves an entry's effective item template, falling back to `category` for legacy v0.1–v0.6 records.
+// ----------------------------------------------------------------------------
+// 4. resolve_entry_template
+// - Resolves an entry's effective item template, falling back to `category`
+//   for legacy v0.1-v0.6 records or `"custom"` otherwise.
+//
+// Args:
+//   - template: Optional explicit template identifier.
+//   - category: Entry category string used as legacy fallback.
+//
+// Return:
+//   - String: Normalized built-in template name or `"custom"`.
+// ----------------------------------------------------------------------------
 pub fn resolve_entry_template(template: Option<&str>, category: &str) -> String {
     if let Some(tpl) = template {
         let norm = tpl.trim().to_lowercase();
@@ -147,6 +264,12 @@ pub fn resolve_entry_template(template: Option<&str>, category: &str) -> String 
         "custom".to_string()
     }
 }
+
+// ----------------------------------------------------------------------------
+// 5. VaultEntry, Headers & Metadata Models
+// - Decrypted vault entry representation, lightweight dashboard headers,
+//   vault status, and user-defined custom category models.
+// ----------------------------------------------------------------------------
 
 /// In-memory representation of a decrypted vault entry.
 #[derive(Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]

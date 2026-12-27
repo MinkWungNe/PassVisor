@@ -82,4 +82,46 @@ object AutofillNativeBridge {
     webScheme: String?,
     packageName: String?
   ): String
+
+  @JvmStatic
+  external fun createPasskeyWithRawKey(
+    dbPath: String,
+    masterKey: ByteArray,
+    rpId: String,
+    rpName: String,
+    userHandle: String,
+    userName: String,
+    userDisplayName: String,
+    originUrl: String?
+  ): String
+
+  @JvmStatic
+  external fun createPasskeyWithPassword(
+    dbPath: String,
+    masterPassword: String,
+    rpId: String,
+    rpName: String,
+    userHandle: String,
+    userName: String,
+    userDisplayName: String,
+    originUrl: String?
+  ): String
+
+  @JvmStatic
+  external fun assertPasskeyWithRawKey(
+    dbPath: String,
+    masterKey: ByteArray,
+    rpId: String,
+    clientDataJson: String,
+    allowIdsJson: String?
+  ): String
+
+  @JvmStatic
+  external fun assertPasskeyWithPassword(
+    dbPath: String,
+    masterPassword: String,
+    rpId: String,
+    clientDataJson: String,
+    allowIdsJson: String?
+  ): String
 }

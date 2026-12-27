@@ -27,6 +27,9 @@
 -keep class com.minkwungne.passvisor.PassVisorAutofillService {
     *;
 }
+-keep class com.minkwungne.passvisor.PassVisorCredentialProviderService {
+    *;
+}
 -keep class com.minkwungne.passvisor.AutofillAuthActivity {
     *;
 }

@@ -7,8 +7,18 @@
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::{JNIEnv, JavaVM};
 
-/// Attaches the current thread to the Android JavaVM, creates a safe local ref
-/// to the global Android context without dropping it, and loads `class_name`.
+// ----------------------------------------------------------------------------
+// 1. with_android_class
+// - Attaches the current thread to the Android JavaVM, retains a safe local
+//   reference to the global Android Context, and loads the requested class.
+//
+// Args:
+//   - class_name: Fully-qualified Kotlin/Java class name to load.
+//   - f: Callback receiving the attached `JNIEnv`, local `Context`, and `JClass`.
+//
+// Return:
+//   - Result<T, String>: Callback result or JNI initialization/load error.
+// ----------------------------------------------------------------------------
 pub(crate) fn with_android_class<F, T>(class_name: &str, f: F) -> Result<T, String>
 where
     F: FnOnce(&mut JNIEnv<'_>, &JObject<'_>, &JClass<'_>) -> Result<T, String>,
@@ -56,7 +66,19 @@ where
     f(&mut env, &local_context, &class)
 }
 
-/// Calls a zero-arg String getter on `obj`, returning `None` when Java returns `null`.
+// ----------------------------------------------------------------------------
+// 2. call_opt_string_getter
+// - Invokes a zero-argument Java `String` getter on an object, returning `None`
+//   when the Java method returns `null`.
+//
+// Args:
+//   - env: Active mutable `JNIEnv` for the current thread.
+//   - obj: Target Java object reference.
+//   - method: Name of the zero-argument getter returning `java.lang.String`.
+//
+// Return:
+//   - Result<Option<String>, String>: Decoded string, `None` if null, or JNI error.
+// ----------------------------------------------------------------------------
 pub(crate) fn call_opt_string_getter(
     env: &mut JNIEnv<'_>,
     obj: &JObject<'_>,

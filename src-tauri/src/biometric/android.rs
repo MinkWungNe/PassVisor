@@ -25,6 +25,17 @@ const BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED: i32 = 15;
 /// Android Keystore + BiometricPrompt Class 3 backend.
 pub struct AndroidBiometricBackend;
 
+// ----------------------------------------------------------------------------
+// 1. with_android_bridge
+// - Executes a JNI callback against `BiometricVaultManager` and maps bridge
+//   errors into typed `BiometricError` variants.
+//
+// Args:
+//   - f: Callback receiving `JNIEnv`, Android `Context`, and `BiometricVaultManager` class.
+//
+// Return:
+//   - Result<T, BiometricError>: Callback output or mapped biometric error.
+// ----------------------------------------------------------------------------
 fn with_android_bridge<F, T>(f: F) -> Result<T, BiometricError>
 where
     F: FnOnce(&mut JNIEnv<'_>, &JObject<'_>, &JClass<'_>) -> Result<T, BiometricError>,
@@ -46,6 +57,18 @@ where
     }
 }
 
+// ----------------------------------------------------------------------------
+// 2. read_biometric_result
+// - Extracts status, error message, and byte payload from a Kotlin `BiometricResult`,
+//   immediately zeroing the Java-side `byte[]` after copying into Rust.
+//
+// Args:
+//   - env: Active mutable `JNIEnv`.
+//   - result_obj: Java `BiometricResult` object returned by Kotlin.
+//
+// Return:
+//   - Result<(String, Option<Vec<u8>>, Option<String>), BiometricError>: Status, payload bytes, and error message.
+// ----------------------------------------------------------------------------
 fn read_biometric_result(
     env: &mut JNIEnv<'_>,
     result_obj: JObject<'_>,
@@ -96,6 +119,16 @@ impl BiometricBackend for AndroidBiometricBackend {
         "android_biometric"
     }
 
+    // ----------------------------------------------------------------------------
+    // 3. check_availability
+    // - Queries Android `BiometricManager` for Class 3 hardware and enrollment state.
+    //
+    // Args:
+    //   - &self: Backend instance.
+    //
+    // Return:
+    //   - BiometricAvailability: Availability flag and optional unavailability reason.
+    // ----------------------------------------------------------------------------
     fn check_availability(&self) -> BiometricAvailability {
         let res = with_android_bridge(|env, ctx, manager_class| {
             let code = env
@@ -132,6 +165,19 @@ impl BiometricBackend for AndroidBiometricBackend {
         }
     }
 
+    // ----------------------------------------------------------------------------
+    // 4. wrap_master_key
+    // - Prompts for Android biometric auth and wraps the 32-byte master key using
+    //   an AndroidKeyStore AES-256-GCM key, wiping the JNI input array afterward.
+    //
+    // Args:
+    //   - &self: Backend instance.
+    //   - ctx: Biometric prompt strings and vault identifier.
+    //   - master_key: 32-byte vault master key to wrap.
+    //
+    // Return:
+    //   - Result<WrappedKeyOutput, BiometricError>: Wrapped key blob and keystore metadata.
+    // ----------------------------------------------------------------------------
     fn wrap_master_key(
         &self,
         ctx: &BiometricContext,
@@ -191,6 +237,20 @@ impl BiometricBackend for AndroidBiometricBackend {
         })
     }
 
+    // ----------------------------------------------------------------------------
+    // 5. unwrap_master_key
+    // - Prompts for Android biometric auth and unwraps the 32-byte master key
+    //   into zeroized native memory.
+    //
+    // Args:
+    //   - &self: Backend instance.
+    //   - ctx: Biometric prompt strings and vault identifier.
+    //   - wrapped_key: Previously wrapped master key bytes.
+    //   - _metadata: Stored slot metadata JSON (unused on Android).
+    //
+    // Return:
+    //   - Result<Zeroizing<[u8; 32]>, BiometricError>: Unwrapped 32-byte master key.
+    // ----------------------------------------------------------------------------
     fn unwrap_master_key(
         &self,
         ctx: &BiometricContext,
@@ -253,6 +313,18 @@ impl BiometricBackend for AndroidBiometricBackend {
         })
     }
 
+    // ----------------------------------------------------------------------------
+    // 6. delete_os_key
+    // - Best-effort deletion of the vault's AES key alias from AndroidKeyStore.
+    //
+    // Args:
+    //   - &self: Backend instance.
+    //   - ctx: Biometric context identifying the vault.
+    //   - _metadata: Stored slot metadata JSON (unused on Android).
+    //
+    // Return:
+    //   - Result<(), BiometricError>: Always returns `Ok(())`.
+    // ----------------------------------------------------------------------------
     fn delete_os_key(&self, ctx: &BiometricContext, _metadata: &str) -> Result<(), BiometricError> {
         let alias = key_alias_for_vault(&ctx.vault_id);
         let _ = with_android_bridge(|env, _, manager_class| {

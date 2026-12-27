@@ -59,4 +59,44 @@
     },
     true
   );
+
+  // Relay Passkey bridge messages from MAIN world to background Native Host
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || !event.data || event.data.source !== "passvisor-passkey-req") {
+      return;
+    }
+    const { requestId, action, payload } = event.data;
+    if (!requestId || (action !== "passkey_create" && action !== "passkey_get")) {
+      return;
+    }
+    try {
+      const nativeRequest = { type: action, ...payload };
+      const maybePromise = extApi.runtime.sendMessage({ nativeRequest }, (response) => {
+        window.postMessage(
+          { source: "passvisor-passkey-resp", requestId, response: response || null },
+          window.location.origin
+        );
+      });
+      if (maybePromise && typeof maybePromise.then === "function") {
+        maybePromise
+          .then((response) => {
+            window.postMessage(
+              { source: "passvisor-passkey-resp", requestId, response: response || null },
+              window.location.origin
+            );
+          })
+          .catch(() => {
+            window.postMessage(
+              { source: "passvisor-passkey-resp", requestId, response: null },
+              window.location.origin
+            );
+          });
+      }
+    } catch {
+      window.postMessage(
+        { source: "passvisor-passkey-resp", requestId, response: null },
+        window.location.origin
+      );
+    }
+  });
 })();

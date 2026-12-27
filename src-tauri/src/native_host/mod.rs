@@ -1,18 +1,29 @@
 // ============================================================================
-// File: native_host.rs
-// Description: Desktop Browser Extension Native Messaging bridge (Chrome/Edge/
-//              Brave MV3) using 4-byte LE stdin/stdout framing and a local
-//              Windows Named Pipe to reach the running PassVisor app without
-//              opening any HTTP/TCP port.
+// File: mod.rs
+// Description: Desktop Browser Extension Native Messaging bridge protocol
+//              (Chromium & Firefox MV3) using 4-byte LE stdin/stdout framing
+//              with OS-specific local IPC transport adapters (Windows Named
+//              Pipe / Unix Domain Socket).
 // ============================================================================
 
+#[cfg(target_os = "windows")]
+mod windows;
+
+#[cfg(all(unix, not(target_os = "android")))]
+mod unix;
+
 use std::io::{self, Read, Write};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::autofill::{find_autofill_matches, parse_url_host_and_scheme, search_autofill_entries};
 use crate::commands::AppState;
+use crate::crypto::passkey::{
+    create_passkey_credential, sign_passkey_assertion, validate_rp_id_for_origin,
+    PasskeyAssertionResponse, PasskeyCreateResponse,
+};
 use crate::crypto::totp;
 use crate::db;
 use crate::models::{CustomField, FieldType, VaultEntry};
@@ -22,8 +33,10 @@ pub const NATIVE_HOST_NAME: &str = "com.minkwungne.passvisor";
 pub const FIREFOX_EXTENSION_ID: &str = "passvisor@minkwungne.com";
 pub const MAX_NATIVE_MESSAGE_BYTES: usize = 1024 * 1024; // 1 MiB Chrome limit
 pub const NATIVE_HOST_ARG: &str = "--native-host";
+pub const MANIFEST_FILENAME: &str = "com.minkwungne.passvisor.json";
+pub const FIREFOX_MANIFEST_FILENAME: &str = "com.minkwungne.passvisor.firefox.json";
 
-/// Incoming request from the Chromium MV3 browser extension.
+/// Incoming request from the Chromium / Firefox MV3 browser extension.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NativeRequest {
@@ -55,6 +68,26 @@ pub enum NativeRequest {
         #[serde(default)]
         url: Option<String>,
     },
+    PasskeyCreate {
+        origin: String,
+        rp_id: String,
+        #[serde(default)]
+        rp_name: String,
+        user_handle: String,
+        #[serde(default)]
+        user_name: String,
+        #[serde(default)]
+        user_display_name: String,
+        #[serde(default)]
+        exclude_credentials: Vec<String>,
+    },
+    PasskeyGet {
+        origin: String,
+        rp_id: String,
+        client_data_json: String,
+        #[serde(default)]
+        allow_credentials: Vec<String>,
+    },
     UnlockRequest,
 }
 
@@ -68,7 +101,7 @@ pub struct ExtensionMatchItem {
     pub match_reason: String,
 }
 
-/// Outgoing response envelope returned over Named Pipe / Native Messaging stdout.
+/// Outgoing response envelope returned over local IPC / Native Messaging stdout.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NativeResponse {
     pub ok: bool,
@@ -86,6 +119,10 @@ pub struct NativeResponse {
     pub password: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub totp_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passkey_create: Option<PasskeyCreateResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passkey_assertion: Option<PasskeyAssertionResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -116,9 +153,18 @@ impl NativeResponse {
     }
 }
 
-/// Computes a deterministic per-user Named Pipe path on Windows (no PII in pipe name).
-pub fn native_pipe_path() -> String {
-    // shortcut: uses USERNAME hash instead of Windows SID, upgrade if multi-user hardening is needed
+// ----------------------------------------------------------------------------
+// 1. user_ipc_hash
+// - Computes a deterministic 16-hex-char per-user SHA-256 hash so local IPC
+//   pipe and socket names contain no raw username PII.
+//
+// Args:
+//   - None
+//
+// Return:
+//   - String: 16-character lowercase hex identifier scoped to the current user.
+// ----------------------------------------------------------------------------
+pub(crate) fn user_ipc_hash() -> String {
     let user = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_else(|_| "default".to_string());
@@ -126,11 +172,38 @@ pub fn native_pipe_path() -> String {
     hasher.update(b"passvisor-nm-pipe|v1|");
     hasher.update(user.as_bytes());
     let digest = hasher.finalize();
-    let hex_prefix: String = digest.iter().take(8).map(|b| format!("{:02x}", b)).collect();
-    format!(r"\\.\pipe\passvisor-nm-{}", hex_prefix)
+    digest.iter().take(8).map(|b| format!("{:02x}", b)).collect()
 }
 
-/// Reads a single 4-byte little-endian length-prefixed JSON frame from `reader`.
+// ----------------------------------------------------------------------------
+// 2. is_native_host_supported
+// - Reports whether the current target OS has a compiled Native Messaging
+//   transport adapter (Windows, macOS, or Linux desktop).
+//
+// Args:
+//   - None
+//
+// Return:
+//   - bool: `true` if Native Messaging is supported on this platform.
+// ----------------------------------------------------------------------------
+pub fn is_native_host_supported() -> bool {
+    cfg!(any(
+        target_os = "windows",
+        all(unix, not(target_os = "android"))
+    ))
+}
+
+// ----------------------------------------------------------------------------
+// 3. read_frame
+// - Reads a single 4-byte little-endian length-prefixed JSON frame from `reader`,
+//   enforcing the 1 MiB Chrome Native Messaging size limit.
+//
+// Args:
+//   - reader: Mutable byte stream (stdin or IPC socket/pipe).
+//
+// Return:
+//   - io::Result<Option<Vec<u8>>>: Frame payload, `Ok(None)` on clean EOF, or I/O error.
+// ----------------------------------------------------------------------------
 pub fn read_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     let mut len_buf = [0u8; 4];
     match reader.read_exact(&mut len_buf) {
@@ -150,7 +223,18 @@ pub fn read_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(body))
 }
 
-/// Writes a single 4-byte little-endian length-prefixed JSON frame to `writer`.
+// ----------------------------------------------------------------------------
+// 4. write_frame
+// - Writes a single 4-byte little-endian length-prefixed JSON frame to `writer`
+//   and flushes the stream.
+//
+// Args:
+//   - writer: Mutable byte stream (stdout or IPC socket/pipe).
+//   - payload: UTF-8 JSON bytes to transmit (must not exceed 1 MiB).
+//
+// Return:
+//   - io::Result<()>: `Ok(())` on success or I/O/size error.
+// ----------------------------------------------------------------------------
 pub fn write_frame<W: Write>(writer: &mut W, payload: &[u8]) -> io::Result<()> {
     if payload.len() > MAX_NATIVE_MESSAGE_BYTES {
         return Err(io::Error::new(
@@ -215,7 +299,19 @@ fn cred_response(c: &crate::autofill::AutofillCredential) -> NativeResponse {
     }
 }
 
-/// Processes a single JSON request against `AppState`, reusing `autofill` eTLD+1 matching.
+// ----------------------------------------------------------------------------
+// 5. handle_native_request_json
+// - Dispatches a deserialized `NativeRequest` against `AppState`, handling
+//   status pings, URL matching, search, credential CRUD, and WebAuthn passkeys.
+//
+// Args:
+//   - state: Shared Tauri `AppState` containing DB and active session key.
+//   - raw_json: Raw JSON request payload received from the browser extension.
+//   - on_unlock_request: Callback invoked to surface the main app window on unlock requests.
+//
+// Return:
+//   - NativeResponse: Structured JSON response envelope for the extension.
+// ----------------------------------------------------------------------------
 pub fn handle_native_request_json(
     state: &AppState,
     raw_json: &[u8],
@@ -272,7 +368,6 @@ pub fn handle_native_request_json(
             allow_manual,
         } => {
             if !allow_manual {
-                // Re-verify eTLD+1 & HTTPS anti-downgrade before releasing password material
                 let creds = match match_url_entries(state, &url) {
                     Ok(list) => list,
                     Err(resp) => return resp,
@@ -283,7 +378,6 @@ pub fn handle_native_request_json(
                 };
             }
 
-            // Explicit manual pick from Search Vault (user already selected the card)
             let master_key = match state.get_active_session_key() {
                 Ok(k) => k,
                 Err(_) => return NativeResponse::locked(),
@@ -475,7 +569,9 @@ pub fn handle_native_request_json(
 
             if let Some(raw_url) = url {
                 let clean_url = raw_url.trim().to_string();
-                if !clean_url.is_empty() && !entry.fields.iter().any(|f| f.field_type == FieldType::Url) {
+                if !clean_url.is_empty()
+                    && !entry.fields.iter().any(|f| f.field_type == FieldType::Url)
+                {
                     entry.fields.push(CustomField {
                         id: uuid_v4(),
                         label: "Website".to_string(),
@@ -497,10 +593,114 @@ pub fn handle_native_request_json(
                 ..NativeResponse::default()
             }
         }
+        NativeRequest::PasskeyCreate {
+            origin,
+            rp_id,
+            rp_name,
+            user_handle,
+            user_name,
+            user_display_name,
+            exclude_credentials,
+        } => {
+            let master_key = match state.get_active_session_key() {
+                Ok(k) => k,
+                Err(_) => return NativeResponse::locked(),
+            };
+            let valid_rp = match validate_rp_id_for_origin(&rp_id, &origin) {
+                Ok(rp) => rp,
+                Err(_) => return NativeResponse::err("INVALID_RP_ORIGIN"),
+            };
+            let conn = match state.db.lock() {
+                Ok(c) => c,
+                Err(_) => return NativeResponse::err("INTERNAL_ERROR"),
+            };
+            if !exclude_credentials.is_empty() {
+                if let Ok(existing) =
+                    db::find_passkeys_for_rp(&conn, &master_key, &valid_rp, &exclude_credentials)
+                {
+                    if !existing.is_empty() {
+                        return NativeResponse::err("PASSKEY_ALREADY_EXISTS");
+                    }
+                }
+            }
+            let (cred, resp) = match create_passkey_credential(
+                &valid_rp,
+                &rp_name,
+                &user_handle,
+                &user_name,
+                &user_display_name,
+            ) {
+                Ok(pair) => pair,
+                Err(_) => return NativeResponse::err("PASSKEY_CREATE_FAILED"),
+            };
+            let entry_id = match db::save_passkey_to_vault(&conn, &master_key, cred, Some(&origin)) {
+                Ok(id) => id,
+                Err(_) => return NativeResponse::err("SAVE_FAILED"),
+            };
+            NativeResponse {
+                ok: true,
+                unlocked: Some(true),
+                entry_id: Some(entry_id),
+                passkey_create: Some(resp),
+                ..NativeResponse::default()
+            }
+        }
+        NativeRequest::PasskeyGet {
+            origin,
+            rp_id,
+            client_data_json,
+            allow_credentials,
+        } => {
+            let master_key = match state.get_active_session_key() {
+                Ok(k) => k,
+                Err(_) => return NativeResponse::locked(),
+            };
+            let valid_rp = match validate_rp_id_for_origin(&rp_id, &origin) {
+                Ok(rp) => rp,
+                Err(_) => return NativeResponse::err("INVALID_RP_ORIGIN"),
+            };
+            let conn = match state.db.lock() {
+                Ok(c) => c,
+                Err(_) => return NativeResponse::err("INTERNAL_ERROR"),
+            };
+            let matches = match db::find_passkeys_for_rp(
+                &conn,
+                &master_key,
+                &valid_rp,
+                &allow_credentials,
+            ) {
+                Ok(list) => list,
+                Err(_) => return NativeResponse::err("QUERY_FAILED"),
+            };
+            let Some((entry_id, _title, cred)) = matches.into_iter().next() else {
+                return NativeResponse::err("PASSKEY_NOT_FOUND");
+            };
+            let assertion = match sign_passkey_assertion(&cred, client_data_json.as_bytes()) {
+                Ok(a) => a,
+                Err(_) => return NativeResponse::err("PASSKEY_SIGN_FAILED"),
+            };
+            let _ = db::touch_passkey_last_used(&conn, &master_key, &entry_id, &cred.credential_id);
+            NativeResponse {
+                ok: true,
+                unlocked: Some(true),
+                entry_id: Some(entry_id),
+                passkey_assertion: Some(assertion),
+                ..NativeResponse::default()
+            }
+        }
     }
 }
 
-/// Validates a Chromium Extension ID (32 lowercase letters in `[a-p]`).
+// ----------------------------------------------------------------------------
+// 6. validate_extension_id
+// - Validates and normalizes a Chromium Extension ID (32 lowercase letters `a-p`).
+//
+// Args:
+//   - raw: User-provided Chromium extension ID string.
+//
+// Return:
+//   - Result<String, String>: Normalized lowercase ID or validation error.
+// ----------------------------------------------------------------------------
 pub fn validate_extension_id(raw: &str) -> Result<String, String> {
     let id = raw.trim().to_ascii_lowercase();
     if id.len() != 32 || !id.bytes().all(|b| matches!(b, b'a'..=b'p')) {
@@ -509,7 +709,17 @@ pub fn validate_extension_id(raw: &str) -> Result<String, String> {
     Ok(id)
 }
 
-/// Builds the Native Messaging Host JSON manifest string for Chrome/Edge/Brave.
+// ----------------------------------------------------------------------------
+// 7. build_native_host_manifest
+// - Builds the Native Messaging Host JSON manifest for Chromium-based browsers.
+//
+// Args:
+//   - exe_path: Absolute path to the Native Messaging launcher script/executable.
+//   - extension_id: Validated 32-character Chromium extension ID.
+//
+// Return:
+//   - String: Pretty-printed JSON manifest content.
+// ----------------------------------------------------------------------------
 pub fn build_native_host_manifest(exe_path: &str, extension_id: &str) -> String {
     let manifest = serde_json::json!({
         "name": NATIVE_HOST_NAME,
@@ -523,7 +733,16 @@ pub fn build_native_host_manifest(exe_path: &str, extension_id: &str) -> String 
     serde_json::to_string_pretty(&manifest).unwrap_or_default()
 }
 
-/// Builds the Native Messaging Host JSON manifest string for Firefox MV3.
+// ----------------------------------------------------------------------------
+// 8. build_firefox_native_host_manifest
+// - Builds the Native Messaging Host JSON manifest for Firefox MV3 extensions.
+//
+// Args:
+//   - exe_path: Absolute path to the Native Messaging launcher script/executable.
+//
+// Return:
+//   - String: Pretty-printed JSON manifest content with `allowed_extensions`.
+// ----------------------------------------------------------------------------
 pub fn build_firefox_native_host_manifest(exe_path: &str) -> String {
     let manifest = serde_json::json!({
         "name": NATIVE_HOST_NAME,
@@ -537,207 +756,125 @@ pub fn build_firefox_native_host_manifest(exe_path: &str) -> String {
     serde_json::to_string_pretty(&manifest).unwrap_or_default()
 }
 
-/// Helper for `--native-host` proxy: forwards stdin/stdout frames to the running PassVisor app.
-#[cfg(target_os = "windows")]
+// ----------------------------------------------------------------------------
+// 9. run_native_host_proxy
+// - Entry point for `--native-host` proxy mode: forwards length-prefixed stdin/
+//   stdout frames to the running PassVisor desktop app over local IPC.
+//
+// Args:
+//   - None
+//
+// Return:
+//   - (): Runs until stdin closes or a write error occurs.
+// ----------------------------------------------------------------------------
 pub fn run_native_host_proxy() {
-    use std::fs::OpenOptions;
-
-    let stdin = io::stdin();
-    let stdout = io::stdout();
-    let mut reader = stdin.lock();
-    let mut writer = stdout.lock();
-    let pipe_path = native_pipe_path();
-
-    while let Ok(Some(req_bytes)) = read_frame(&mut reader) {
-        let resp_bytes = match OpenOptions::new().read(true).write(true).open(&pipe_path) {
-            Ok(mut pipe) => {
-                let res = write_frame(&mut pipe, &req_bytes).and_then(|_| read_frame(&mut pipe));
-                match res {
-                    Ok(Some(bytes)) => bytes,
-                    _ => serde_json::to_vec(&NativeResponse::err("APP_COMMUNICATION_FAILED"))
-                        .unwrap_or_default(),
-                }
+    #[cfg(target_os = "windows")]
+    {
+        windows::run_native_host_proxy();
+    }
+    #[cfg(all(unix, not(target_os = "android")))]
+    {
+        unix::run_native_host_proxy();
+    }
+    #[cfg(not(any(target_os = "windows", all(unix, not(target_os = "android")))))]
+    {
+        let stdin = io::stdin();
+        let stdout = io::stdout();
+        let mut reader = stdin.lock();
+        let mut writer = stdout.lock();
+        while let Ok(Some(_)) = read_frame(&mut reader) {
+            let resp = serde_json::to_vec(&NativeResponse::err("UNSUPPORTED_PLATFORM"))
+                .unwrap_or_default();
+            if write_frame(&mut writer, &resp).is_err() {
+                break;
             }
-            Err(_) => {
-                serde_json::to_vec(&NativeResponse::err("PASSVISOR_NOT_RUNNING"))
-                    .unwrap_or_default()
-            }
-        };
-
-        if write_frame(&mut writer, &resp_bytes).is_err() {
-            break;
         }
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn run_native_host_proxy() {
-    let stdin = io::stdin();
-    let stdout = io::stdout();
-    let mut reader = stdin.lock();
-    let mut writer = stdout.lock();
-    while let Ok(Some(_)) = read_frame(&mut reader) {
-        let resp = serde_json::to_vec(&NativeResponse::err("UNSUPPORTED_PLATFORM"))
-            .unwrap_or_default();
-        if write_frame(&mut writer, &resp).is_err() {
-            break;
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn to_wide_null(s: &str) -> Vec<u16> {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
-    OsStr::new(s)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
-}
-
-/// Spawns the background Windows Named Pipe listener serving the `--native-host` proxy.
-#[cfg(target_os = "windows")]
+// ----------------------------------------------------------------------------
+// 10. spawn_named_pipe_server
+// - Spawns the background local IPC listener (Windows Named Pipe or Unix Domain
+//   Socket) serving requests from the `--native-host` proxy.
+//
+// Args:
+//   - app_handle: Tauri `AppHandle` for accessing `AppState` and emitting events.
+//
+// Return:
+//   - (): Detaches the background listener thread.
+// ----------------------------------------------------------------------------
 pub fn spawn_named_pipe_server(app_handle: tauri::AppHandle) {
-    use std::os::windows::io::FromRawHandle;
-    use tauri::Manager;
-    use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows::Win32::Storage::FileSystem::{
-        FlushFileBuffers, PIPE_ACCESS_DUPLEX,
-    };
-    use windows::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe,
-        PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
-    };
-
-    let pipe_name = native_pipe_path();
-    let wide_name = to_wide_null(&pipe_name);
-
-    std::thread::spawn(move || loop {
-        let handle = unsafe {
-            CreateNamedPipeW(
-                PCWSTR(wide_name.as_ptr()),
-                PIPE_ACCESS_DUPLEX,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                1,
-                64 * 1024,
-                64 * 1024,
-                0,
-                None,
-            )
-        };
-        if handle == INVALID_HANDLE_VALUE {
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            continue;
-        }
-
-        let connected = unsafe { ConnectNamedPipe(handle, None) }.is_ok()
-            || unsafe { windows::Win32::Foundation::GetLastError() }
-                == windows::Win32::Foundation::ERROR_PIPE_CONNECTED;
-
-        if connected {
-            // Borrow raw handle temporarily via File wrapper without double-closing
-            let mut file = unsafe { std::fs::File::from_raw_handle(handle.0) };
-            if let Ok(Some(req_bytes)) = read_frame(&mut file) {
-                let state = app_handle.state::<AppState>();
-                let show_handle = app_handle.clone();
-                let resp = handle_native_request_json(&state, &req_bytes, &move || {
-                    crate::show_main_window(&show_handle);
-                });
-                if resp.ok && resp.entry_id.is_some() && resp.password.is_none() {
-                    let _ = tauri::Emitter::emit(&app_handle, "vault-changed", ());
-                }
-                if let Ok(resp_bytes) = serde_json::to_vec(&resp) {
-                    let _ = write_frame(&mut file, &resp_bytes);
-                }
-                let _ = unsafe { FlushFileBuffers(handle) };
-            }
-            // Release File without closing handle so DisconnectNamedPipe + CloseHandle run cleanly
-            let raw = std::os::windows::io::IntoRawHandle::into_raw_handle(file);
-            let _ = raw;
-            let _ = unsafe { DisconnectNamedPipe(handle) };
-        }
-        let _ = unsafe { CloseHandle(handle) };
-    });
+    #[cfg(target_os = "windows")]
+    {
+        windows::spawn_native_host_server(app_handle);
+    }
+    #[cfg(all(unix, not(target_os = "android")))]
+    {
+        unix::spawn_native_host_server(app_handle);
+    }
+    #[cfg(not(any(target_os = "windows", all(unix, not(target_os = "android")))))]
+    {
+        let _ = app_handle;
+    }
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn spawn_named_pipe_server(_app_handle: tauri::AppHandle) {}
-
-/// Browser Native Messaging Registry targets supported on Windows.
-#[cfg(target_os = "windows")]
-const CHROMIUM_REG_KEYS: &[&str] = &[
-    r"Software\Google\Chrome\NativeMessagingHosts\com.minkwungne.passvisor",
-    r"Software\Microsoft\Edge\NativeMessagingHosts\com.minkwungne.passvisor",
-    r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.minkwungne.passvisor",
-];
-
-#[cfg(target_os = "windows")]
-const FIREFOX_REG_KEY: &str =
-    r"Software\Mozilla\NativeMessagingHosts\com.minkwungne.passvisor";
-
-#[cfg(target_os = "windows")]
-fn write_hkcu_default_string(subkey: &str, value: &str) -> Result<(), String> {
-    use windows::core::PCWSTR;
-    use windows::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
-        REG_OPTION_NON_VOLATILE, REG_SZ,
-    };
-
-    let wide_val = to_wide_null(value);
-    let val_bytes: &[u8] = unsafe {
-        std::slice::from_raw_parts(wide_val.as_ptr() as *const u8, wide_val.len() * 2)
-    };
-    let wide_key = to_wide_null(subkey);
-    let mut hkey = HKEY::default();
-    let status = unsafe {
-        RegCreateKeyExW(
-            HKEY_CURRENT_USER,
-            PCWSTR(wide_key.as_ptr()),
-            Some(0),
-            None,
-            REG_OPTION_NON_VOLATILE,
-            KEY_WRITE,
-            None,
-            &mut hkey,
-            None,
-        )
-    };
-    if status.is_err() {
-        return Err(format!("Failed to create registry key: {}", subkey));
+// ----------------------------------------------------------------------------
+// 11. register_native_host
+// - Writes the launcher script and browser Native Messaging manifests/registry
+//   entries for supported desktop browsers.
+//
+// Args:
+//   - data_dir: PassVisor data directory for storing launcher and manifests.
+//   - exe_path: Path to the PassVisor executable.
+//   - extension_id: Validated Chromium extension ID.
+//
+// Return:
+//   - Result<String, String>: Primary installed manifest path or registration error.
+// ----------------------------------------------------------------------------
+pub fn register_native_host(
+    data_dir: &Path,
+    exe_path: &Path,
+    extension_id: &str,
+) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::register_native_host(data_dir, exe_path, extension_id)
     }
-    let set_status = unsafe {
-        RegSetValueExW(hkey, PCWSTR::null(), Some(0), REG_SZ, Some(val_bytes))
-    };
-    let _ = unsafe { RegCloseKey(hkey) };
-    if set_status.is_err() {
-        return Err(format!("Failed to write registry value for: {}", subkey));
+    #[cfg(all(unix, not(target_os = "android")))]
+    {
+        unix::register_native_host(data_dir, exe_path, extension_id)
     }
-    Ok(())
+    #[cfg(not(any(target_os = "windows", all(unix, not(target_os = "android")))))]
+    {
+        let _ = (data_dir, exe_path, extension_id);
+        Err("Browser Native Messaging registration is not supported on this platform.".to_string())
+    }
 }
 
-#[cfg(target_os = "windows")]
-pub fn register_windows_native_host(
-    chromium_manifest_path: &str,
-    firefox_manifest_path: &str,
-) -> Result<(), String> {
-    for subkey in CHROMIUM_REG_KEYS {
-        write_hkcu_default_string(subkey, chromium_manifest_path)?;
+// ----------------------------------------------------------------------------
+// 12. unregister_native_host
+// - Removes browser Native Messaging registrations, manifests, and launcher files.
+//
+// Args:
+//   - data_dir: PassVisor data directory containing generated host files.
+//
+// Return:
+//   - Result<(), String>: `Ok(())` after cleanup.
+// ----------------------------------------------------------------------------
+pub fn unregister_native_host(data_dir: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::unregister_native_host(data_dir)
     }
-    write_hkcu_default_string(FIREFOX_REG_KEY, firefox_manifest_path)?;
-    Ok(())
-}
-
-#[cfg(target_os = "windows")]
-pub fn unregister_windows_native_host() -> Result<(), String> {
-    use windows::core::PCWSTR;
-    use windows::Win32::System::Registry::{RegDeleteTreeW, HKEY_CURRENT_USER};
-
-    for subkey in CHROMIUM_REG_KEYS.iter().copied().chain(std::iter::once(FIREFOX_REG_KEY)) {
-        let wide_key = to_wide_null(subkey);
-        let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(wide_key.as_ptr())) };
+    #[cfg(all(unix, not(target_os = "android")))]
+    {
+        unix::unregister_native_host(data_dir)
     }
-    Ok(())
+    #[cfg(not(any(target_os = "windows", all(unix, not(target_os = "android")))))]
+    {
+        let _ = data_dir;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -745,8 +882,8 @@ mod tests {
     use super::*;
     use std::io::Cursor;
     use rusqlite::Connection;
-    use crate::db;
     use crate::crypto::KdfParams;
+    use crate::db;
     use crate::models::{CustomField, FieldType, VaultEntry};
 
     #[test]
@@ -761,7 +898,6 @@ mod tests {
         assert_eq!(decoded, payload);
         assert!(read_frame(&mut cursor).unwrap().is_none());
 
-        // Oversized frame rejected
         let mut huge = Vec::new();
         huge.extend_from_slice(&((MAX_NATIVE_MESSAGE_BYTES + 1) as u32).to_le_bytes());
         assert!(read_frame(&mut Cursor::new(huge)).is_err());
@@ -825,7 +961,10 @@ mod tests {
         .unwrap();
 
         let state = AppState::with_timeout(conn, 300);
-        state.write_session().unwrap().unlock(zeroize::Zeroizing::new(master_key));
+        state
+            .write_session()
+            .unwrap()
+            .unlock(zeroize::Zeroizing::new(master_key));
 
         let req = br#"{"type":"update_login","entry_id":"upd-1","password":"new-secret-456","url":"https://example.com/login"}"#;
         let resp = handle_native_request_json(&state, req, &|| {});
@@ -833,7 +972,9 @@ mod tests {
         assert_eq!(resp.entry_id.as_deref(), Some("upd-1"));
 
         let conn_guard = state.db.lock().unwrap();
-        let updated = db::get_entry_by_id(&conn_guard, &master_key, "upd-1").unwrap().unwrap();
+        let updated = db::get_entry_by_id(&conn_guard, &master_key, "upd-1")
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.fields[1].value, "new-secret-456");
         assert_eq!(updated.password_history.len(), 1);
         assert_eq!(updated.password_history[0].value, "old-secret-123");
@@ -887,7 +1028,6 @@ mod tests {
 
         let state = AppState::with_timeout(conn, 300);
 
-        // Locked vault never leaks entries
         let locked_resp = handle_native_request_json(
             &state,
             br#"{"type":"get_matches","url":"https://github.com"}"#,
@@ -897,10 +1037,11 @@ mod tests {
         assert_eq!(locked_resp.unlocked, Some(false));
         assert!(locked_resp.matches.is_none());
 
-        // Unlock vault
-        state.write_session().unwrap().unlock(zeroize::Zeroizing::new(master_key));
+        state
+            .write_session()
+            .unwrap()
+            .unlock(zeroize::Zeroizing::new(master_key));
 
-        // Listing returns metadata only (no password)
         let list_resp = handle_native_request_json(
             &state,
             br#"{"type":"get_matches","url":"https://github.com/settings"}"#,
@@ -913,7 +1054,6 @@ mod tests {
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].id, "ext-1");
 
-        // Anti-phishing: unrelated domain rejected on get_credentials
         let phish_resp = handle_native_request_json(
             &state,
             br#"{"type":"get_credentials","entry_id":"ext-1","url":"https://evil-github.com"}"#,
@@ -921,7 +1061,6 @@ mod tests {
         );
         assert!(!phish_resp.ok);
 
-        // HTTP downgrade rejected when saved URL is HTTPS
         let downgrade_resp = handle_native_request_json(
             &state,
             br#"{"type":"get_credentials","entry_id":"ext-1","url":"http://github.com"}"#,
@@ -929,7 +1068,6 @@ mod tests {
         );
         assert!(!downgrade_resp.ok);
 
-        // Valid HTTPS match releases credentials
         let cred_resp = handle_native_request_json(
             &state,
             br#"{"type":"get_credentials","entry_id":"ext-1","url":"https://github.com/login"}"#,
@@ -939,7 +1077,6 @@ mod tests {
         assert_eq!(cred_resp.username.as_deref(), Some("alice"));
         assert_eq!(cred_resp.password.as_deref(), Some("SuperSecret!"));
 
-        // Create a new login directly from extension popup
         let created = handle_native_request_json(
             &state,
             br#"{"type":"create_login","title":"Local App","username":"dev@local","password":"LocalPassword!1","url":"http://localhost:3000/login"}"#,
@@ -948,7 +1085,6 @@ mod tests {
         assert!(created.ok);
         let new_id = created.entry_id.unwrap();
 
-        // Manual search finds the newly created login without leaking password
         let search = handle_native_request_json(
             &state,
             br#"{"type":"search_entries","query":"local"}"#,
@@ -960,7 +1096,6 @@ mod tests {
         assert_eq!(search_items.len(), 1);
         assert_eq!(search_items[0].id, new_id);
 
-        // Manual fill flag releases credentials for user-selected entry
         let manual_req = serde_json::json!({
             "type": "get_credentials",
             "entry_id": new_id,
@@ -975,5 +1110,60 @@ mod tests {
         assert!(manual_resp.ok);
         assert_eq!(manual_resp.username.as_deref(), Some("dev@local"));
         assert_eq!(manual_resp.password.as_deref(), Some("LocalPassword!1"));
+    }
+
+    #[test]
+    fn test_native_passkey_create_and_get_roundtrip() {
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_schema(&conn).unwrap();
+        let master_key = [0x77u8; 32];
+        db::initialize_vault(&conn, &master_key, &[0x11u8; 16], &KdfParams::default()).unwrap();
+
+        let state = AppState::with_timeout(conn, 300);
+        state
+            .write_session()
+            .unwrap()
+            .unlock(zeroize::Zeroizing::new(master_key));
+
+        let create_req = serde_json::json!({
+            "type": "passkey_create",
+            "origin": "https://example.com",
+            "rp_id": "example.com",
+            "rp_name": "Example",
+            "user_handle": "dXNlci0x",
+            "user_name": "alice@example.com",
+            "user_display_name": "Alice"
+        });
+        let create_resp = handle_native_request_json(
+            &state,
+            &serde_json::to_vec(&create_req).unwrap(),
+            &|| {},
+        );
+        assert!(create_resp.ok);
+        let pk_create = create_resp.passkey_create.unwrap();
+        let entry_id = create_resp.entry_id.unwrap();
+
+        let get_req = serde_json::json!({
+            "type": "passkey_get",
+            "origin": "https://example.com",
+            "rp_id": "example.com",
+            "client_data_json": r#"{"type":"webauthn.get","challenge":"abc","origin":"https://example.com"}"#,
+            "allow_credentials": [pk_create.credential_id]
+        });
+        let get_resp = handle_native_request_json(
+            &state,
+            &serde_json::to_vec(&get_req).unwrap(),
+            &|| {},
+        );
+        assert!(get_resp.ok);
+        let assertion = get_resp.passkey_assertion.unwrap();
+        assert_eq!(assertion.credential_id, pk_create.credential_id);
+        assert!(!assertion.signature.is_empty());
+
+        // Safe summary listing exposes metadata without private key
+        let conn_guard = state.db.lock().unwrap();
+        let summaries = db::list_entry_passkeys(&conn_guard, &master_key, &entry_id).unwrap();
+        assert_eq!(summaries.len(), 1);
+        assert!(summaries[0].last_used_at.is_some());
     }
 }

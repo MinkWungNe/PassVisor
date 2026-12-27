@@ -7,11 +7,16 @@
 pub mod cipher;
 pub mod health;
 pub mod kdf;
+pub mod passkey;
 pub mod recovery;
 pub mod totp;
 
 use thiserror::Error;
 
+// ----------------------------------------------------------------------------
+// 1. CryptoError
+// - Unified error variants for KDF, AEAD cipher, TOTP, and recovery key routines.
+// ----------------------------------------------------------------------------
 #[derive(Error, Debug, PartialEq, Eq)]
 pub enum CryptoError {
     #[error("Argon2id key derivation failed: {0}")]
@@ -36,6 +41,10 @@ pub enum CryptoError {
     InvalidRecoveryKey(String),
 }
 
+// ----------------------------------------------------------------------------
+// 2. Public Re-exports
+// - Re-exports core cipher, health, KDF, recovery, and TOTP primitives.
+// ----------------------------------------------------------------------------
 pub use cipher::{
     decrypt, decrypt_with_aad, encrypt, encrypt_with_aad, CIPHER_VERSION_V1, MIN_PAYLOAD_LENGTH,
     NONCE_LENGTH,
@@ -58,6 +67,10 @@ pub use totp::{
     TotpAlgorithm, TotpCodeResult, TotpConfig,
 };
 
+// ----------------------------------------------------------------------------
+// 3. Unit Tests
+// - Cryptographic roundtrip, RFC 6238 TOTP, entropy/HIBP, AAD, and recovery tests.
+// ----------------------------------------------------------------------------
 #[cfg(test)]
 mod tests {
     use super::*;

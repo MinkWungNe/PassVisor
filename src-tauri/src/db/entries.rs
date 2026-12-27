@@ -12,8 +12,8 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{cipher, totp};
 use crate::models::{
-    CustomField, FieldType, PasswordHistoryItem, VaultEntry, VaultEntryHeader, VaultItemPayload,
-    PAYLOAD_VERSION_V1,
+    CustomField, FieldType, PasskeyCredential, PasskeySummary, PasswordHistoryItem, VaultEntry,
+    VaultEntryHeader, VaultItemPayload, PAYLOAD_VERSION_V1,
 };
 use crate::util::{unix_now_secs as current_unix_timestamp, uuid_v4 as generate_uuid_v4};
 use super::error::DbError;
@@ -34,6 +34,7 @@ struct VaultItemPayloadRef<'a> {
     android_packages: &'a [String],
     categories: &'a [String],
     template: Option<&'a str>,
+    passkeys: &'a [PasskeyCredential],
 }
 
 fn has_non_empty_concealed(fields: &[CustomField]) -> bool {
@@ -55,7 +56,22 @@ fn sanitize_android_packages(packages: &[String]) -> Vec<String> {
     normalized
 }
 
-/// Normalizes an entry's many-to-many category list, ensuring `primary` is always first and unique.
+// ----------------------------------------------------------------------------
+// Payload Helpers & Category Sanitization
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// 1. sanitize_entry_categories
+// - Normalizes an entry's many-to-many category list, ensuring `primary` is
+//   always first, deduplicated case-insensitively, and capped at 20 items.
+//
+// Args:
+//   - primary: Primary category string stored in the `entries.category` column.
+//   - extra: Additional category tags to append after `primary`.
+//
+// Return:
+//   - Vec<String>: Deduplicated, sanitized category list.
+// ----------------------------------------------------------------------------
 pub fn sanitize_entry_categories(primary: &str, extra: &[String]) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut normalized = Vec::new();
@@ -97,7 +113,23 @@ fn normalize_optional_template(template: Option<&str>, category: &str) -> Option
     }
 }
 
-/// Encrypts and persists a new dynamic vault item into SQLite database.
+// ----------------------------------------------------------------------------
+// Core Vault Entry CRUD & Header Listing
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// 2. create_entry
+// - Encrypts and persists a new dynamic vault entry into SQLite with initial
+//   sync metadata (`revision = 1`, `sync_dirty = 1`).
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - entry: Vault entry record to encrypt and insert.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on successful insertion.
+// ----------------------------------------------------------------------------
 pub fn create_entry(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -129,6 +161,7 @@ pub fn create_entry(
         android_packages: &normalized_packages,
         categories: &normalized_categories,
         template: resolved_template.as_deref(),
+        passkeys: &[],
     };
 
     let json_bytes = Zeroizing::new(serde_json::to_vec(&payload)?);
@@ -157,7 +190,18 @@ pub fn create_entry(
     Ok(())
 }
 
-/// Retrieves and decrypts a single non-purged vault item by its unique ID.
+// ----------------------------------------------------------------------------
+// 3. get_entry_by_id
+// - Retrieves and decrypts a single non-purged vault entry by its unique ID.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - id: Unique vault entry UUID.
+//
+// Return:
+//   - Result<Option<VaultEntry>, DbError>: Decrypted entry, or None if absent.
+// ----------------------------------------------------------------------------
 pub fn get_entry_by_id(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -212,7 +256,18 @@ pub fn get_entry_by_id(
         }))
 }
 
-/// Retrieves lightweight summary headers for all active entries without decrypting payloads.
+// ----------------------------------------------------------------------------
+// 4. list_entry_headers
+// - Retrieves lightweight summary headers for all active entries without
+//   decrypting encrypted payloads.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<Vec<VaultEntryHeader>, DbError>: Active entry headers ordered by
+//     favorite status and descending update timestamp.
+// ----------------------------------------------------------------------------
 pub fn list_entry_headers(conn: &Connection) -> Result<Vec<VaultEntryHeader>, DbError> {
     let mut stmt = conn.prepare(
         "SELECT id, title, category, is_favorite, updated_at
@@ -243,8 +298,19 @@ pub fn list_entry_headers(conn: &Connection) -> Result<Vec<VaultEntryHeader>, Db
     Ok(headers)
 }
 
-/// Streams active entries to populate lightweight headers together with decrypted categories and template,
-/// zeroizing each decrypted payload immediately at loop scope end.
+// ----------------------------------------------------------------------------
+// 5. list_entry_headers_with_meta
+// - Streams active entries to populate lightweight headers with decrypted
+//   categories and template, zeroizing each payload per loop iteration.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//
+// Return:
+//   - Result<Vec<VaultEntryHeader>, DbError>: Active headers with category and
+//     template metadata populated.
+// ----------------------------------------------------------------------------
 pub fn list_entry_headers_with_meta(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -300,9 +366,19 @@ pub fn list_entry_headers_with_meta(
     Ok(headers)
 }
 
-/// Re-encrypts payload and updates an existing non-purged entry in the database,
-/// automatically recording changed/removed concealed values in `password_history` (capped at 10)
-/// and updating `password_updated_at` only when a concealed password changes.
+// ----------------------------------------------------------------------------
+// 6. update_entry
+// - Re-encrypts and updates an existing non-purged entry, tracking changed
+//   concealed fields in `password_history` (capped at 10) and preserving passkeys.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - entry: Updated vault entry data to persist.
+//
+// Return:
+//   - Result<(), DbError>: Unit result, or EntryNotFound if missing/purged.
+// ----------------------------------------------------------------------------
 pub fn update_entry(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -406,6 +482,8 @@ pub fn update_entry(
         &entry.category,
     );
 
+    let existing_passkeys = load_raw_entry_passkeys(conn, master_key, &entry.id)?;
+
     let payload = VaultItemPayloadRef {
         payload_version: PAYLOAD_VERSION_V1,
         fields: &entry.fields,
@@ -415,6 +493,7 @@ pub fn update_entry(
         android_packages: &merged_android_packages,
         categories: &merged_categories,
         template: merged_template.as_deref(),
+        passkeys: &existing_passkeys,
     };
     let json_bytes = Zeroizing::new(serde_json::to_vec(&payload)?);
     let encrypted_data = cipher::encrypt(master_key, &json_bytes)?;
@@ -444,7 +523,22 @@ pub fn update_entry(
     Ok(())
 }
 
-/// Moves an active entry into Trash (soft-delete), preserving its encrypted payload for recovery.
+// ----------------------------------------------------------------------------
+// Trash Lifecycle, Duplication & Bulk Operations
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// 7. soft_delete_entry
+// - Moves an active entry into Trash (soft-delete), preserving its encrypted
+//   payload for recovery and marking it dirty for sync.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - id: Unique vault entry UUID.
+//
+// Return:
+//   - Result<bool, DbError>: True if an active entry was moved to Trash.
+// ----------------------------------------------------------------------------
 pub fn soft_delete_entry(conn: &Connection, id: &str) -> Result<bool, DbError> {
     let now = current_unix_timestamp();
     let device_id = get_or_create_local_device_id(conn)?;
@@ -461,7 +555,17 @@ pub fn soft_delete_entry(conn: &Connection, id: &str) -> Result<bool, DbError> {
     Ok(rows_affected > 0)
 }
 
-/// Lists lightweight summary headers for all recoverable entries currently in Trash.
+// ----------------------------------------------------------------------------
+// 8. list_trashed_entries
+// - Lists lightweight summary headers for all recoverable entries currently in
+//   Trash ordered by deletion time descending.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<Vec<VaultEntryHeader>, DbError>: Trashed entry summary headers.
+// ----------------------------------------------------------------------------
 pub fn list_trashed_entries(conn: &Connection) -> Result<Vec<VaultEntryHeader>, DbError> {
     let mut stmt = conn.prepare(
         "SELECT id, title, category, is_favorite, updated_at, deleted_at
@@ -492,7 +596,18 @@ pub fn list_trashed_entries(conn: &Connection) -> Result<Vec<VaultEntryHeader>, 
     Ok(headers)
 }
 
-/// Restores a trashed entry back to the active vault, reassigning orphaned custom categories to 'note'.
+// ----------------------------------------------------------------------------
+// 9. restore_entry
+// - Restores a trashed entry back to the active vault, reassigning orphaned
+//   custom categories to 'note'.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - id: Unique trashed entry UUID.
+//
+// Return:
+//   - Result<bool, DbError>: True if a trashed entry was restored.
+// ----------------------------------------------------------------------------
 pub fn restore_entry(conn: &Connection, id: &str) -> Result<bool, DbError> {
     let category_opt: Option<String> = conn
         .query_row(
@@ -557,7 +672,19 @@ fn purge_trash_before(conn: &Connection, cutoff: Option<i64>) -> Result<usize, D
     Ok(rows_affected)
 }
 
-/// Duplicates an active vault entry with a new UUID and "(Copy)" suffix, excluding password history.
+// ----------------------------------------------------------------------------
+// 10. duplicate_entry
+// - Duplicates an active vault entry with fresh UUIDs and a "(Copy)" suffix,
+//   excluding password history.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - id: Source vault entry UUID to duplicate.
+//
+// Return:
+//   - Result<VaultEntry, DbError>: Newly created duplicate vault entry.
+// ----------------------------------------------------------------------------
 pub fn duplicate_entry(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -601,7 +728,19 @@ pub fn duplicate_entry(
     Ok(duplicated)
 }
 
-/// Atomically moves multiple active entries to a target built-in or custom category.
+// ----------------------------------------------------------------------------
+// 11. bulk_move_category
+// - Atomically moves multiple active non-TOTP entries to a target built-in or
+//   custom category inside one IMMEDIATE transaction.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - ids: Slice of entry UUIDs to move.
+//   - target_category: Destination built-in or active custom category name.
+//
+// Return:
+//   - Result<usize, DbError>: Count of entries updated.
+// ----------------------------------------------------------------------------
 pub fn bulk_move_category(
     conn: &Connection,
     ids: &[String],
@@ -645,7 +784,17 @@ pub fn bulk_move_category(
     Ok(moved)
 }
 
-/// Atomically soft-deletes multiple active entries into Trash.
+// ----------------------------------------------------------------------------
+// 12. bulk_soft_delete_entries
+// - Atomically soft-deletes multiple active entries into Trash.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - ids: Slice of entry UUIDs to move to Trash.
+//
+// Return:
+//   - Result<usize, DbError>: Count of entries soft-deleted.
+// ----------------------------------------------------------------------------
 pub fn bulk_soft_delete_entries(conn: &Connection, ids: &[String]) -> Result<usize, DbError> {
     if ids.is_empty() {
         return Ok(0);
@@ -661,7 +810,17 @@ pub fn bulk_soft_delete_entries(conn: &Connection, ids: &[String]) -> Result<usi
     Ok(deleted)
 }
 
-/// Atomically restores multiple trashed entries back to the active vault.
+// ----------------------------------------------------------------------------
+// 13. bulk_restore_entries
+// - Atomically restores multiple trashed entries back to the active vault.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - ids: Slice of trashed entry UUIDs to restore.
+//
+// Return:
+//   - Result<usize, DbError>: Count of entries restored.
+// ----------------------------------------------------------------------------
 pub fn bulk_restore_entries(conn: &Connection, ids: &[String]) -> Result<usize, DbError> {
     if ids.is_empty() {
         return Ok(0);
@@ -677,19 +836,50 @@ pub fn bulk_restore_entries(conn: &Connection, ids: &[String]) -> Result<usize, 
     Ok(restored)
 }
 
-/// Permanently scrubs all entries currently in Trash into purged sync tombstones.
+// ----------------------------------------------------------------------------
+// 14. empty_trash
+// - Permanently scrubs all entries currently in Trash into purged sync
+//   tombstones.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<usize, DbError>: Count of trashed entries permanently purged.
+// ----------------------------------------------------------------------------
 pub fn empty_trash(conn: &Connection) -> Result<usize, DbError> {
     purge_trash_before(conn, None)
 }
 
-/// Automatically scrubs trashed entries older than `retention_secs` into purged sync tombstones.
+// ----------------------------------------------------------------------------
+// 15. auto_purge_expired_trash
+// - Automatically scrubs trashed entries older than `retention_secs` into
+//   purged sync tombstones.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - retention_secs: Maximum age in seconds before trashed items expire.
+//
+// Return:
+//   - Result<usize, DbError>: Count of expired trashed entries purged.
+// ----------------------------------------------------------------------------
 pub fn auto_purge_expired_trash(conn: &Connection, retention_secs: i64) -> Result<usize, DbError> {
     let cutoff = current_unix_timestamp().saturating_sub(retention_secs.max(0));
     purge_trash_before(conn, Some(cutoff))
 }
 
-/// Permanently scrubs an entry's title and encrypted payload while preserving a purged tombstone
-/// for future Delta + Checkpoint synchronization.
+// ----------------------------------------------------------------------------
+// 16. purge_entry
+// - Permanently scrubs an entry's title and encrypted payload while retaining
+//   a purged tombstone for Delta + Checkpoint synchronization.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - id: Unique vault entry UUID to purge.
+//
+// Return:
+//   - Result<bool, DbError>: True if a non-purged entry was scrubbed.
+// ----------------------------------------------------------------------------
 pub fn purge_entry(conn: &Connection, id: &str) -> Result<bool, DbError> {
     let now = current_unix_timestamp();
     let device_id = get_or_create_local_device_id(conn)?;
@@ -710,7 +900,21 @@ pub fn purge_entry(conn: &Connection, id: &str) -> Result<bool, DbError> {
     Ok(rows_affected > 0)
 }
 
-/// Toggles the favorite status of an active vault entry and records sync metadata.
+// ----------------------------------------------------------------------------
+// Favorites, Search & Category Payload Synchronization
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// 17. toggle_favorite
+// - Toggles the favorite flag of an active vault entry and bumps sync metadata.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - id: Unique active vault entry UUID.
+//
+// Return:
+//   - Result<bool, DbError>: New favorite state (`true` if now favorited).
+// ----------------------------------------------------------------------------
 pub fn toggle_favorite(conn: &Connection, id: &str) -> Result<bool, DbError> {
     let current_fav: Option<i64> = conn
         .query_row(
@@ -738,7 +942,19 @@ pub fn toggle_favorite(conn: &Connection, id: &str) -> Result<bool, DbError> {
     Ok(next == 1)
 }
 
-/// Searches active lightweight entry headers by title and category without decryption.
+// ----------------------------------------------------------------------------
+// 18. search_entry_headers
+// - Searches active lightweight entry headers by SQL `LIKE` on title and
+//   optional category filter without decrypting payloads.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - query: Substring query (LIKE wildcards are escaped automatically).
+//   - category: Optional exact category filter.
+//
+// Return:
+//   - Result<Vec<VaultEntryHeader>, DbError>: Matching active entry headers.
+// ----------------------------------------------------------------------------
 pub fn search_entry_headers(
     conn: &Connection,
     query: &str,
@@ -780,7 +996,20 @@ pub fn search_entry_headers(
     Ok(headers)
 }
 
-/// Syncs many-to-many `payload.categories` across active entries when a custom category is renamed or deleted.
+// ----------------------------------------------------------------------------
+// 19. sync_payload_categories_change
+// - Propagates a custom category rename or deletion into encrypted
+//   `payload.categories` lists across affected active entries.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - old_name: Previous category name to match case-insensitively.
+//   - new_name: Replacement category name, or None when deleted.
+//
+// Return:
+//   - Result<usize, DbError>: Count of entries re-encrypted and updated.
+// ----------------------------------------------------------------------------
 pub fn sync_payload_categories_change(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -891,8 +1120,22 @@ fn extract_account_hint(payload: &VaultItemPayload, is_standalone: bool) -> Opti
     None
 }
 
-/// Streams all active encrypted entries, generates live RFC 6238 OTP codes for TOTP fields,
-/// and drops decrypted seeds inside Rust without exposing secrets across IPC.
+// ----------------------------------------------------------------------------
+// TOTP Authenticator Summaries & Linking
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// 20. list_totp_summaries
+// - Streams all active encrypted entries, computes live RFC 6238 OTP codes
+//   for TOTP fields, and drops decrypted seeds inside Rust.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//
+// Return:
+//   - Result<Vec<TotpItemSummary>, DbError>: Safe public TOTP code summaries.
+// ----------------------------------------------------------------------------
 pub fn list_totp_summaries(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -979,8 +1222,20 @@ pub fn list_totp_summaries(
     Ok(summaries)
 }
 
-/// Atomically moves TOTP field(s) from an active standalone `category = "totp"` record into
-/// an active existing vault card and purges the standalone record into a scrubbed tombstone.
+// ----------------------------------------------------------------------------
+// 21. link_totp_to_entry
+// - Atomically moves TOTP field(s) from a standalone `totp` record into an
+//   active vault card and purges the standalone record into a tombstone.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - standalone_id: UUID of the standalone `totp` entry to migrate.
+//   - target_entry_id: UUID of the destination vault card.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on transaction commit.
+// ----------------------------------------------------------------------------
 pub fn link_totp_to_entry(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -1064,9 +1319,24 @@ pub fn link_totp_to_entry(
     Ok(())
 }
 
-/// Searches active entry headers across titles, notes, and non-concealed fields one row at a time.
-/// Short-circuits decryption when filtered out by category or already matched by title, and
-/// zeroizes each decrypted payload immediately at the end of its loop iteration.
+// ----------------------------------------------------------------------------
+// Streaming Deep Header Search
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// 22. search_entry_headers_deep
+// - Searches active entries across titles, notes, categories, and non-secret
+//   fields one row at a time, zeroizing each payload immediately per iteration.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - query: Case-insensitive search query string.
+//   - category: Optional category filter.
+//
+// Return:
+//   - Result<Vec<VaultEntryHeader>, DbError>: Matching active entry headers.
+// ----------------------------------------------------------------------------
 pub fn search_entry_headers_deep(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -1137,4 +1407,324 @@ pub fn search_entry_headers_deep(
     }
 
     Ok(headers)
+}
+
+fn load_raw_entry_passkeys(
+    conn: &Connection,
+    master_key: &[u8; 32],
+    entry_id: &str,
+) -> Result<Vec<PasskeyCredential>, DbError> {
+    let encrypted_opt: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT encrypted_data FROM entries WHERE id = ?1 AND purged_at IS NULL",
+            params![entry_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(encrypted_data) = encrypted_opt else {
+        return Ok(Vec::new());
+    };
+    if encrypted_data.is_empty() {
+        return Ok(Vec::new());
+    }
+    let decrypted_bytes = cipher::decrypt(master_key, &encrypted_data)?;
+    let mut payload: VaultItemPayload = serde_json::from_slice(&decrypted_bytes)?;
+    Ok(std::mem::take(&mut payload.passkeys))
+}
+
+fn update_entry_payload_passkeys(
+    conn: &Connection,
+    master_key: &[u8; 32],
+    entry_id: &str,
+    mutate: impl FnOnce(&mut Vec<PasskeyCredential>) -> bool,
+) -> Result<bool, DbError> {
+    let encrypted_opt: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT encrypted_data FROM entries WHERE id = ?1 AND deleted_at IS NULL AND purged_at IS NULL",
+            params![entry_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(encrypted_data) = encrypted_opt else {
+        return Err(DbError::EntryNotFound(entry_id.to_string()));
+    };
+    let decrypted_bytes = cipher::decrypt(master_key, &encrypted_data)?;
+    let mut payload: VaultItemPayload = serde_json::from_slice(&decrypted_bytes)?;
+    if !mutate(&mut payload.passkeys) {
+        return Ok(false);
+    }
+
+    let json_bytes = Zeroizing::new(serde_json::to_vec(&payload)?);
+    let new_encrypted = cipher::encrypt(master_key, &json_bytes)?;
+    let now = current_unix_timestamp();
+    let device_id = get_or_create_local_device_id(conn)?;
+    conn.execute(
+        "UPDATE entries
+         SET encrypted_data = ?1, updated_at = ?2, revision = revision + 1, updated_by = ?3, sync_dirty = 1
+         WHERE id = ?4 AND purged_at IS NULL",
+        params![new_encrypted, now, device_id, entry_id],
+    )?;
+    Ok(true)
+}
+
+// ----------------------------------------------------------------------------
+// WebAuthn Passkey Credential Storage
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// 23. list_entry_passkeys
+// - Lists safe non-secret WebAuthn Passkey metadata attached to a vault entry.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - entry_id: Parent vault entry UUID.
+//
+// Return:
+//   - Result<Vec<PasskeySummary>, DbError>: Non-secret passkey summaries.
+// ----------------------------------------------------------------------------
+pub fn list_entry_passkeys(
+    conn: &Connection,
+    master_key: &[u8; 32],
+    entry_id: &str,
+) -> Result<Vec<PasskeySummary>, DbError> {
+    let creds = load_raw_entry_passkeys(conn, master_key, entry_id)?;
+    Ok(creds.iter().map(PasskeySummary::from).collect())
+}
+
+// ----------------------------------------------------------------------------
+// 24. delete_entry_passkey
+// - Removes a single Passkey credential from an entry's encrypted payload and
+//   marks the entry dirty for sync.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - entry_id: Parent vault entry UUID.
+//   - credential_id: Base64url WebAuthn credential ID to delete.
+//
+// Return:
+//   - Result<bool, DbError>: True if a matching credential was removed.
+// ----------------------------------------------------------------------------
+pub fn delete_entry_passkey(
+    conn: &Connection,
+    master_key: &[u8; 32],
+    entry_id: &str,
+    credential_id: &str,
+) -> Result<bool, DbError> {
+    update_entry_payload_passkeys(conn, master_key, entry_id, |list| {
+        let before = list.len();
+        list.retain(|c| c.credential_id != credential_id);
+        list.len() != before
+    })
+}
+
+// ----------------------------------------------------------------------------
+// 25. touch_passkey_last_used
+// - Updates `last_used_at` on a stored Passkey credential after a successful
+//   WebAuthn assertion.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - entry_id: Parent vault entry UUID.
+//   - credential_id: Base64url WebAuthn credential ID that was used.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on success.
+// ----------------------------------------------------------------------------
+pub fn touch_passkey_last_used(
+    conn: &Connection,
+    master_key: &[u8; 32],
+    entry_id: &str,
+    credential_id: &str,
+) -> Result<(), DbError> {
+    let now = current_unix_timestamp();
+    let _ = update_entry_payload_passkeys(conn, master_key, entry_id, |list| {
+        if let Some(c) = list.iter_mut().find(|c| c.credential_id == credential_id) {
+            c.last_used_at = Some(now);
+            return true;
+        }
+        false
+    })?;
+    Ok(())
+}
+
+// ----------------------------------------------------------------------------
+// 26. find_passkeys_for_rp
+// - Streams active entries to locate all Passkeys matching `rp_id` and
+//   optional `allow_credential_ids`.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - rp_id: Relying Party domain identifier (case-insensitive).
+//   - allow_credential_ids: Optional allowlist of credential IDs; empty means any.
+//
+// Return:
+//   - Result<Vec<(String, String, PasskeyCredential)>, DbError>: Matching
+//     `(entry_id, entry_title, credential)` tuples.
+// ----------------------------------------------------------------------------
+pub fn find_passkeys_for_rp(
+    conn: &Connection,
+    master_key: &[u8; 32],
+    rp_id: &str,
+    allow_credential_ids: &[String],
+) -> Result<Vec<(String, String, PasskeyCredential)>, DbError> {
+    let target_rp = rp_id.trim().to_ascii_lowercase();
+    let mut stmt = conn.prepare(
+        "SELECT id, title, encrypted_data
+         FROM entries
+         WHERE deleted_at IS NULL AND purged_at IS NULL
+         ORDER BY is_favorite DESC, updated_at DESC",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Vec<u8>>(2)?,
+        ))
+    })?;
+
+    let mut matches = Vec::new();
+    for row in rows {
+        let (entry_id, title, encrypted_data) = row?;
+        if encrypted_data.is_empty() {
+            continue;
+        }
+        let decrypted_bytes = cipher::decrypt(master_key, &encrypted_data)?;
+        let mut payload: VaultItemPayload = serde_json::from_slice(&decrypted_bytes)?;
+        for pk in std::mem::take(&mut payload.passkeys) {
+            if pk.rp_id.to_ascii_lowercase() != target_rp {
+                continue;
+            }
+            if !allow_credential_ids.is_empty()
+                && !allow_credential_ids.iter().any(|id| id == &pk.credential_id)
+            {
+                continue;
+            }
+            matches.push((entry_id.clone(), title.clone(), pk));
+        }
+    }
+    Ok(matches)
+}
+
+// ----------------------------------------------------------------------------
+// 27. save_passkey_to_vault
+// - Attaches a newly created Passkey to an existing matching login entry (same
+//   RP and username) or creates a new `login` entry automatically.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - cred: Newly generated WebAuthn Passkey credential.
+//   - origin_url: Optional website origin URL for newly created entries.
+//
+// Return:
+//   - Result<String, DbError>: Target vault `entry_id` holding the passkey.
+// ----------------------------------------------------------------------------
+pub fn save_passkey_to_vault(
+    conn: &Connection,
+    master_key: &[u8; 32],
+    cred: PasskeyCredential,
+    origin_url: Option<&str>,
+) -> Result<String, DbError> {
+    let target_rp = cred.rp_id.to_ascii_lowercase();
+    let target_user = cred.user_name.trim().to_ascii_lowercase();
+
+    // Try attaching to an existing active login entry that matches RP domain & username
+    let mut stmt = conn.prepare(
+        "SELECT id, encrypted_data FROM entries WHERE deleted_at IS NULL AND purged_at IS NULL",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+    })?;
+
+    let mut matched_entry_id: Option<String> = None;
+    for row in rows {
+        let (entry_id, encrypted_data) = row?;
+        if encrypted_data.is_empty() {
+            continue;
+        }
+        let decrypted_bytes = cipher::decrypt(master_key, &encrypted_data)?;
+        let payload: VaultItemPayload = serde_json::from_slice(&decrypted_bytes)?;
+
+        let url_matches = payload.fields.iter().any(|f| {
+            f.field_type == FieldType::Url
+                && f.value.to_ascii_lowercase().contains(&target_rp)
+        });
+        let user_matches = target_user.is_empty()
+            || payload.fields.iter().any(|f| {
+                f.field_type == FieldType::Text
+                    && f.value.trim().to_ascii_lowercase() == target_user
+            });
+
+        if url_matches && user_matches {
+            matched_entry_id = Some(entry_id);
+            break;
+        }
+    }
+
+    if let Some(entry_id) = matched_entry_id {
+        let cred_clone = cred.clone();
+        update_entry_payload_passkeys(conn, master_key, &entry_id, |list| {
+            list.retain(|existing| existing.credential_id != cred_clone.credential_id);
+            list.push(cred_clone);
+            true
+        })?;
+        return Ok(entry_id);
+    }
+
+    // Create a brand-new login entry for this Passkey
+    let entry_id = generate_uuid_v4();
+    let now = current_unix_timestamp();
+    let mut fields = Vec::new();
+    if !cred.user_name.trim().is_empty() {
+        fields.push(CustomField {
+            id: generate_uuid_v4(),
+            label: "Username".to_string(),
+            field_type: FieldType::Text,
+            value: cred.user_name.clone(),
+        });
+    }
+    let url_val = origin_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("https://{}", cred.rp_id));
+    fields.push(CustomField {
+        id: generate_uuid_v4(),
+        label: "Website".to_string(),
+        field_type: FieldType::Url,
+        value: url_val,
+    });
+
+    let title = if !cred.rp_name.trim().is_empty() {
+        cred.rp_name.clone()
+    } else {
+        cred.rp_id.clone()
+    };
+
+    let entry = VaultEntry {
+        id: entry_id.clone(),
+        title,
+        category: "login".to_string(),
+        is_favorite: false,
+        fields,
+        notes: None,
+        password_history: Vec::new(),
+        password_updated_at: None,
+        android_packages: Vec::new(),
+        categories: vec!["login".to_string()],
+        template: Some("login".to_string()),
+        created_at: now,
+        updated_at: now,
+    };
+    create_entry(conn, master_key, &entry)?;
+    update_entry_payload_passkeys(conn, master_key, &entry_id, |list| {
+        list.push(cred);
+        true
+    })?;
+
+    Ok(entry_id)
 }
