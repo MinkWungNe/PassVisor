@@ -38,14 +38,32 @@ pub struct TotpConfig {
     pub period: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct ParsedTotpUri {
     pub secret: String,
+    #[zeroize(skip)]
     pub issuer: Option<String>,
+    #[zeroize(skip)]
     pub account: Option<String>,
+    #[zeroize(skip)]
     pub algorithm: TotpAlgorithm,
+    #[zeroize(skip)]
     pub digits: u32,
+    #[zeroize(skip)]
     pub period: u64,
+}
+
+impl std::fmt::Debug for ParsedTotpUri {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ParsedTotpUri")
+            .field("secret", &"[REDACTED]")
+            .field("issuer", &self.issuer)
+            .field("account", &self.account)
+            .field("algorithm", &self.algorithm)
+            .field("digits", &self.digits)
+            .field("period", &self.period)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,25 +77,16 @@ pub struct TotpCodeResult {
     pub account: Option<String>,
 }
 
-fn normalize_base32(raw: &str) -> String {
-    raw.chars()
-        .filter(|c| !matches!(c, ' ' | '-' | '\t' | '\r' | '\n'))
-        .map(|c| c.to_ascii_uppercase())
-        .collect()
+fn normalize_base32(raw: &str) -> Zeroizing<String> {
+    Zeroizing::new(
+        raw.chars()
+            .filter(|c| !matches!(c, ' ' | '-' | '\t' | '\r' | '\n'))
+            .map(|c| c.to_ascii_uppercase())
+            .collect(),
+    )
 }
 
-// ----------------------------------------------------------------------------
-// 1. decode_base32
-// - Decodes an RFC 4648 Base32 secret string into zeroized raw bytes,
-//   ignoring whitespace, hyphens, case, and optional `=` padding.
-//
-// Args:
-//   - raw: Base32-encoded TOTP secret string.
-//
-// Return:
-//   - Result<Zeroizing<Vec<u8>>, CryptoError>: Decoded key bytes or validation error.
-// ----------------------------------------------------------------------------
-pub fn decode_base32(raw: &str) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+fn decode_base32_inner(raw: &str, strict_trailing_bits: bool) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     let cleaned = normalize_base32(raw);
     let trimmed = cleaned.trim_end_matches('=');
 
@@ -109,6 +118,15 @@ pub fn decode_base32(raw: &str) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
         }
     }
 
+    if strict_trailing_bits && bits_left > 0 {
+        let trailing_mask = (1u32 << bits_left) - 1;
+        if (buffer & trailing_mask) != 0 {
+            return Err(CryptoError::InvalidTotpInput(
+                "Non-canonical Base32 trailing bits.".to_string(),
+            ));
+        }
+    }
+
     if out.len() < 8 {
         return Err(CryptoError::InvalidTotpInput(
             "TOTP secret is too short (minimum 8 decoded bytes required).".to_string(),
@@ -118,8 +136,28 @@ pub fn decode_base32(raw: &str) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     Ok(out)
 }
 
-fn percent_decode_utf8(raw: &str) -> String {
-    let mut out = Vec::with_capacity(raw.len());
+// ----------------------------------------------------------------------------
+// 1. decode_base32
+// - Decodes an RFC 4648 Base32 secret string into zeroized raw bytes,
+//   ignoring whitespace, hyphens, case, and optional `=` padding.
+//
+// Args:
+//   - raw: Base32-encoded TOTP secret string.
+//
+// Return:
+//   - Result<Zeroizing<Vec<u8>>, CryptoError>: Decoded key bytes or validation error.
+// ----------------------------------------------------------------------------
+pub fn decode_base32(raw: &str) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    decode_base32_inner(raw, false)
+}
+
+/// Strict RFC 4648 Base32 decoder that also rejects non-zero trailing padding bits.
+pub(crate) fn decode_base32_strict(raw: &str) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    decode_base32_inner(raw, true)
+}
+
+fn percent_decode_utf8(raw: &str) -> Zeroizing<String> {
+    let mut out = Zeroizing::new(Vec::with_capacity(raw.len()));
     let bytes = raw.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -133,7 +171,7 @@ fn percent_decode_utf8(raw: &str) -> String {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).trim().to_string()
+    Zeroizing::new(String::from_utf8_lossy(&out).trim().to_string())
 }
 
 fn hex_val(b: u8) -> Option<u8> {
@@ -167,8 +205,9 @@ pub fn parse_totp_input(raw_input: &str) -> Result<TotpConfig, CryptoError> {
     if !trimmed.to_ascii_lowercase().starts_with("otpauth://") {
         // Validate raw Base32 secret directly
         let _decoded = decode_base32(trimmed)?;
+        let mut normalized = normalize_base32(trimmed);
         return Ok(TotpConfig {
-            secret_base32: normalize_base32(trimmed),
+            secret_base32: std::mem::take(&mut *normalized),
             issuer: None,
             account: None,
             algorithm: TotpAlgorithm::SHA1,
@@ -212,7 +251,7 @@ pub fn parse_totp_input(raw_input: &str) -> Result<TotpConfig, CryptoError> {
     } else if label_decoded.is_empty() {
         (None, None)
     } else {
-        (None, Some(label_decoded))
+        (None, Some((*label_decoded).clone()))
     };
 
     let mut secret: Option<String> = None;
@@ -228,7 +267,8 @@ pub fn parse_totp_input(raw_input: &str) -> Result<TotpConfig, CryptoError> {
         match k.as_str() {
             "secret" => {
                 let _ = decode_base32(&value)?;
-                secret = Some(normalize_base32(&value));
+                let mut normalized = normalize_base32(&value);
+                secret = Some(std::mem::take(&mut *normalized));
             }
             "issuer" => {
                 let clean = value.trim();

@@ -8,6 +8,8 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
     Key, XChaCha20Poly1305, XNonce,
 };
+use rand::RngCore;
+use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use super::CryptoError;
@@ -38,8 +40,9 @@ pub fn encrypt_with_aad(
     plaintext: &[u8],
     aad: &[u8],
 ) -> Result<Vec<u8>, CryptoError> {
-    // Step 1. Generate 24-byte random CSPRNG nonce
-    let nonce_bytes: [u8; NONCE_LENGTH] = rand::random();
+    // Step 1. Generate 24-byte random OS CSPRNG nonce
+    let mut nonce_bytes = [0u8; NONCE_LENGTH];
+    rand::rngs::OsRng.fill_bytes(&mut nonce_bytes);
     let nonce = XNonce::from_slice(&nonce_bytes);
 
     // Step 2. Initialize cipher instance and encrypt plaintext + bind AAD
@@ -117,14 +120,7 @@ pub fn decrypt_with_aad(
 
 /// Constant-time byte slice equality check for secrets and verifier tokens.
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    std::hint::black_box(diff) == 0
+    bool::from(a.ct_eq(b))
 }
 
 #[cfg(test)]

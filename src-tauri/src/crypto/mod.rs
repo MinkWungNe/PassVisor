@@ -356,4 +356,96 @@ mod tests {
         let wrong_key = [0x11u8; 32];
         assert!(unwrap_master_key_with_recovery(&wrong_key, &wrapped, "vault-abc", 1).is_err());
     }
+
+    #[test]
+    fn test_derive_key_with_params_rejects_out_of_bounds_and_bad_salt() {
+        let valid_salt = [0x11u8; 16];
+        let short_salt = [0x11u8; 8];
+
+        // Bad salt length
+        assert!(matches!(
+            derive_key_with_params(
+                zeroize::Zeroizing::new("DummyPassword!1".to_string()),
+                &short_salt,
+                &KdfParams::default(),
+            ),
+            Err(CryptoError::KdfError(_))
+        ));
+
+        // Memory exceeds MAX_KDF_MEMORY_KIB
+        let bad_mem = KdfParams {
+            memory_kib: MAX_KDF_MEMORY_KIB + 1,
+            iterations: 1,
+            parallelism: 1,
+        };
+        assert!(matches!(
+            derive_key_with_params(
+                zeroize::Zeroizing::new("DummyPassword!1".to_string()),
+                &valid_salt,
+                &bad_mem,
+            ),
+            Err(CryptoError::KdfError(_))
+        ));
+
+        // Zero iterations
+        let bad_iter = KdfParams {
+            memory_kib: 1024,
+            iterations: 0,
+            parallelism: 1,
+        };
+        assert!(matches!(
+            derive_key_with_params(
+                zeroize::Zeroizing::new("DummyPassword!1".to_string()),
+                &valid_salt,
+                &bad_iter,
+            ),
+            Err(CryptoError::KdfError(_))
+        ));
+
+        // Parallelism exceeds MAX_KDF_PARALLELISM
+        let bad_par = KdfParams {
+            memory_kib: 1024,
+            iterations: 1,
+            parallelism: MAX_KDF_PARALLELISM + 1,
+        };
+        assert!(matches!(
+            derive_key_with_params(
+                zeroize::Zeroizing::new("DummyPassword!1".to_string()),
+                &valid_salt,
+                &bad_par,
+            ),
+            Err(CryptoError::KdfError(_))
+        ));
+    }
+
+    #[test]
+    fn test_recovery_key_rejects_nonzero_trailing_base32_bits() {
+        let (_raw, formatted, _hint) = generate_recovery_key();
+        // Last char of a 52-char Base32 key for 32 bytes has 4 trailing zero bits (only 'A' or 'Q' are valid).
+        // Flip the final character to 'B' (00001) or 'R' (10001) to set a non-zero trailing bit.
+        let mut tampered = (*formatted).clone();
+        let last = tampered.pop().unwrap();
+        let bad_last = if last == 'A' { 'B' } else { 'R' };
+        tampered.push(bad_last);
+
+        assert!(matches!(
+            parse_recovery_key(&tampered),
+            Err(CryptoError::InvalidRecoveryKey(_))
+        ));
+    }
+
+    #[test]
+    fn test_parsed_totp_uri_debug_redacts_secret() {
+        let uri = ParsedTotpUri {
+            secret: "JBSWY3DPEHPK3PXP".to_string(),
+            issuer: Some("Example".to_string()),
+            account: Some("alice@example.test".to_string()),
+            algorithm: TotpAlgorithm::SHA1,
+            digits: 6,
+            period: 30,
+        };
+        let dbg = format!("{:?}", uri);
+        assert!(!dbg.contains("JBSWY3DPEHPK3PXP"));
+        assert!(dbg.contains("[REDACTED]"));
+    }
 }

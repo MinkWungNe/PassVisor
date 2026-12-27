@@ -9,7 +9,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::cipher::{decrypt_with_aad, encrypt_with_aad};
 use super::kdf::KEY_LENGTH;
-use super::totp::decode_base32;
+use super::totp::decode_base32_strict;
 use super::CryptoError;
 
 pub const RECOVERY_KEY_SLOT_TYPE: &str = "recovery_key";
@@ -128,7 +128,7 @@ pub fn parse_recovery_key(input: &str) -> Result<Zeroizing<[u8; KEY_LENGTH]>, Cr
         trimmed
     };
 
-    let decoded = decode_base32(stripped).map_err(|_| {
+    let decoded = decode_base32_strict(stripped).map_err(|_| {
         CryptoError::InvalidRecoveryKey(
             "Recovery key contains invalid characters.".to_string(),
         )

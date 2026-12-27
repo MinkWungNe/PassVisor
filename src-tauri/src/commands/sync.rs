@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::biometric;
 use crate::db::{self, SyncConfig, SyncProviderType};
@@ -32,7 +32,7 @@ pub struct SyncStatus {
 }
 
 /// Provider configuration input accepted from the frontend during Device B join/inspect.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RemoteProviderInput {
     LocalFolder {
@@ -56,6 +56,41 @@ pub enum RemoteProviderInput {
         force_path_style: bool,
     },
     OneDrivePending,
+}
+
+impl std::fmt::Debug for RemoteProviderInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::LocalFolder { folder_path } => f
+                .debug_struct("RemoteProviderInput::LocalFolder")
+                .field("folder_path", folder_path)
+                .finish(),
+            Self::WebDav { url, username, .. } => f
+                .debug_struct("RemoteProviderInput::WebDav")
+                .field("url", url)
+                .field("username", username)
+                .field("password", &"[REDACTED]")
+                .finish(),
+            Self::GDrivePending => f.write_str("RemoteProviderInput::GDrivePending"),
+            Self::S3Compatible {
+                endpoint,
+                region,
+                bucket,
+                prefix,
+                force_path_style,
+                ..
+            } => f
+                .debug_struct("RemoteProviderInput::S3Compatible")
+                .field("endpoint", endpoint)
+                .field("region", region)
+                .field("bucket", bucket)
+                .field("prefix", prefix)
+                .field("force_path_style", force_path_style)
+                .field("credentials", &"[REDACTED]")
+                .finish(),
+            Self::OneDrivePending => f.write_str("RemoteProviderInput::OneDrivePending"),
+        }
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -807,9 +842,9 @@ pub async fn sync_now(state: State<'_, AppState>) -> Result<SyncCycleReport, Com
 // ----------------------------------------------------------------------------
 fn resolve_join_config(
     state: &AppState,
-    input: RemoteProviderInput,
+    mut input: RemoteProviderInput,
 ) -> Result<Zeroizing<SyncConfig>, CommandError> {
-    match input {
+    match &mut input {
         RemoteProviderInput::LocalFolder { folder_path } => {
             let trimmed = folder_path.trim().to_string();
             if trimmed.is_empty() {
@@ -836,7 +871,7 @@ fn resolve_join_config(
             Ok(Zeroizing::new(SyncConfig::WebDav {
                 url: clean_url,
                 username: clean_user,
-                password,
+                password: std::mem::take(password),
             }))
         }
         RemoteProviderInput::GDrivePending => {
@@ -881,11 +916,12 @@ fn resolve_join_config(
                 },
                 bucket: clean_bucket,
                 prefix: prefix
+                    .as_deref()
                     .map(|p| p.trim().trim_matches('/').to_string())
                     .filter(|p| !p.is_empty()),
                 access_key_id: clean_ak,
                 secret_access_key: secret_access_key.trim().to_string(),
-                force_path_style,
+                force_path_style: *force_path_style,
             }))
         }
         RemoteProviderInput::OneDrivePending => {
@@ -1220,12 +1256,7 @@ pub async fn exec_reset_and_create_vault_for_pending_sync(
     state: &AppState,
     new_master_password: Zeroizing<String>,
 ) -> Result<SyncStatus, CommandError> {
-    if new_master_password.chars().count() < super::vault::MIN_MASTER_PASSWORD_LEN {
-        return Err(CommandError::InvalidInput(format!(
-            "Master password must be at least {} characters long",
-            super::vault::MIN_MASTER_PASSWORD_LEN
-        )));
-    }
+    super::vault::validate_new_master_password(&new_master_password)?;
 
     let _kdf_guard = state.acquire_kdf_guard()?;
     let _sync_guard = state.acquire_sync_guard()?;
@@ -1286,4 +1317,35 @@ pub async fn reset_and_create_vault_for_pending_sync(
     new_master_password: Zeroizing<String>,
 ) -> Result<SyncStatus, CommandError> {
     exec_reset_and_create_vault_for_pending_sync(&state, new_master_password).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RemoteProviderInput;
+
+    #[test]
+    fn test_remote_provider_input_debug_redacts_secrets() {
+        let webdav = RemoteProviderInput::WebDav {
+            url: "https://dav.example.test".to_string(),
+            username: "alice".to_string(),
+            password: "DUMMY_WEBDAV_SECRET_999".to_string(),
+        };
+        let webdav_dbg = format!("{:?}", webdav);
+        assert!(!webdav_dbg.contains("DUMMY_WEBDAV_SECRET_999"));
+        assert!(webdav_dbg.contains("[REDACTED]"));
+
+        let s3 = RemoteProviderInput::S3Compatible {
+            endpoint: "https://s3.example.test".to_string(),
+            region: "auto".to_string(),
+            bucket: "vault-bucket".to_string(),
+            prefix: None,
+            access_key_id: "DUMMY_AK_123".to_string(),
+            secret_access_key: "DUMMY_S3_SECRET_777".to_string(),
+            force_path_style: true,
+        };
+        let s3_dbg = format!("{:?}", s3);
+        assert!(!s3_dbg.contains("DUMMY_S3_SECRET_777"));
+        assert!(!s3_dbg.contains("DUMMY_AK_123"));
+        assert!(s3_dbg.contains("[REDACTED]"));
+    }
 }

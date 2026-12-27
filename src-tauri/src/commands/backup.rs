@@ -19,6 +19,29 @@ use crate::db::{
 };
 use super::error::CommandError;
 use super::state::AppState;
+use super::vault::{MAX_MASTER_PASSWORD_LEN, MIN_MASTER_PASSWORD_LEN};
+
+fn validate_backup_password(pwd: &str) -> Result<(), CommandError> {
+    if pwd.trim().is_empty() {
+        return Err(CommandError::InvalidInput(
+            "Backup password cannot be empty or whitespace-only.".to_string(),
+        ));
+    }
+    let char_len = pwd.chars().count();
+    if char_len < MIN_MASTER_PASSWORD_LEN {
+        return Err(CommandError::InvalidInput(format!(
+            "Backup password must be at least {} characters.",
+            MIN_MASTER_PASSWORD_LEN
+        )));
+    }
+    if char_len > MAX_MASTER_PASSWORD_LEN {
+        return Err(CommandError::InvalidInput(format!(
+            "Backup password must be at most {} characters.",
+            MAX_MASTER_PASSWORD_LEN
+        )));
+    }
+    Ok(())
+}
 
 // ----------------------------------------------------------------------------
 // 1. read_user_selected_bytes
@@ -109,11 +132,7 @@ pub async fn exec_export_vault_backup_bytes(
     backup_password: Option<Zeroizing<String>>,
 ) -> Result<Vec<u8>, CommandError> {
     if let Some(ref pwd) = backup_password {
-        if pwd.len() < 4 {
-            return Err(CommandError::InvalidInput(
-                "Backup password must be at least 4 characters.".to_string(),
-            ));
-        }
+        validate_backup_password(pwd)?;
     }
 
     let _kdf_guard = if backup_password.is_some() {
@@ -177,11 +196,7 @@ pub async fn exec_export_vault_with_reauth_bytes(
         return Err(CommandError::InvalidMasterPassword);
     }
     if let Some(ref pwd) = backup_password {
-        if pwd.len() < 4 {
-            return Err(CommandError::InvalidInput(
-                "Backup password must be at least 4 characters.".to_string(),
-            ));
-        }
+        validate_backup_password(pwd)?;
     }
 
     let _kdf_guard = state.acquire_kdf_guard()?;
@@ -244,13 +259,13 @@ pub async fn export_vault_with_reauth(
     state: State<'_, AppState>,
     file_path: String,
     format: ExportFormat,
-    master_password: String,
+    master_password: Zeroizing<String>,
     backup_password: Option<String>,
 ) -> Result<usize, CommandError> {
     let bytes = exec_export_vault_with_reauth_bytes(
         &state,
         format,
-        Zeroizing::new(master_password),
+        master_password,
         normalize_optional_password(backup_password),
     )
     .await?;
@@ -530,4 +545,31 @@ pub async fn import_third_party(
     })
     .await
     .map_err(|e| CommandError::InternalError(e.to_string()))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_backup_password;
+    use crate::commands::error::CommandError;
+
+    #[test]
+    fn test_backup_password_rejects_short_unicode_and_whitespace() {
+        // 1 emoji = 4 UTF-8 bytes, must still be rejected as < 8 chars
+        assert!(matches!(
+            validate_backup_password("🔑"),
+            Err(CommandError::InvalidInput(_))
+        ));
+        // 2 multi-byte chars = 4 UTF-8 bytes, must be rejected
+        assert!(matches!(
+            validate_backup_password("áá"),
+            Err(CommandError::InvalidInput(_))
+        ));
+        // 8 spaces = whitespace-only, must be rejected
+        assert!(matches!(
+            validate_backup_password("        "),
+            Err(CommandError::InvalidInput(_))
+        ));
+        // Valid 8-char backup password accepted
+        assert!(validate_backup_password("Backup#8").is_ok());
+    }
 }

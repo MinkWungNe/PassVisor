@@ -4,6 +4,7 @@
 //              listing, revocation, and Zero-Knowledge vault unlock.
 // ============================================================================
 
+use std::sync::Arc;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -13,8 +14,8 @@ use crate::crypto::kdf;
 use crate::db;
 use crate::hardware_key::{
     default_backend, unwrap_master_key_with_fido2, wrap_master_key_with_fido2,
-    Fido2AssertionCandidate, HardwareKeyError, HardwareKeySlotMeta, HardwareKeySummary,
-    FIDO2_RP_ID, FIDO2_SLOT_TYPE, MAX_HARDWARE_KEYS,
+    Fido2AssertionCandidate, HardwareKeyBackend, HardwareKeyError, HardwareKeySlotMeta,
+    HardwareKeySummary, FIDO2_RP_ID, FIDO2_SLOT_TYPE, MAX_HARDWARE_KEYS,
 };
 use crate::sync::encoding::{base64_decode, base64_encode};
 use crate::util::{unix_now_secs, uuid_v4};
@@ -160,15 +161,19 @@ pub async fn list_hardware_keys(
 // Return:
 //   - Result<HardwareKeySummary, CommandError>: Summary of the newly enrolled key slot.
 // ----------------------------------------------------------------------------
-/// Tauri IPC command enrolling a FIDO2 hardware security key for vault unlock.
-#[tauri::command]
-pub async fn register_hardware_key(
-    window: tauri::Window,
-    state: State<'_, AppState>,
+/// Core testable logic for enrolling a FIDO2 hardware security key.
+pub async fn exec_register_hardware_key_with_backend(
+    state: &AppState,
+    backend: Arc<dyn HardwareKeyBackend>,
+    window_handle: Option<isize>,
     master_password: Zeroizing<String>,
     label: String,
 ) -> Result<HardwareKeySummary, CommandError> {
-    let active_key = state.get_active_session_key()?;
+    if master_password.is_empty() {
+        return Err(CommandError::InvalidMasterPassword);
+    }
+
+    let _active_key = state.get_active_session_key()?;
     let _kdf_guard = state.acquire_kdf_guard()?;
 
     let clean_label = label.trim().to_string();
@@ -219,18 +224,19 @@ pub async fn register_hardware_key(
 
     let slot_id = uuid_v4();
     let mut hmac_salt = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut hmac_salt);
-    let hwnd = extract_window_handle(&window);
+    rand::rngs::OsRng.fill_bytes(&mut hmac_salt);
     let lbl_clone = clean_label.clone();
     let user_id_bytes = slot_id.as_bytes().to_vec();
 
     let registered = tauri::async_runtime::spawn_blocking(move || {
-        let backend = default_backend();
-        backend.register_hmac_key(hwnd, &user_id_bytes, &lbl_clone, &hmac_salt)
+        backend.register_hmac_key(window_handle, &user_id_bytes, &lbl_clone, &hmac_salt)
     })
     .await
     .map_err(|e| CommandError::InternalError(e.to_string()))?
     .map_err(map_hw_err)?;
+
+    // Re-verify session stayed unlocked across the blocking FIDO2 prompt (up to 60s)
+    let active_key = state.get_active_session_key()?;
 
     let wrapped = wrap_master_key_with_fido2(
         &registered.hmac_secret,
@@ -270,6 +276,19 @@ pub async fn register_hardware_key(
         label: clean_label,
         created_at: record.created_at,
     })
+}
+
+/// Tauri IPC command enrolling a FIDO2 hardware security key for vault unlock.
+#[tauri::command]
+pub async fn register_hardware_key(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+    master_password: Zeroizing<String>,
+    label: String,
+) -> Result<HardwareKeySummary, CommandError> {
+    let backend: Arc<dyn HardwareKeyBackend> = Arc::from(default_backend());
+    let hwnd = extract_window_handle(&window);
+    exec_register_hardware_key_with_backend(&state, backend, hwnd, master_password, label).await
 }
 
 // ----------------------------------------------------------------------------
@@ -405,4 +424,115 @@ pub async fn unlock_vault_with_hardware_key(
     let mut session = state.write_session()?;
     session.unlock(master_key);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use rusqlite::Connection;
+    use zeroize::Zeroizing;
+
+    use super::exec_register_hardware_key_with_backend;
+    use crate::commands::error::CommandError;
+    use crate::commands::state::AppState;
+    use crate::crypto::{kdf, KdfParams};
+    use crate::db;
+    use crate::hardware_key::{
+        Fido2AssertionCandidate, Fido2AssertionOutput, HardwareKeyAvailability, HardwareKeyBackend,
+        HardwareKeyError, RegisteredFido2Key, FIDO2_SLOT_TYPE,
+    };
+
+    struct LockingMockHardwareBackend {
+        state: Arc<AppState>,
+    }
+
+    impl HardwareKeyBackend for LockingMockHardwareBackend {
+        fn platform_id(&self) -> &'static str {
+            "mock"
+        }
+        fn check_availability(&self) -> HardwareKeyAvailability {
+            HardwareKeyAvailability {
+                available: true,
+                reason: None,
+            }
+        }
+        fn register_hmac_key(
+            &self,
+            _window_handle: Option<isize>,
+            _user_id: &[u8],
+            _label: &str,
+            _hmac_salt: &[u8; 32],
+        ) -> Result<RegisteredFido2Key, HardwareKeyError> {
+            // Simulate user locking the vault while the 60s FIDO2 prompt is open
+            if let Ok(mut session) = self.state.write_session() {
+                session.lock();
+            }
+            Ok(RegisteredFido2Key {
+                credential_id: vec![1, 2, 3, 4],
+                hmac_secret: Zeroizing::new([0x55u8; 32]),
+            })
+        }
+        fn get_hmac_secret(
+            &self,
+            _window_handle: Option<isize>,
+            _candidates: &[Fido2AssertionCandidate],
+        ) -> Result<Fido2AssertionOutput, HardwareKeyError> {
+            Err(HardwareKeyError::Cancelled)
+        }
+    }
+
+    #[test]
+    fn test_register_hardware_key_rejects_if_session_locked_during_prompt() {
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_schema(&conn).unwrap();
+
+        let salt = [0x22u8; 16];
+        let fast_params = KdfParams {
+            memory_kib: 1024,
+            iterations: 1,
+            parallelism: 1,
+        };
+        let pwd = Zeroizing::new("DummyMaster#1".to_string());
+        let master_key = kdf::derive_key_with_params(pwd, &salt, &fast_params).unwrap();
+        db::initialize_vault(&conn, &master_key, &salt, &fast_params).unwrap();
+
+        let state = Arc::new(AppState::new(conn));
+        {
+            let mut session = state.write_session().unwrap();
+            session.unlock(master_key);
+        }
+
+        let backend = Arc::new(LockingMockHardwareBackend {
+            state: Arc::clone(&state),
+        });
+
+        tauri::async_runtime::block_on(async {
+            // Empty password rejected immediately
+            let empty_res = exec_register_hardware_key_with_backend(
+                &state,
+                backend.clone(),
+                None,
+                Zeroizing::new(String::new()),
+                "My YubiKey".to_string(),
+            )
+            .await;
+            assert!(matches!(empty_res, Err(CommandError::InvalidMasterPassword)));
+
+            // Locking session during FIDO2 prompt must abort with VaultLocked and store no slot
+            let locked_res = exec_register_hardware_key_with_backend(
+                &state,
+                backend,
+                None,
+                Zeroizing::new("DummyMaster#1".to_string()),
+                "My YubiKey".to_string(),
+            )
+            .await;
+            assert!(matches!(locked_res, Err(CommandError::VaultLocked)));
+        });
+
+        let conn = state.db.lock().unwrap();
+        assert!(db::list_valid_key_slots(&conn, FIDO2_SLOT_TYPE)
+            .unwrap()
+            .is_empty());
+    }
 }

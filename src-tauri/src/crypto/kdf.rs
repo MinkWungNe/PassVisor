@@ -5,6 +5,7 @@
 // ============================================================================
 
 use argon2::{Algorithm, Argon2, Params, Version};
+use rand::RngCore;
 use zeroize::Zeroizing;
 
 use super::CryptoError;
@@ -46,7 +47,9 @@ impl Default for KdfParams {
 //   - [u8; 16]: A 16-byte cryptographically secure random salt array.
 // ----------------------------------------------------------------------------
 pub fn generate_salt() -> [u8; 16] {
-    rand::random()
+    let mut salt = [0u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut salt);
+    salt
 }
 
 // ----------------------------------------------------------------------------
@@ -81,6 +84,23 @@ pub fn derive_key_with_params(
     salt: &[u8],
     params: &KdfParams,
 ) -> Result<Zeroizing<[u8; KEY_LENGTH]>, CryptoError> {
+    if salt.len() != 16 {
+        return Err(CryptoError::KdfError(
+            "KDF salt must be exactly 16 bytes".to_string(),
+        ));
+    }
+    if params.memory_kib == 0
+        || params.memory_kib > MAX_KDF_MEMORY_KIB
+        || params.iterations == 0
+        || params.iterations > MAX_KDF_ITERATIONS
+        || params.parallelism == 0
+        || params.parallelism > MAX_KDF_PARALLELISM
+    {
+        return Err(CryptoError::KdfError(
+            "KDF parameters exceed safety bounds".to_string(),
+        ));
+    }
+
     // Step 1. Configure Argon2id hashing parameters
     let argon2_params = Params::new(
         params.memory_kib,

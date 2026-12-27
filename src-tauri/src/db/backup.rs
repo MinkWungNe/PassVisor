@@ -53,7 +53,7 @@ pub struct BackupEnvelope {
     pub ciphertext: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct BackupAttachment {
     #[zeroize(skip)]
     pub id: String,
@@ -70,6 +70,21 @@ pub struct BackupAttachment {
     pub created_at: i64,
     #[zeroize(skip)]
     pub updated_at: i64,
+}
+
+impl std::fmt::Debug for BackupAttachment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackupAttachment")
+            .field("id", &self.id)
+            .field("entry_id", &self.entry_id)
+            .field("filename", &self.filename)
+            .field("mime_type", &self.mime_type)
+            .field("size_bytes", &self.size_bytes)
+            .field("data_b64", &"[REDACTED]")
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -263,10 +278,10 @@ pub fn serialize_vault_plaintext_csv(entries: &[VaultEntry]) -> Result<Zeroizing
             continue;
         }
         let mut username = String::new();
-        let mut password = String::new();
+        let mut password = Zeroizing::new(String::new());
         let mut url = String::new();
-        let mut totp = String::new();
-        let mut extras = Vec::new();
+        let mut totp = Zeroizing::new(String::new());
+        let mut extras: Zeroizing<Vec<Zeroizing<String>>> = Zeroizing::new(Vec::new());
 
         for f in &entry.fields {
             if f.value.is_empty() {
@@ -274,12 +289,22 @@ pub fn serialize_vault_plaintext_csv(entries: &[VaultEntry]) -> Result<Zeroizing
             }
             match f.field_type {
                 crate::models::FieldType::Text if username.is_empty() => username = f.value.clone(),
-                crate::models::FieldType::Concealed if password.is_empty() => password = f.value.clone(),
+                crate::models::FieldType::Concealed if password.is_empty() => {
+                    *password = f.value.clone()
+                }
                 crate::models::FieldType::Url if url.is_empty() => url = f.value.clone(),
-                crate::models::FieldType::Totp if totp.is_empty() => totp = f.value.clone(),
-                _ => extras.push(format!("{}: {}", f.label, f.value)),
+                crate::models::FieldType::Totp if totp.is_empty() => *totp = f.value.clone(),
+                _ => extras.push(Zeroizing::new(format!("{}: {}", f.label, f.value))),
             }
         }
+
+        let extras_joined = Zeroizing::new(
+            extras
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(" | "),
+        );
 
         wtr.write_record([
             entry.title.as_str(),
@@ -291,7 +316,7 @@ pub fn serialize_vault_plaintext_csv(entries: &[VaultEntry]) -> Result<Zeroizing
             url.as_str(),
             totp.as_str(),
             entry.notes.as_deref().unwrap_or(""),
-            &extras.join(" | "),
+            extras_joined.as_str(),
         ])
         .map_err(|e| DbError::InvalidOperation(format!("CSV row error: {}", e)))?;
     }
@@ -619,4 +644,26 @@ pub fn apply_vault_import_with_attachments(
         skipped,
         categories_added,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BackupAttachment;
+
+    #[test]
+    fn test_backup_attachment_debug_redacts_data_b64() {
+        let att = BackupAttachment {
+            id: "att-1".to_string(),
+            entry_id: "entry-1".to_string(),
+            filename: "secret.key".to_string(),
+            mime_type: "text/plain".to_string(),
+            size_bytes: 12,
+            data_b64: "RFVNTVlfU0VDUkVUX0JBQ0tVUA==".to_string(),
+            created_at: 100,
+            updated_at: 100,
+        };
+        let dbg = format!("{:?}", att);
+        assert!(!dbg.contains("RFVNTVlfU0VDUkVUX0JBQ0tVUA=="));
+        assert!(dbg.contains("[REDACTED]"));
+    }
 }

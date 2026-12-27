@@ -15,6 +15,30 @@ use super::error::CommandError;
 use super::state::AppState;
 
 pub const MIN_MASTER_PASSWORD_LEN: usize = 8;
+pub const MAX_MASTER_PASSWORD_LEN: usize = 1024;
+
+/// Validates a newly chosen master/backup password against length and whitespace rules.
+pub(crate) fn validate_new_master_password(password: &str) -> Result<(), CommandError> {
+    if password.trim().is_empty() {
+        return Err(CommandError::InvalidInput(
+            "Master password cannot be empty or whitespace-only".to_string(),
+        ));
+    }
+    let char_len = password.chars().count();
+    if char_len < MIN_MASTER_PASSWORD_LEN {
+        return Err(CommandError::InvalidInput(format!(
+            "Master password must be at least {} characters long",
+            MIN_MASTER_PASSWORD_LEN
+        )));
+    }
+    if char_len > MAX_MASTER_PASSWORD_LEN {
+        return Err(CommandError::InvalidInput(format!(
+            "Master password must be at most {} characters long",
+            MAX_MASTER_PASSWORD_LEN
+        )));
+    }
+    Ok(())
+}
 
 // ----------------------------------------------------------------------------
 // 1. exec_get_vault_status
@@ -75,12 +99,7 @@ pub async fn exec_init_vault(
     state: &AppState,
     master_password: Zeroizing<String>,
 ) -> Result<(), CommandError> {
-    if master_password.chars().count() < MIN_MASTER_PASSWORD_LEN {
-        return Err(CommandError::InvalidInput(format!(
-            "Master password must be at least {} characters long",
-            MIN_MASTER_PASSWORD_LEN
-        )));
-    }
+    validate_new_master_password(&master_password)?;
 
     let _kdf_guard = state.acquire_kdf_guard()?;
 
@@ -152,6 +171,9 @@ pub async fn exec_unlock_vault(
     state: &AppState,
     master_password: Zeroizing<String>,
 ) -> Result<(), CommandError> {
+    if master_password.is_empty() {
+        return Err(CommandError::InvalidMasterPassword);
+    }
     let _kdf_guard = state.acquire_kdf_guard()?;
 
     // Step 1. Retrieve stored salt and KDF parameters from SQLite
@@ -371,12 +393,7 @@ pub async fn exec_change_master_password(
     current_password: Zeroizing<String>,
     new_password: Zeroizing<String>,
 ) -> Result<(), CommandError> {
-    if new_password.chars().count() < MIN_MASTER_PASSWORD_LEN {
-        return Err(CommandError::InvalidInput(format!(
-            "Master password must be at least {} characters long",
-            MIN_MASTER_PASSWORD_LEN
-        )));
-    }
+    validate_new_master_password(&new_password)?;
     if current_password.is_empty() {
         return Err(CommandError::InvalidMasterPassword);
     }
@@ -520,4 +537,48 @@ pub async fn delete_local_vault(
     master_password: Zeroizing<String>,
 ) -> Result<(), CommandError> {
     exec_delete_local_vault(&state, master_password).await
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::Connection;
+    use zeroize::Zeroizing;
+
+    use super::{
+        exec_init_vault, exec_unlock_vault, validate_new_master_password, MAX_MASTER_PASSWORD_LEN,
+    };
+    use crate::commands::error::CommandError;
+    use crate::commands::state::AppState;
+    use crate::db;
+
+    #[test]
+    fn test_master_password_rejects_whitespace_oversized_and_empty_unlock() {
+        assert!(matches!(
+            validate_new_master_password("        "),
+            Err(CommandError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            validate_new_master_password(&"A".repeat(MAX_MASTER_PASSWORD_LEN + 1)),
+            Err(CommandError::InvalidInput(_))
+        ));
+        assert!(validate_new_master_password("ValidPass#1").is_ok());
+
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_schema(&conn).unwrap();
+        let state = AppState::new(conn);
+
+        tauri::async_runtime::block_on(async {
+            // Init rejects whitespace-only password
+            assert!(matches!(
+                exec_init_vault(&state, Zeroizing::new("        ".to_string())).await,
+                Err(CommandError::InvalidInput(_))
+            ));
+
+            // Unlock rejects empty password immediately before hitting DB/KDF
+            assert!(matches!(
+                exec_unlock_vault(&state, Zeroizing::new(String::new())).await,
+                Err(CommandError::InvalidMasterPassword)
+            ));
+        });
+    }
 }

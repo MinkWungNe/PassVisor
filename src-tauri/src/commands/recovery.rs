@@ -6,14 +6,14 @@
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::crypto::{kdf, recovery, CryptoError, KdfParams};
 use crate::db;
 use crate::util::unix_now_secs;
 use super::error::CommandError;
 use super::state::AppState;
-use super::vault::{rotate_master_key_and_unlock, MIN_MASTER_PASSWORD_LEN};
+use super::vault::{rotate_master_key_and_unlock, validate_new_master_password};
 
 /// Non-secret metadata snapshot stored inside `key_slots.metadata` for recovery keys.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,11 +31,23 @@ pub struct RecoveryKeyStatus {
 }
 
 /// One-time payload returned immediately after generating a new Recovery Key.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct GeneratedRecoveryKey {
     pub recovery_key: String,
+    #[zeroize(skip)]
     pub hint: String,
+    #[zeroize(skip)]
     pub created_at: i64,
+}
+
+impl std::fmt::Debug for GeneratedRecoveryKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GeneratedRecoveryKey")
+            .field("recovery_key", &"[REDACTED]")
+            .field("hint", &self.hint)
+            .field("created_at", &self.created_at)
+            .finish()
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -164,12 +176,7 @@ pub async fn exec_recover_vault_with_key(
     recovery_key_input: Zeroizing<String>,
     new_master_password: Zeroizing<String>,
 ) -> Result<(), CommandError> {
-    if new_master_password.chars().count() < MIN_MASTER_PASSWORD_LEN {
-        return Err(CommandError::InvalidInput(format!(
-            "Master password must be at least {} characters long",
-            MIN_MASTER_PASSWORD_LEN
-        )));
-    }
+    validate_new_master_password(&new_master_password)?;
 
     let _kdf_guard = state.acquire_kdf_guard()?;
 
@@ -230,4 +237,22 @@ pub async fn recover_vault_with_key(
     new_master_password: Zeroizing<String>,
 ) -> Result<(), CommandError> {
     exec_recover_vault_with_key(&state, recovery_key, new_master_password).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GeneratedRecoveryKey;
+
+    #[test]
+    fn test_generated_recovery_key_debug_redacts_secret() {
+        let gen = GeneratedRecoveryKey {
+            recovery_key: "PV-AAAA-BBBB-CCCC-DDDD".to_string(),
+            hint: "DDDD".to_string(),
+            created_at: 1_700_000_000,
+        };
+        let dbg = format!("{:?}", gen);
+        assert!(!dbg.contains("PV-AAAA-BBBB-CCCC-DDDD"));
+        assert!(dbg.contains("[REDACTED]"));
+        assert!(dbg.contains("DDDD"));
+    }
 }

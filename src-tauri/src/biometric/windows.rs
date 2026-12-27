@@ -398,15 +398,23 @@ fn dpapi_unwrap_key(
         .map_err(|e| BiometricError::KeyInvalidated(format!("DPAPI decryption failed: {}", e)))?;
 
         let mut key_out = Zeroizing::new([0u8; 32]);
-        let result = if data_out.pbData.is_null() || data_out.cbData != 32 {
+        let result = if data_out.pbData.is_null() {
             Err(BiometricError::KeyInvalidated(
-                "Unwrapped DPAPI payload has invalid length".to_string(),
+                "Unwrapped DPAPI payload is empty".to_string(),
             ))
         } else {
-            let slice = std::slice::from_raw_parts_mut(data_out.pbData, data_out.cbData as usize);
-            key_out.copy_from_slice(slice);
+            let len = data_out.cbData as usize;
+            let slice = std::slice::from_raw_parts_mut(data_out.pbData, len);
+            let copy_res = if len == 32 {
+                key_out.copy_from_slice(slice);
+                Ok(())
+            } else {
+                Err(BiometricError::KeyInvalidated(
+                    "Unwrapped DPAPI payload has invalid length".to_string(),
+                ))
+            };
             slice.zeroize();
-            Ok(())
+            copy_res
         };
 
         if !data_out.pbData.is_null() {
@@ -537,5 +545,48 @@ impl BiometricBackend for WindowsBiometricBackend {
             .unwrap_or_else(|| key_alias_for_vault(&ctx.vault_id));
         tpm_delete_key(&key_name);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_dpapi_unwrap_rejects_invalid_length_payload() {
+        let vault_id = "dummy-vault-dpapi-test";
+        let device_id = "dummy-device-dpapi-test";
+        let entropy = build_dpapi_entropy(vault_id, device_id);
+        let short_secret = b"short-10-b";
+        let data_in = CRYPT_INTEGER_BLOB {
+            cbData: short_secret.len() as u32,
+            pbData: short_secret.as_ptr() as *mut u8,
+        };
+        let entropy_blob = CRYPT_INTEGER_BLOB {
+            cbData: entropy.len() as u32,
+            pbData: entropy.as_ptr() as *mut u8,
+        };
+        let mut data_out = CRYPT_INTEGER_BLOB::default();
+        let desc = to_wide_null("PassVisor DPAPI Test");
+
+        let wrapped = unsafe {
+            CryptProtectData(
+                &data_in,
+                PCWSTR(desc.as_ptr()),
+                Some(&entropy_blob),
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut data_out,
+            )
+            .expect("DPAPI test protect failed");
+            let bytes =
+                std::slice::from_raw_parts(data_out.pbData, data_out.cbData as usize).to_vec();
+            let _ = LocalFree(Some(HLOCAL(data_out.pbData.cast())));
+            bytes
+        };
+
+        let res = dpapi_unwrap_key(vault_id, device_id, &wrapped);
+        assert!(matches!(res, Err(BiometricError::KeyInvalidated(_))));
     }
 }
