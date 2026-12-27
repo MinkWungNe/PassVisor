@@ -11,10 +11,29 @@ use tauri::{Manager, State};
 use crate::db;
 use crate::storage::{resolve_desktop_storage_location, StorageMode};
 use super::error::CommandError;
-use super::state::AppState;
+use super::state::{ensure_window_label, AppState};
 
 const SETTING_BROWSER_EXT_ID: &str = "browser_extension_id";
 const SETTING_BROWSER_HOST_REGISTERED: &str = "browser_host_registered";
+const ALLOWED_TRAY_VIEWS: &[&str] = &["generator"];
+
+fn validate_tray_view(view: Option<String>) -> Result<Option<String>, CommandError> {
+    let Some(raw) = view else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if ALLOWED_TRAY_VIEWS.contains(&trimmed) {
+        Ok(Some(trimmed.to_string()))
+    } else {
+        Err(CommandError::InvalidInput(format!(
+            "Unsupported tray navigation target: '{}'",
+            trimmed
+        )))
+    }
+}
 
 /// Registration state and metadata for the desktop Browser Extension Native Host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,7 +78,11 @@ fn resolve_desktop_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, CommandEr
 // ----------------------------------------------------------------------------
 /// Reads whether closing the desktop window hides PassVisor to the system tray.
 #[tauri::command]
-pub async fn get_minimize_to_tray(state: State<'_, AppState>) -> Result<bool, CommandError> {
+pub async fn get_minimize_to_tray(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<bool, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let conn = state
         .db
         .lock()
@@ -78,12 +101,11 @@ pub async fn get_minimize_to_tray(state: State<'_, AppState>) -> Result<bool, Co
 // Return:
 //   - Result<(), CommandError>: Ok on persistence success.
 // ----------------------------------------------------------------------------
-/// Persists the minimize-to-tray preference and updates the fast runtime atomic flag.
-#[tauri::command]
-pub async fn set_minimize_to_tray(
-    state: State<'_, AppState>,
+pub async fn exec_set_minimize_to_tray(
+    state: &AppState,
     enabled: bool,
 ) -> Result<(), CommandError> {
+    let _key = state.get_active_session_key()?;
     let conn = state
         .db
         .lock()
@@ -92,6 +114,17 @@ pub async fn set_minimize_to_tray(
     drop(conn);
     state.set_minimize_to_tray_flag(enabled);
     Ok(())
+}
+
+/// Persists the minimize-to-tray preference and updates the fast runtime atomic flag.
+#[tauri::command]
+pub async fn set_minimize_to_tray(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
+    exec_set_minimize_to_tray(&state, enabled).await
 }
 
 // ----------------------------------------------------------------------------
@@ -105,15 +138,15 @@ pub async fn set_minimize_to_tray(
 // Return:
 //   - Result<BrowserExtensionStatus, CommandError>: Current Native Host status.
 // ----------------------------------------------------------------------------
-/// Returns current desktop browser extension registration status.
-#[tauri::command]
-pub async fn get_browser_extension_status(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
+pub async fn exec_get_browser_extension_status(
+    state: &AppState,
+    data_dir: Option<PathBuf>,
 ) -> Result<BrowserExtensionStatus, CommandError> {
+    let _key = state.get_active_session_key()?;
+
     #[cfg(mobile)]
     {
-        let _ = (app, state);
+        let _ = data_dir;
         return Ok(BrowserExtensionStatus {
             supported: false,
             registered: false,
@@ -136,7 +169,7 @@ pub async fn get_browser_extension_status(
         let extension_id =
             db::get_setting(&conn, SETTING_BROWSER_EXT_ID)?.filter(|s| !s.is_empty());
         let manifest_path = if registered {
-            resolve_desktop_data_dir(&app).ok().map(|d| {
+            data_dir.map(|d| {
                 d.join(crate::native_host::MANIFEST_FILENAME)
                     .to_string_lossy()
                     .into_owned()
@@ -155,6 +188,17 @@ pub async fn get_browser_extension_status(
     }
 }
 
+/// Returns current desktop browser extension registration status.
+#[tauri::command]
+pub async fn get_browser_extension_status(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<BrowserExtensionStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
+    exec_get_browser_extension_status(&state, resolve_desktop_data_dir(&app).ok()).await
+}
+
 // ----------------------------------------------------------------------------
 // 5. register_browser_host
 // - Validates the extension ID, writes the Native Messaging manifest, and registers it.
@@ -170,10 +214,12 @@ pub async fn get_browser_extension_status(
 /// Generates the Native Messaging host manifest and registers it for supported desktop browsers.
 #[tauri::command]
 pub async fn register_browser_host(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     extension_id: String,
 ) -> Result<BrowserExtensionStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let _key = state.get_active_session_key()?;
 
     #[cfg(mobile)]
@@ -234,9 +280,11 @@ pub async fn register_browser_host(
 /// Removes Native Messaging registry keys and manifest files cleanly.
 #[tauri::command]
 pub async fn unregister_browser_host(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<BrowserExtensionStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let _key = state.get_active_session_key()?;
 
     #[cfg(mobile)]
@@ -289,21 +337,24 @@ pub async fn unregister_browser_host(
 /// Hides the custom tray popup, brings the main window to focus, and optionally navigates.
 #[tauri::command]
 pub async fn tray_open_main_window(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     view: Option<String>,
 ) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "tray-menu")?;
+    let safe_view = validate_tray_view(view)?;
     #[cfg(not(mobile))]
     {
         if let Some(tray_win) = app.get_webview_window("tray-menu") {
             let _ = tray_win.hide();
         }
         crate::show_main_window(&app);
-        if let Some(target_view) = view.filter(|v| !v.trim().is_empty()) {
+        if let Some(target_view) = safe_view {
             let _ = tauri::Emitter::emit(&app, "tray-navigate", target_view);
         }
     }
     #[cfg(mobile)]
-    let _ = (app, view);
+    let _ = (app, safe_view);
     Ok(())
 }
 
@@ -318,15 +369,22 @@ pub async fn tray_open_main_window(
 // Return:
 //   - Result<(), CommandError>: Ok once the session is locked.
 // ----------------------------------------------------------------------------
-/// Locks the vault immediately from the custom tray popup and notifies the main window.
-#[tauri::command]
-pub async fn tray_lock_vault(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), CommandError> {
+pub(crate) fn exec_lock_state_for_tray(state: &AppState) {
     if let Ok(mut session) = state.write_session() {
         session.lock();
     }
+    state.clear_pending_oauth();
+}
+
+/// Locks the vault immediately from the custom tray popup and notifies the main window.
+#[tauri::command]
+pub async fn tray_lock_vault(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "tray-menu")?;
+    exec_lock_state_for_tray(&state);
     if let Some(tray_win) = app.get_webview_window("tray-menu") {
         let _ = tray_win.hide();
     }
@@ -348,12 +406,71 @@ pub async fn tray_lock_vault(
 /// Locks the vault and terminates PassVisor cleanly from the custom tray popup.
 #[tauri::command]
 pub async fn tray_quit_app(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
-    if let Ok(mut session) = state.write_session() {
-        session.lock();
-    }
+    ensure_window_label(window.label(), "tray-menu")?;
+    exec_lock_state_for_tray(&state);
     app.exit(0);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+    use zeroize::Zeroizing;
+
+    #[test]
+    fn test_locked_vault_blocks_minimize_to_tray_and_browser_ext_status() {
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_schema(&conn).unwrap();
+        let state = AppState::new(conn);
+        tauri::async_runtime::block_on(async {
+            assert!(matches!(
+                exec_set_minimize_to_tray(&state, true).await,
+                Err(CommandError::VaultLocked)
+            ));
+            assert!(matches!(
+                exec_get_browser_extension_status(&state, None).await,
+                Err(CommandError::VaultLocked)
+            ));
+        });
+    }
+
+    #[test]
+    fn test_tray_view_allowlist_and_tray_lock_clears_pending_oauth() {
+        assert_eq!(validate_tray_view(None).unwrap(), None);
+        assert_eq!(
+            validate_tray_view(Some("generator".to_string())).unwrap(),
+            Some("generator".to_string())
+        );
+        assert!(matches!(
+            validate_tray_view(Some("evil-route".to_string())),
+            Err(CommandError::InvalidInput(_))
+        ));
+
+        let conn = Connection::open_in_memory().unwrap();
+        let state = AppState::new(conn);
+        {
+            let mut session = state.write_session().unwrap();
+            session.unlock(Zeroizing::new([0x22u8; 32]));
+        }
+        *state.pending_join_oauth.lock().unwrap() = Some(Zeroizing::new(
+            crate::db::SyncConfig::LocalFolder {
+                folder_path: "/tmp/dummy".to_string(),
+            },
+        ));
+        *state.pending_replace_sync.lock().unwrap() = Some(Zeroizing::new(
+            crate::db::SyncConfig::LocalFolder {
+                folder_path: "/tmp/dummy".to_string(),
+            },
+        ));
+
+        exec_lock_state_for_tray(&state);
+        assert!(!state.check_unlocked_and_cleanup().unwrap());
+        assert!(state.pending_join_oauth.lock().unwrap().is_none());
+        assert!(state.pending_replace_sync.lock().unwrap().is_none());
+    }
 }

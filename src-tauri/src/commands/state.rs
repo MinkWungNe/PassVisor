@@ -90,6 +90,52 @@ impl VaultSession {
     }
 }
 
+/// Verifies that an IPC command was invoked from the expected WebView window label.
+pub(crate) fn ensure_window_label(actual: &str, expected: &str) -> Result<(), CommandError> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(CommandError::InvalidInput(format!(
+            "Command is not permitted from window '{}'",
+            actual
+        )))
+    }
+}
+
+/// Pure testable helper checking whether a local path was approved by the Tauri FS scope.
+pub(crate) fn ensure_scope_decision(allowed: bool) -> Result<(), CommandError> {
+    if allowed {
+        Ok(())
+    } else {
+        Err(CommandError::InvalidInput(
+            "File path was not selected via the native file dialog.".to_string(),
+        ))
+    }
+}
+
+/// Verifies that a local path or `file://` URI is permitted by `tauri-plugin-fs` scope
+/// (populated automatically when the user picks a file via `tauri-plugin-dialog`).
+/// Android `content://` URIs are already permission-scoped by Android's ContentResolver.
+pub(crate) fn ensure_fs_scope_allowed(
+    app: &tauri::AppHandle,
+    file_path: &str,
+) -> Result<(), CommandError> {
+    use tauri_plugin_fs::FsExt;
+
+    if file_path.starts_with("content://") {
+        return Ok(());
+    }
+    let path = if file_path.starts_with("file://") {
+        tauri::Url::parse(file_path)
+            .ok()
+            .and_then(|u| u.to_file_path().ok())
+            .ok_or_else(|| CommandError::InvalidInput("Invalid file URI.".to_string()))?
+    } else {
+        PathBuf::from(file_path)
+    };
+    ensure_scope_decision(app.fs_scope().is_allowed(&path))
+}
+
 /// Unified RAII guard releasing an atomic in-flight lock on drop.
 pub struct FlightGuard<'a> {
     flag: &'a AtomicBool,
@@ -351,5 +397,34 @@ mod tests {
         ));
         assert!(state.pending_replace_sync.lock().unwrap().is_none());
         assert!(state.pending_join_oauth.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn test_ensure_window_label_enforces_window_isolation() {
+        assert!(ensure_window_label("main", "main").is_ok());
+        assert!(ensure_window_label("tray-menu", "tray-menu").is_ok());
+        assert!(matches!(
+            ensure_window_label("tray-menu", "main"),
+            Err(CommandError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            ensure_window_label("main", "tray-menu"),
+            Err(CommandError::InvalidInput(_))
+        ));
+        assert!(ensure_scope_decision(true).is_ok());
+        assert!(matches!(
+            ensure_scope_decision(false),
+            Err(CommandError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn test_default_capability_omits_unused_fs_and_broad_opener_permissions() {
+        let cap_json = include_str!("../../capabilities/default.json");
+        assert!(!cap_json.contains("\"fs:allow-read-file\""));
+        assert!(!cap_json.contains("\"fs:allow-read-text-file\""));
+        assert!(!cap_json.contains("\"fs:allow-write-file\""));
+        assert!(!cap_json.contains("\"opener:default\""));
+        assert!(cap_json.contains("\"opener:allow-open-url\""));
     }
 }

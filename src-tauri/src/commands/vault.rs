@@ -12,7 +12,7 @@ use crate::crypto::{kdf, KdfParams};
 use crate::db;
 use crate::models::VaultStatus;
 use super::error::CommandError;
-use super::state::AppState;
+use super::state::{ensure_window_label, AppState};
 
 pub const MIN_MASTER_PASSWORD_LEN: usize = 8;
 pub const MAX_MASTER_PASSWORD_LEN: usize = 1024;
@@ -150,9 +150,11 @@ pub async fn exec_init_vault(
 // ----------------------------------------------------------------------------
 #[tauri::command]
 pub async fn init_vault(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     master_password: Zeroizing<String>,
 ) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_init_vault(&state, master_password).await
 }
 
@@ -224,9 +226,11 @@ pub async fn exec_unlock_vault(
 // ----------------------------------------------------------------------------
 #[tauri::command]
 pub async fn unlock_vault(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     master_password: Zeroizing<String>,
 ) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_unlock_vault(&state, master_password).await
 }
 
@@ -259,7 +263,11 @@ pub async fn exec_lock_vault(state: &AppState) -> Result<(), CommandError> {
 //   - Result<(), CommandError>: Ok on successful lock.
 // ----------------------------------------------------------------------------
 #[tauri::command]
-pub async fn lock_vault(state: State<'_, AppState>) -> Result<(), CommandError> {
+pub async fn lock_vault(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_lock_vault(&state).await
 }
 
@@ -289,7 +297,11 @@ pub async fn exec_reset_activity(state: &AppState) -> Result<(), CommandError> {
 //   - Result<(), CommandError>: Ok on successful refresh.
 // ----------------------------------------------------------------------------
 #[tauri::command]
-pub async fn reset_activity(state: State<'_, AppState>) -> Result<(), CommandError> {
+pub async fn reset_activity(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_reset_activity(&state).await
 }
 
@@ -304,7 +316,11 @@ pub async fn exec_get_auto_lock_timeout(state: &AppState) -> Result<u64, Command
 }
 
 #[tauri::command]
-pub async fn get_auto_lock_timeout(state: State<'_, AppState>) -> Result<u64, CommandError> {
+pub async fn get_auto_lock_timeout(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<u64, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_get_auto_lock_timeout(&state).await
 }
 
@@ -336,9 +352,11 @@ pub async fn exec_set_auto_lock_timeout(
 
 #[tauri::command]
 pub async fn set_auto_lock_timeout(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     timeout_secs: u64,
 ) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_set_auto_lock_timeout(&state, timeout_secs).await
 }
 
@@ -453,10 +471,12 @@ pub async fn exec_change_master_password(
 
 #[tauri::command]
 pub async fn change_master_password(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     current_password: Zeroizing<String>,
     new_password: Zeroizing<String>,
 ) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_change_master_password(&state, current_password, new_password).await
 }
 
@@ -536,9 +556,11 @@ pub async fn exec_delete_local_vault(
 /// Tauri IPC wrapper deleting the local vault after Master Password confirmation.
 #[tauri::command]
 pub async fn delete_local_vault(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     master_password: Zeroizing<String>,
 ) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_delete_local_vault(&state, master_password).await
 }
 

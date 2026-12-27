@@ -256,6 +256,48 @@ pub(crate) fn is_protected_vault_db_path(db_path: Option<&Path>, dest_path: &str
     }
 }
 
+/// Validates a remote sync URL (WebDAV / S3): requires `http://` or `https://`,
+/// a non-empty host, no control characters, and no embedded URL userinfo credentials.
+pub(crate) fn validate_sync_url(raw: &str, label: &str) -> Result<tauri::Url, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return Err(format!("Invalid {} URL", label));
+    }
+    let parsed = tauri::Url::parse(trimmed).map_err(|_| format!("Invalid {} URL", label))?;
+    if !matches!(parsed.scheme(), "https" | "http") {
+        return Err(format!("{} URL must start with https:// or http://", label));
+    }
+    if parsed.host_str().map(str::is_empty).unwrap_or(true) {
+        return Err(format!("{} URL host is empty", label));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(format!(
+            "{} URL must not embed credentials; enter them in the dedicated fields",
+            label
+        ));
+    }
+    Ok(parsed)
+}
+
+/// Returns `true` if `folder_path` resolves to the same directory that stores `vault.db`.
+pub(crate) fn is_vault_db_directory(db_path: Option<&Path>, folder_path: &str) -> bool {
+    let Some(db_dir) = db_path.and_then(|p| p.parent()) else {
+        return false;
+    };
+    let norm_db_dir = normalize_path_for_compare(db_dir);
+    let norm_folder = normalize_path_for_compare(Path::new(folder_path.trim()));
+    #[cfg(target_os = "windows")]
+    {
+        norm_db_dir
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&norm_folder.to_string_lossy())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        norm_db_dir == norm_folder
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,6 +380,25 @@ mod tests {
         let entries: Vec<_> = fs::read_dir(&dir).unwrap().flatten().collect();
         assert_eq!(entries.len(), 1);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_validate_sync_url_and_vault_db_directory() {
+        assert!(validate_sync_url("https://dav.example.test/remote.php/dav", "WebDAV").is_ok());
+        assert!(validate_sync_url("http://192.168.1.10:9000", "S3").is_ok());
+        assert!(validate_sync_url("file:///etc/passwd", "WebDAV").is_err());
+        assert!(validate_sync_url("https://user:pass@dav.example.test", "WebDAV").is_err());
+        assert!(validate_sync_url("https://dav.example.test/\r\nX-Injected: 1", "WebDAV").is_err());
+        assert!(validate_sync_url("https://", "S3").is_err());
+
+        let dir = make_temp_dir("syncdir");
+        let db = dir.join("vault.db");
+        fs::write(&db, b"dummy").unwrap();
+        assert!(is_vault_db_directory(Some(&db), &dir.to_string_lossy()));
+        let other = dir.join("sub");
+        fs::create_dir_all(&other).unwrap();
+        assert!(!is_vault_db_directory(Some(&db), &other.to_string_lossy()));
         let _ = fs::remove_dir_all(&dir);
     }
 }

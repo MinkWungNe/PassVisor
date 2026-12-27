@@ -20,7 +20,7 @@ use crate::hardware_key::{
 use crate::sync::encoding::{base64_decode, base64_encode};
 use crate::util::{unix_now_secs, uuid_v4};
 use super::error::CommandError;
-use super::state::AppState;
+use super::state::{ensure_window_label, AppState};
 
 /// Platform availability and enrollment summary for FIDO2 hardware security keys.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,8 +87,10 @@ fn map_hw_err(err: HardwareKeyError) -> CommandError {
 /// Tauri IPC command returning FIDO2 hardware key availability and enrollment status.
 #[tauri::command]
 pub async fn get_hardware_key_status(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<HardwareKeyStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let backend = default_backend();
     let avail = backend.check_availability();
 
@@ -126,8 +128,10 @@ pub async fn get_hardware_key_status(
 /// Tauri IPC command listing enrolled FIDO2 hardware security keys.
 #[tauri::command]
 pub async fn list_hardware_keys(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<Vec<HardwareKeySummary>, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let _key = state.get_active_session_key()?;
     let conn = state
         .db
@@ -286,6 +290,7 @@ pub async fn register_hardware_key(
     master_password: Zeroizing<String>,
     label: String,
 ) -> Result<HardwareKeySummary, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let backend: Arc<dyn HardwareKeyBackend> = Arc::from(default_backend());
     let hwnd = extract_window_handle(&window);
     exec_register_hardware_key_with_backend(&state, backend, hwnd, master_password, label).await
@@ -305,9 +310,11 @@ pub async fn register_hardware_key(
 /// Tauri IPC command removing an enrolled FIDO2 hardware security key slot.
 #[tauri::command]
 pub async fn remove_hardware_key(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     slot_id: String,
 ) -> Result<bool, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let _key = state.get_active_session_key()?;
     let conn = state
         .db
@@ -327,12 +334,14 @@ pub async fn remove_hardware_key(
 // Return:
 //   - Result<(), CommandError>: Ok once the vault session is unlocked.
 // ----------------------------------------------------------------------------
-/// Tauri IPC command unlocking the vault with an enrolled FIDO2 hardware security key.
-#[tauri::command]
-pub async fn unlock_vault_with_hardware_key(
-    window: tauri::Window,
-    state: State<'_, AppState>,
+/// Core testable logic for unlocking the vault via an enrolled FIDO2 hardware key.
+pub async fn exec_unlock_vault_with_hardware_key_with_backend(
+    state: &AppState,
+    backend: Arc<dyn HardwareKeyBackend>,
+    window_handle: Option<isize>,
 ) -> Result<(), CommandError> {
+    let _kdf_guard = state.acquire_kdf_guard()?;
+
     let (vault_id, key_version, slots) = {
         let conn = state
             .db
@@ -380,11 +389,9 @@ pub async fn unlock_vault_with_hardware_key(
         ));
     }
 
-    let hwnd = extract_window_handle(&window);
     let cand_clone = candidates.clone();
     let assertion = tauri::async_runtime::spawn_blocking(move || {
-        let backend = default_backend();
-        backend.get_hmac_secret(hwnd, &cand_clone)
+        backend.get_hmac_secret(window_handle, &cand_clone)
     })
     .await
     .map_err(|e| CommandError::InternalError(e.to_string()))?
@@ -424,6 +431,18 @@ pub async fn unlock_vault_with_hardware_key(
     let mut session = state.write_session()?;
     session.unlock(master_key);
     Ok(())
+}
+
+/// Tauri IPC command unlocking the vault with an enrolled FIDO2 hardware security key.
+#[tauri::command]
+pub async fn unlock_vault_with_hardware_key(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
+    let backend: Arc<dyn HardwareKeyBackend> = Arc::from(default_backend());
+    let hwnd = extract_window_handle(&window);
+    exec_unlock_vault_with_hardware_key_with_backend(&state, backend, hwnd).await
 }
 
 #[cfg(test)]
@@ -534,5 +553,24 @@ mod tests {
         assert!(db::list_valid_key_slots(&conn, FIDO2_SLOT_TYPE)
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn test_unlock_vault_with_hardware_key_enforces_kdf_guard() {
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_schema(&conn).unwrap();
+        let state = Arc::new(AppState::new(conn));
+        let backend = Arc::new(LockingMockHardwareBackend {
+            state: Arc::clone(&state),
+        });
+
+        let _held = state.acquire_kdf_guard().unwrap();
+        tauri::async_runtime::block_on(async {
+            let res = super::exec_unlock_vault_with_hardware_key_with_backend(
+                &state, backend, None,
+            )
+            .await;
+            assert!(matches!(res, Err(CommandError::OperationInProgress)));
+        });
     }
 }

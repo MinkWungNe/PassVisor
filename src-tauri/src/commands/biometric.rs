@@ -12,7 +12,22 @@ use crate::biometric::{default_backend, BiometricBackend, BiometricContext, Biom
 use crate::db;
 use crate::storage::StorageMode;
 use super::error::CommandError;
-use super::state::AppState;
+use super::state::{ensure_window_label, AppState};
+
+const MAX_BIOMETRIC_PROMPT_CHARS: usize = 128;
+
+fn sanitize_prompt_text(raw: Option<String>, default_val: &str) -> String {
+    raw.map(|s| {
+        s.chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_BIOMETRIC_PROMPT_CHARS)
+            .collect::<String>()
+            .trim()
+            .to_string()
+    })
+    .filter(|s| !s.is_empty())
+    .unwrap_or_else(|| default_val.to_string())
+}
 
 /// Frontend-safe snapshot describing whether hardware biometric unlock can be used.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,15 +64,12 @@ fn build_context(
     BiometricContext {
         vault_id,
         device_id,
-        prompt_title: prompt_title
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "PassVisor".to_string()),
-        prompt_subtitle: prompt_subtitle
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "Verify your identity to unlock your vault".to_string()),
-        prompt_cancel: prompt_cancel
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "Cancel".to_string()),
+        prompt_title: sanitize_prompt_text(prompt_title, "PassVisor"),
+        prompt_subtitle: sanitize_prompt_text(
+            prompt_subtitle,
+            "Verify your identity to unlock your vault",
+        ),
+        prompt_cancel: sanitize_prompt_text(prompt_cancel, "Cancel"),
         window_handle,
     }
 }
@@ -136,8 +148,10 @@ pub async fn exec_get_biometric_status_with_backend(
 /// Tauri IPC wrapper querying hardware biometric unlock availability and enrollment.
 #[tauri::command]
 pub async fn get_biometric_status(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<BiometricStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let backend = default_backend();
     exec_get_biometric_status_with_backend(&state, backend.as_ref()).await
 }
@@ -232,6 +246,7 @@ pub async fn enable_biometric_unlock(
     prompt_subtitle: Option<String>,
     prompt_cancel: Option<String>,
 ) -> Result<BiometricStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let backend: Arc<dyn BiometricBackend> = Arc::from(default_backend());
     let hwnd = extract_window_handle(&window);
     exec_enable_biometric_unlock_with_backend(
@@ -280,8 +295,10 @@ pub async fn exec_disable_biometric_unlock_with_backend(
 /// Tauri IPC wrapper disabling hardware biometric unlock and clearing key material.
 #[tauri::command]
 pub async fn disable_biometric_unlock(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<BiometricStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let backend = default_backend();
     exec_disable_biometric_unlock_with_backend(&state, backend.as_ref()).await
 }
@@ -392,6 +409,7 @@ pub async fn unlock_vault_with_biometric(
     prompt_subtitle: Option<String>,
     prompt_cancel: Option<String>,
 ) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let backend: Arc<dyn BiometricBackend> = Arc::from(default_backend());
     let hwnd = extract_window_handle(&window);
     exec_unlock_vault_with_biometric_with_backend(
@@ -403,4 +421,21 @@ pub async fn unlock_vault_with_biometric(
         prompt_cancel,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{sanitize_prompt_text, MAX_BIOMETRIC_PROMPT_CHARS};
+
+    #[test]
+    fn test_biometric_prompt_text_strips_controls_and_caps_length() {
+        let oversized = format!("Pass\x00Visor\r\n{}", "A".repeat(300));
+        let cleaned = sanitize_prompt_text(Some(oversized), "Default");
+        assert_eq!(cleaned.chars().count(), MAX_BIOMETRIC_PROMPT_CHARS);
+        assert!(!cleaned.chars().any(|c| c.is_control()));
+        assert_eq!(
+            sanitize_prompt_text(Some("\n\t  ".to_string()), "Default"),
+            "Default"
+        );
+    }
 }

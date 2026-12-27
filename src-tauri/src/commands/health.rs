@@ -9,7 +9,7 @@ use tauri::State;
 
 use crate::db::{self, BreachCheckReport, VaultHealthReport};
 use super::error::CommandError;
-use super::state::AppState;
+use super::state::{ensure_window_label, AppState};
 
 // ----------------------------------------------------------------------------
 // 1. exec_analyze_vault_health
@@ -36,7 +36,11 @@ pub async fn exec_analyze_vault_health(state: &AppState) -> Result<VaultHealthRe
 
 /// Tauri IPC wrapper running the offline Vault Health audit.
 #[tauri::command]
-pub async fn analyze_vault_health(state: State<'_, AppState>) -> Result<VaultHealthReport, CommandError> {
+pub async fn analyze_vault_health(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<VaultHealthReport, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_analyze_vault_health(&state).await
 }
 
@@ -65,6 +69,10 @@ pub async fn exec_check_vault_breaches(state: &AppState) -> Result<BreachCheckRe
 
 /// Tauri IPC wrapper running the opt-in HaveIBeenPwned k-Anonymity breach check.
 #[tauri::command]
-pub async fn check_vault_breaches(state: State<'_, AppState>) -> Result<BreachCheckReport, CommandError> {
+pub async fn check_vault_breaches(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<BreachCheckReport, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_check_vault_breaches(&state).await
 }

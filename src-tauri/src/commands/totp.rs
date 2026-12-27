@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 use crate::crypto::{self, ParsedTotpUri, TotpCodeResult};
 use crate::db::{self, TotpItemSummary};
 use super::error::CommandError;
-use super::state::AppState;
+use super::state::{ensure_window_label, AppState};
 
 // ----------------------------------------------------------------------------
 // 1. exec_parse_totp_uri
@@ -44,9 +44,11 @@ pub async fn exec_parse_totp_uri(
 /// Tauri IPC wrapper parsing a TOTP URI or Base32 secret.
 #[tauri::command]
 pub async fn parse_totp_uri(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     input: String,
 ) -> Result<ParsedTotpUri, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_parse_totp_uri(&state, Zeroizing::new(input)).await
 }
 
@@ -73,9 +75,11 @@ pub async fn exec_generate_totp_code(
 /// Tauri IPC wrapper generating a live TOTP code.
 #[tauri::command]
 pub async fn generate_totp_code(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     input: String,
 ) -> Result<TotpCodeResult, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_generate_totp_code(&state, Zeroizing::new(input)).await
 }
 
@@ -102,7 +106,11 @@ pub async fn exec_list_totp_codes(state: &AppState) -> Result<Vec<TotpItemSummar
 
 /// Tauri IPC wrapper listing all vault TOTP items with live codes.
 #[tauri::command]
-pub async fn list_totp_codes(state: State<'_, AppState>) -> Result<Vec<TotpItemSummary>, CommandError> {
+pub async fn list_totp_codes(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Vec<TotpItemSummary>, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_list_totp_codes(&state).await
 }
 
@@ -141,10 +149,12 @@ pub async fn exec_link_totp_to_entry(
 /// Tauri IPC wrapper linking a standalone TOTP entry to an existing vault card.
 #[tauri::command]
 pub async fn link_totp_to_entry(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     standalone_id: String,
     target_entry_id: String,
 ) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_link_totp_to_entry(&state, standalone_id, target_entry_id).await
 }
 
@@ -225,12 +235,12 @@ fn call_android_qr_scanner(title: Option<String>, hint: Option<String>) -> QrSca
 // Return:
 //   - Result<QrScanResponse, CommandError>: QR scan status and decoded payload.
 // ----------------------------------------------------------------------------
-/// Tauri IPC command invoking the native Android QR code scanner.
-#[tauri::command]
-pub async fn scan_android_qr_code(
+pub async fn exec_scan_android_qr_code(
+    state: &AppState,
     title: Option<String>,
     hint: Option<String>,
 ) -> Result<QrScanResponse, CommandError> {
+    let _key = state.get_active_session_key()?;
     #[cfg(target_os = "android")]
     {
         tauri::async_runtime::spawn_blocking(move || call_android_qr_scanner(title, hint))
@@ -245,5 +255,35 @@ pub async fn scan_android_qr_code(
             content: None,
             error_message: None,
         })
+    }
+}
+
+/// Tauri IPC command invoking the native Android QR code scanner.
+#[tauri::command]
+pub async fn scan_android_qr_code(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    title: Option<String>,
+    hint: Option<String>,
+) -> Result<QrScanResponse, CommandError> {
+    ensure_window_label(window.label(), "main")?;
+    exec_scan_android_qr_code(&state, title, hint).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    #[test]
+    fn test_scan_android_qr_code_requires_unlocked_vault() {
+        let conn = Connection::open_in_memory().unwrap();
+        let state = AppState::new(conn);
+        tauri::async_runtime::block_on(async {
+            assert!(matches!(
+                exec_scan_android_qr_code(&state, None, None).await,
+                Err(CommandError::VaultLocked)
+            ));
+        });
     }
 }

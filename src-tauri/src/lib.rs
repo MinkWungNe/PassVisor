@@ -234,8 +234,8 @@ pub fn run() {
                     if state.minimize_to_tray() {
                         api.prevent_close();
                         let _ = window.hide();
-                    } else if let Ok(mut session) = state.write_session() {
-                        session.lock();
+                    } else {
+                        commands::desktop::exec_lock_state_for_tray(&state);
                     };
                 }
             }

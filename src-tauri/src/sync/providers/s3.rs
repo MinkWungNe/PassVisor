@@ -87,17 +87,14 @@ impl S3Provider {
         vault_id: Option<String>,
     ) -> Result<Self, SyncError> {
         let trimmed = endpoint.trim().trim_end_matches('/');
-        let (scheme, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
-            ("https".to_string(), r)
-        } else if let Some(r) = trimmed.strip_prefix("http://") {
-            ("http".to_string(), r)
-        } else {
-            return Err(SyncError::InvalidConfig(
-                "S3 endpoint must start with https:// or http://".to_string(),
-            ));
+        let parsed =
+            crate::util::validate_sync_url(trimmed, "S3").map_err(SyncError::InvalidConfig)?;
+        let scheme = parsed.scheme().to_string();
+        let host = parsed.host_str().unwrap_or("").trim();
+        let host_port = match parsed.port() {
+            Some(p) => format!("{}:{}", host, p),
+            None => host.to_string(),
         };
-
-        let host_port = rest.split('/').next().unwrap_or("").trim().to_string();
         if host_port.is_empty() {
             return Err(SyncError::InvalidConfig(
                 "S3 endpoint host is empty".to_string(),

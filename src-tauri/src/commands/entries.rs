@@ -9,8 +9,104 @@ use tauri::State;
 
 use crate::db;
 use crate::models::{VaultEntry, VaultEntryHeader};
+use crate::util::unix_now_secs;
 use super::error::CommandError;
-use super::state::AppState;
+use super::state::{ensure_window_label, AppState};
+
+const MAX_ENTRY_ID_CHARS: usize = 128;
+const MAX_ENTRY_TITLE_CHARS: usize = 256;
+const MAX_ENTRY_CATEGORY_CHARS: usize = 128;
+const MAX_ENTRY_FIELDS: usize = 256;
+const MAX_FIELD_LABEL_CHARS: usize = 256;
+const MAX_FIELD_VALUE_BYTES: usize = 64 * 1024;
+const MAX_ENTRY_NOTES_BYTES: usize = 256 * 1024;
+const MAX_ENTRY_ANDROID_PACKAGES: usize = 64;
+const MAX_BULK_ENTRY_IDS: usize = 5_000;
+const MAX_FUTURE_TIMESTAMP_DRIFT_SECS: i64 = 86_400;
+
+fn validate_entry_input(entry: &VaultEntry) -> Result<(), CommandError> {
+    let trimmed_id = entry.id.trim();
+    if trimmed_id.is_empty()
+        || trimmed_id.chars().count() > MAX_ENTRY_ID_CHARS
+        || trimmed_id.chars().any(|c| c.is_control())
+    {
+        return Err(CommandError::InvalidInput(
+            "Invalid entry ID.".to_string(),
+        ));
+    }
+    if entry.title.chars().count() > MAX_ENTRY_TITLE_CHARS
+        || entry.title.chars().any(|c| c.is_control())
+    {
+        return Err(CommandError::InvalidInput(
+            "Entry title exceeds maximum length or contains control characters.".to_string(),
+        ));
+    }
+    if entry.category.chars().count() > MAX_ENTRY_CATEGORY_CHARS
+        || entry.category.chars().any(|c| c.is_control())
+    {
+        return Err(CommandError::InvalidInput(
+            "Entry category exceeds maximum length or contains control characters.".to_string(),
+        ));
+    }
+    if entry.fields.len() > MAX_ENTRY_FIELDS {
+        return Err(CommandError::InvalidInput(format!(
+            "Entry cannot exceed {} fields.",
+            MAX_ENTRY_FIELDS
+        )));
+    }
+    for f in &entry.fields {
+        if f.label.chars().count() > MAX_FIELD_LABEL_CHARS {
+            return Err(CommandError::InvalidInput(
+                "Field label exceeds maximum length.".to_string(),
+            ));
+        }
+        if f.value.len() > MAX_FIELD_VALUE_BYTES {
+            return Err(CommandError::InvalidInput(
+                "Field value exceeds maximum size.".to_string(),
+            ));
+        }
+    }
+    if let Some(ref notes) = entry.notes {
+        if notes.len() > MAX_ENTRY_NOTES_BYTES {
+            return Err(CommandError::InvalidInput(
+                "Entry notes exceed maximum size.".to_string(),
+            ));
+        }
+    }
+    if entry.password_history.len() > db::MAX_PASSWORD_HISTORY_ITEMS {
+        return Err(CommandError::InvalidInput(format!(
+            "Password history cannot exceed {} items.",
+            db::MAX_PASSWORD_HISTORY_ITEMS
+        )));
+    }
+    if entry.android_packages.len() > MAX_ENTRY_ANDROID_PACKAGES {
+        return Err(CommandError::InvalidInput(format!(
+            "Android package list cannot exceed {} items.",
+            MAX_ENTRY_ANDROID_PACKAGES
+        )));
+    }
+    let max_ts = unix_now_secs().saturating_add(MAX_FUTURE_TIMESTAMP_DRIFT_SECS);
+    if entry.created_at < 0
+        || entry.updated_at < 0
+        || entry.created_at > max_ts
+        || entry.updated_at > max_ts
+    {
+        return Err(CommandError::InvalidInput(
+            "Entry timestamp is out of valid range.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_bulk_ids(ids: &[String]) -> Result<(), CommandError> {
+    if ids.len() > MAX_BULK_ENTRY_IDS {
+        return Err(CommandError::InvalidInput(format!(
+            "Bulk operation cannot exceed {} entries.",
+            MAX_BULK_ENTRY_IDS
+        )));
+    }
+    Ok(())
+}
 
 // ----------------------------------------------------------------------------
 // 1. exec_list_entry_headers
@@ -44,7 +140,11 @@ pub async fn exec_list_entry_headers(state: &AppState) -> Result<Vec<VaultEntryH
 //   - Result<Vec<VaultEntryHeader>, CommandError>: List of headers for Dashboard.
 // ----------------------------------------------------------------------------
 #[tauri::command]
-pub async fn list_entry_headers(state: State<'_, AppState>) -> Result<Vec<VaultEntryHeader>, CommandError> {
+pub async fn list_entry_headers(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Vec<VaultEntryHeader>, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_list_entry_headers(&state).await
 }
 
@@ -82,7 +182,12 @@ pub async fn exec_get_entry(state: &AppState, id: String) -> Result<Option<Vault
 //   - Result<Option<VaultEntry>, CommandError>: Decrypted entry or None if not found.
 // ----------------------------------------------------------------------------
 #[tauri::command]
-pub async fn get_entry(state: State<'_, AppState>, id: String) -> Result<Option<VaultEntry>, CommandError> {
+pub async fn get_entry(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<VaultEntry>, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_get_entry(&state, id).await
 }
 
@@ -98,8 +203,9 @@ pub async fn get_entry(state: State<'_, AppState>, id: String) -> Result<Option<
 //   - Result<(), CommandError>: Ok on successful encryption and insertion.
 // ----------------------------------------------------------------------------
 pub async fn exec_create_entry(state: &AppState, entry: VaultEntry) -> Result<(), CommandError> {
-    // Step 1. Guard session and retrieve master key
+    // Step 1. Guard session and validate frontend payload bounds
     let key = state.get_active_session_key()?;
+    validate_entry_input(&entry)?;
 
     // Step 2. Encrypt dynamic fields and persist into SQLite
     let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
@@ -120,7 +226,12 @@ pub async fn exec_create_entry(state: &AppState, entry: VaultEntry) -> Result<()
 //   - Result<(), CommandError>: Ok on successful creation.
 // ----------------------------------------------------------------------------
 #[tauri::command]
-pub async fn create_entry(state: State<'_, AppState>, entry: VaultEntry) -> Result<(), CommandError> {
+pub async fn create_entry(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    entry: VaultEntry,
+) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_create_entry(&state, entry).await
 }
 
@@ -136,8 +247,9 @@ pub async fn create_entry(state: State<'_, AppState>, entry: VaultEntry) -> Resu
 //   - Result<(), CommandError>: Ok on successful update, or EntryNotFound.
 // ----------------------------------------------------------------------------
 pub async fn exec_update_entry(state: &AppState, entry: VaultEntry) -> Result<(), CommandError> {
-    // Step 1. Guard session and retrieve master key
+    // Step 1. Guard session and validate frontend payload bounds
     let key = state.get_active_session_key()?;
+    validate_entry_input(&entry)?;
 
     // Step 2. Re-encrypt payload and update record in SQLite
     let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
@@ -158,7 +270,12 @@ pub async fn exec_update_entry(state: &AppState, entry: VaultEntry) -> Result<()
 //   - Result<(), CommandError>: Ok on successful update.
 // ----------------------------------------------------------------------------
 #[tauri::command]
-pub async fn update_entry(state: State<'_, AppState>, entry: VaultEntry) -> Result<(), CommandError> {
+pub async fn update_entry(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    entry: VaultEntry,
+) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_update_entry(&state, entry).await
 }
 
@@ -196,7 +313,12 @@ pub async fn exec_toggle_favorite(state: &AppState, id: String) -> Result<bool, 
 //   - Result<bool, CommandError>: Returns the new boolean favorite status.
 // ----------------------------------------------------------------------------
 #[tauri::command]
-pub async fn toggle_favorite(state: State<'_, AppState>, id: String) -> Result<bool, CommandError> {
+pub async fn toggle_favorite(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<bool, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_toggle_favorite(&state, id).await
 }
 
@@ -232,10 +354,12 @@ pub async fn exec_search_entry_headers(
 /// Tauri IPC command wrapper for header-only and streaming deep header search.
 #[tauri::command]
 pub async fn search_entry_headers(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     query: String,
     category: Option<String>,
 ) -> Result<Vec<VaultEntryHeader>, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_search_entry_headers(&state, query, category).await
 }
 
@@ -247,7 +371,12 @@ pub async fn exec_soft_delete_entry(state: &AppState, id: String) -> Result<bool
 }
 
 #[tauri::command]
-pub async fn soft_delete_entry(state: State<'_, AppState>, id: String) -> Result<bool, CommandError> {
+pub async fn soft_delete_entry(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<bool, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_soft_delete_entry(&state, id).await
 }
 
@@ -259,7 +388,11 @@ pub async fn exec_list_trashed_entries(state: &AppState) -> Result<Vec<VaultEntr
 }
 
 #[tauri::command]
-pub async fn list_trashed_entries(state: State<'_, AppState>) -> Result<Vec<VaultEntryHeader>, CommandError> {
+pub async fn list_trashed_entries(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Vec<VaultEntryHeader>, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_list_trashed_entries(&state).await
 }
 
@@ -271,7 +404,12 @@ pub async fn exec_restore_entry(state: &AppState, id: String) -> Result<bool, Co
 }
 
 #[tauri::command]
-pub async fn restore_entry(state: State<'_, AppState>, id: String) -> Result<bool, CommandError> {
+pub async fn restore_entry(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<bool, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_restore_entry(&state, id).await
 }
 
@@ -283,7 +421,12 @@ pub async fn exec_purge_entry(state: &AppState, id: String) -> Result<bool, Comm
 }
 
 #[tauri::command]
-pub async fn purge_entry(state: State<'_, AppState>, id: String) -> Result<bool, CommandError> {
+pub async fn purge_entry(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<bool, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_purge_entry(&state, id).await
 }
 
@@ -295,7 +438,11 @@ pub async fn exec_empty_trash(state: &AppState) -> Result<usize, CommandError> {
 }
 
 #[tauri::command]
-pub async fn empty_trash(state: State<'_, AppState>) -> Result<usize, CommandError> {
+pub async fn empty_trash(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<usize, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_empty_trash(&state).await
 }
 
@@ -307,7 +454,12 @@ pub async fn exec_duplicate_entry(state: &AppState, id: String) -> Result<VaultE
 }
 
 #[tauri::command]
-pub async fn duplicate_entry(state: State<'_, AppState>, id: String) -> Result<VaultEntry, CommandError> {
+pub async fn duplicate_entry(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<VaultEntry, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_duplicate_entry(&state, id).await
 }
 
@@ -318,16 +470,19 @@ pub async fn exec_bulk_move_category(
     category: String,
 ) -> Result<usize, CommandError> {
     let _key = state.get_active_session_key()?;
+    validate_bulk_ids(&ids)?;
     let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
     Ok(db::bulk_move_category(&conn, &ids, &category)?)
 }
 
 #[tauri::command]
 pub async fn bulk_move_category(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     ids: Vec<String>,
     category: String,
 ) -> Result<usize, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_bulk_move_category(&state, ids, category).await
 }
 
@@ -337,15 +492,18 @@ pub async fn exec_bulk_soft_delete_entries(
     ids: Vec<String>,
 ) -> Result<usize, CommandError> {
     let _key = state.get_active_session_key()?;
+    validate_bulk_ids(&ids)?;
     let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
     Ok(db::bulk_soft_delete_entries(&conn, &ids)?)
 }
 
 #[tauri::command]
 pub async fn bulk_soft_delete_entries(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     ids: Vec<String>,
 ) -> Result<usize, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_bulk_soft_delete_entries(&state, ids).await
 }
 
@@ -355,15 +513,87 @@ pub async fn exec_bulk_restore_entries(
     ids: Vec<String>,
 ) -> Result<usize, CommandError> {
     let _key = state.get_active_session_key()?;
+    validate_bulk_ids(&ids)?;
     let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
     Ok(db::bulk_restore_entries(&conn, &ids)?)
 }
 
 #[tauri::command]
 pub async fn bulk_restore_entries(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     ids: Vec<String>,
 ) -> Result<usize, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_bulk_restore_entries(&state, ids).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{CustomField, FieldType};
+    use rusqlite::Connection;
+    use zeroize::Zeroizing;
+
+    fn unlocked_state() -> AppState {
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_schema(&conn).unwrap();
+        let state = AppState::new(conn);
+        {
+            let mut session = state.write_session().unwrap();
+            session.unlock(Zeroizing::new([0x33u8; 32]));
+        }
+        state
+    }
+
+    #[test]
+    fn test_create_entry_and_bulk_reject_malformed_or_oversized_inputs() {
+        let state = unlocked_state();
+        tauri::async_runtime::block_on(async {
+            // Empty entry ID rejected
+            let mut bad = VaultEntry::default();
+            bad.id = "   ".to_string();
+            bad.title = "Test".to_string();
+            bad.category = "login".to_string();
+            bad.created_at = 1000;
+            bad.updated_at = 1000;
+            assert!(matches!(
+                exec_create_entry(&state, bad.clone()).await,
+                Err(CommandError::InvalidInput(_))
+            ));
+
+            // Far-future timestamp rejected (prevents LWW sync poisoning)
+            bad.id = "entry-1".to_string();
+            bad.updated_at = unix_now_secs() + 1_000_000;
+            assert!(matches!(
+                exec_create_entry(&state, bad.clone()).await,
+                Err(CommandError::InvalidInput(_))
+            ));
+
+            // Excessive fields count rejected
+            bad.updated_at = 1000;
+            bad.fields = (0..=MAX_ENTRY_FIELDS)
+                .map(|i| CustomField {
+                    id: format!("f-{}", i),
+                    label: "L".to_string(),
+                    field_type: FieldType::Text,
+                    value: "v".to_string(),
+                })
+                .collect();
+            assert!(matches!(
+                exec_create_entry(&state, bad).await,
+                Err(CommandError::InvalidInput(_))
+            ));
+
+            // Bulk IDs exceeding cap rejected
+            let too_many_ids: Vec<String> = (0..=MAX_BULK_ENTRY_IDS)
+                .map(|i| format!("id-{}", i))
+                .collect();
+            assert!(matches!(
+                exec_bulk_soft_delete_entries(&state, too_many_ids).await,
+                Err(CommandError::InvalidInput(_))
+            ));
+        });
+    }
 }
 

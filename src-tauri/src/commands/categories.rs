@@ -9,7 +9,7 @@ use tauri::State;
 use crate::db;
 use crate::models::CustomCategory;
 use super::error::CommandError;
-use super::state::AppState;
+use super::state::{ensure_window_label, AppState};
 
 // ----------------------------------------------------------------------------
 // 1. exec_list_categories
@@ -29,7 +29,11 @@ pub async fn exec_list_categories(state: &AppState) -> Result<Vec<CustomCategory
 
 /// Tauri IPC wrapper listing all custom categories.
 #[tauri::command]
-pub async fn list_categories(state: State<'_, AppState>) -> Result<Vec<CustomCategory>, CommandError> {
+pub async fn list_categories(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Vec<CustomCategory>, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_list_categories(&state).await
 }
 
@@ -53,9 +57,11 @@ pub async fn exec_create_category(state: &AppState, name: String) -> Result<Cust
 /// Tauri IPC wrapper creating a custom category.
 #[tauri::command]
 pub async fn create_category(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     name: String,
 ) -> Result<CustomCategory, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_create_category(&state, name).await
 }
 
@@ -88,7 +94,12 @@ pub async fn exec_delete_category(state: &AppState, id: String) -> Result<bool, 
 
 /// Tauri IPC wrapper deleting a custom category by ID.
 #[tauri::command]
-pub async fn delete_category(state: State<'_, AppState>, id: String) -> Result<bool, CommandError> {
+pub async fn delete_category(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<bool, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_delete_category(&state, id).await
 }
 
@@ -125,9 +136,11 @@ pub async fn exec_rename_category(
 /// Tauri IPC wrapper renaming a custom category.
 #[tauri::command]
 pub async fn rename_category(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     id: String,
     name: String,
 ) -> Result<CustomCategory, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_rename_category(&state, id, name).await
 }

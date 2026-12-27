@@ -17,7 +17,7 @@ use crate::sync::{
     self, oauth, JoinSyncResult, RemoteVaultInspectResult, SyncCycleReport, SyncError,
 };
 use super::error::CommandError;
-use super::state::AppState;
+use super::state::{ensure_window_label, AppState};
 
 /// Non-secret sync status returned to the frontend UI.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -253,6 +253,11 @@ pub async fn exec_configure_sync_local_folder(
             "Sync folder path cannot be empty".to_string(),
         ));
     }
+    if crate::util::is_vault_db_directory(state.db_path.as_deref(), &trimmed) {
+        return Err(CommandError::InvalidInput(
+            "Sync folder cannot be the active PassVisor vault database directory.".to_string(),
+        ));
+    }
 
     let vault_id = {
         let conn = state
@@ -271,9 +276,11 @@ pub async fn exec_configure_sync_local_folder(
 /// Tauri IPC wrapper configuring Local Folder cloud sync.
 #[tauri::command]
 pub async fn configure_sync_local_folder(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     folder_path: String,
 ) -> Result<SyncStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_configure_sync_local_folder(&state, folder_path).await
 }
 
@@ -305,6 +312,7 @@ pub async fn exec_configure_sync_webdav(
             "WebDAV URL, username, and password are required".to_string(),
         ));
     }
+    crate::util::validate_sync_url(&clean_url, "WebDAV").map_err(CommandError::InvalidInput)?;
 
     let vault_id = {
         let conn = state
@@ -325,11 +333,13 @@ pub async fn exec_configure_sync_webdav(
 /// Tauri IPC wrapper configuring WebDAV cloud sync.
 #[tauri::command]
 pub async fn configure_sync_webdav(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     url: String,
     username: String,
     password: Zeroizing<String>,
 ) -> Result<SyncStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_configure_sync_webdav(&state, url, username, password).await
 }
 
@@ -375,6 +385,7 @@ pub async fn exec_configure_sync_s3(
             "S3 endpoint, bucket, access key ID, and secret access key are required".to_string(),
         ));
     }
+    crate::util::validate_sync_url(&clean_endpoint, "S3").map_err(CommandError::InvalidInput)?;
 
     let vault_id = {
         let conn = state
@@ -408,6 +419,7 @@ pub async fn exec_configure_sync_s3(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn configure_sync_s3(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     endpoint: String,
     region: String,
@@ -417,6 +429,7 @@ pub async fn configure_sync_s3(
     secret_access_key: Zeroizing<String>,
     force_path_style: bool,
 ) -> Result<SyncStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_configure_sync_s3(
         &state,
         endpoint,
@@ -481,10 +494,12 @@ async fn run_onedrive_pkce_on_desktop(
 /// Tauri IPC command initiating OneDrive OAuth PKCE sign-in for cloud sync.
 #[tauri::command]
 pub async fn start_onedrive_oauth(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     custom_client_id: Option<String>,
 ) -> Result<SyncStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let _oauth_guard = state.acquire_oauth_guard()?;
     let _key = state.get_active_session_key()?;
     let cfg = run_onedrive_pkce_on_desktop(&app, custom_client_id).await?;
@@ -517,10 +532,12 @@ pub async fn start_onedrive_oauth(
 /// Tauri IPC command authorizing OneDrive to inspect and join an existing remote vault.
 #[tauri::command]
 pub async fn start_onedrive_oauth_for_join(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     custom_client_id: Option<String>,
 ) -> Result<RemoteVaultInspectResult, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let _oauth_guard = state.acquire_oauth_guard()?;
     {
         let conn = state
@@ -659,11 +676,13 @@ async fn run_gdrive_pkce_on_desktop(
 /// Tauri IPC command initiating Google Drive OAuth PKCE sign-in for cloud sync.
 #[tauri::command]
 pub async fn start_gdrive_oauth(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     custom_client_id: Option<String>,
     custom_client_secret: Option<String>,
 ) -> Result<SyncStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let _oauth_guard = state.acquire_oauth_guard()?;
     let _key = state.get_active_session_key()?;
     let cfg = run_gdrive_pkce_on_desktop(&app, custom_client_id, custom_client_secret).await?;
@@ -698,11 +717,13 @@ pub async fn start_gdrive_oauth(
 /// Tauri IPC command authorizing Google Drive to inspect and join an existing remote vault.
 #[tauri::command]
 pub async fn start_gdrive_oauth_for_join(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     custom_client_id: Option<String>,
     custom_client_secret: Option<String>,
 ) -> Result<RemoteVaultInspectResult, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let _oauth_guard = state.acquire_oauth_guard()?;
     {
         let conn = state
@@ -785,7 +806,11 @@ pub async fn exec_disconnect_sync(state: &AppState) -> Result<SyncStatus, Comman
 
 /// Tauri IPC wrapper disconnecting the active cloud sync provider.
 #[tauri::command]
-pub async fn disconnect_sync(state: State<'_, AppState>) -> Result<SyncStatus, CommandError> {
+pub async fn disconnect_sync(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<SyncStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_disconnect_sync(&state).await
 }
 
@@ -856,6 +881,12 @@ fn resolve_join_config(
                     "Sync folder path cannot be empty".to_string(),
                 ));
             }
+            if crate::util::is_vault_db_directory(state.db_path.as_deref(), &trimmed) {
+                return Err(CommandError::InvalidInput(
+                    "Sync folder cannot be the active PassVisor vault database directory."
+                        .to_string(),
+                ));
+            }
             Ok(Zeroizing::new(SyncConfig::LocalFolder {
                 folder_path: trimmed,
             }))
@@ -872,6 +903,8 @@ fn resolve_join_config(
                     "WebDAV URL, username, and password are required".to_string(),
                 ));
             }
+            crate::util::validate_sync_url(&clean_url, "WebDAV")
+                .map_err(CommandError::InvalidInput)?;
             Ok(Zeroizing::new(SyncConfig::WebDav {
                 url: clean_url,
                 username: clean_user,
@@ -911,6 +944,8 @@ fn resolve_join_config(
                         .to_string(),
                 ));
             }
+            crate::util::validate_sync_url(&clean_endpoint, "S3")
+                .map_err(CommandError::InvalidInput)?;
             Ok(Zeroizing::new(SyncConfig::S3Compatible {
                 endpoint: clean_endpoint,
                 region: if region.trim().is_empty() {
@@ -993,9 +1028,11 @@ pub async fn exec_inspect_remote_sync_vault(
 /// Tauri IPC wrapper inspecting a remote sync vault prior to Device B join.
 #[tauri::command]
 pub async fn inspect_remote_sync_vault(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     provider: RemoteProviderInput,
 ) -> Result<RemoteVaultInspectResult, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_inspect_remote_sync_vault(&state, provider).await
 }
 
@@ -1054,10 +1091,12 @@ pub async fn exec_join_remote_sync_vault(
 /// Tauri IPC wrapper joining an existing remote sync vault on a new device.
 #[tauri::command]
 pub async fn join_remote_sync_vault(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     provider: RemoteProviderInput,
     master_password: Zeroizing<String>,
 ) -> Result<JoinSyncResult, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_join_remote_sync_vault(&state, provider, master_password).await
 }
 
@@ -1116,9 +1155,11 @@ pub async fn exec_reauth_sync_master_password(
 /// Tauri IPC wrapper re-authenticating sync after a remote Master Password change.
 #[tauri::command]
 pub async fn reauth_sync_master_password(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     new_master_password: Zeroizing<String>,
 ) -> Result<SyncCycleReport, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_reauth_sync_master_password(&state, new_master_password).await
 }
 
@@ -1184,9 +1225,11 @@ pub async fn exec_replace_local_vault_with_pending_sync(
 /// Tauri IPC wrapper replacing the local vault with a staged mismatched remote sync vault.
 #[tauri::command]
 pub async fn replace_local_vault_with_pending_sync(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     master_password: Zeroizing<String>,
 ) -> Result<JoinSyncResult, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_replace_local_vault_with_pending_sync(&state, master_password).await
 }
 
@@ -1211,7 +1254,11 @@ pub fn exec_cancel_pending_replace_sync(state: &AppState) -> Result<(), CommandE
 
 /// Tauri IPC wrapper cancelling a pending remote-vault replacement.
 #[tauri::command]
-pub fn cancel_pending_replace_sync(state: State<'_, AppState>) -> Result<(), CommandError> {
+pub fn cancel_pending_replace_sync(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_cancel_pending_replace_sync(&state)
 }
 
@@ -1227,7 +1274,11 @@ pub fn exec_cancel_pending_join_oauth(state: &AppState) -> Result<(), CommandErr
 
 /// Tauri IPC wrapper cancelling a staged Device B join OAuth session.
 #[tauri::command]
-pub fn cancel_pending_join_oauth(state: State<'_, AppState>) -> Result<(), CommandError> {
+pub fn cancel_pending_join_oauth(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_cancel_pending_join_oauth(&state)
 }
 
@@ -1269,8 +1320,10 @@ pub async fn exec_confirm_use_local_vault_for_pending_sync(
 /// Tauri IPC wrapper committing the current local vault to a newly connected empty remote.
 #[tauri::command]
 pub async fn confirm_use_local_vault_for_pending_sync(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<SyncStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_confirm_use_local_vault_for_pending_sync(&state).await
 }
 
@@ -1347,9 +1400,11 @@ pub async fn exec_reset_and_create_vault_for_pending_sync(
 /// Tauri IPC wrapper erasing the local vault and creating a fresh vault bound to a staged remote.
 #[tauri::command]
 pub async fn reset_and_create_vault_for_pending_sync(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     new_master_password: Zeroizing<String>,
 ) -> Result<SyncStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_reset_and_create_vault_for_pending_sync(&state, new_master_password).await
 }
 
@@ -1398,5 +1453,65 @@ mod tests {
         ));
         super::exec_cancel_pending_join_oauth(&state).unwrap();
         assert!(state.pending_join_oauth.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn test_sync_config_rejects_bad_urls_and_vault_db_folder() {
+        let dir = std::env::temp_dir().join(format!(
+            "passvisor_sync_val_{}_{:016x}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("vault.db");
+        std::fs::write(&db_path, b"dummy").unwrap();
+
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::init_schema(&conn).unwrap();
+        let state = super::AppState::new(conn).with_db_path(db_path);
+        {
+            let mut session = state.write_session().unwrap();
+            session.unlock(zeroize::Zeroizing::new([0x44u8; 32]));
+        }
+
+        tauri::async_runtime::block_on(async {
+            // Sync folder matching vault.db directory must be rejected
+            let folder_err =
+                super::exec_configure_sync_local_folder(&state, dir.to_string_lossy().into_owned())
+                    .await;
+            assert!(matches!(
+                folder_err,
+                Err(super::CommandError::InvalidInput(_))
+            ));
+
+            // WebDAV URL with embedded credentials must be rejected
+            let webdav_err = super::exec_configure_sync_webdav(
+                &state,
+                "https://user:pass@dav.example.test/dav".to_string(),
+                "alice".to_string(),
+                zeroize::Zeroizing::new("secret".to_string()),
+            )
+            .await;
+            assert!(matches!(
+                webdav_err,
+                Err(super::CommandError::InvalidInput(_))
+            ));
+
+            // S3 endpoint with CRLF must be rejected
+            let s3_err = super::exec_configure_sync_s3(
+                &state,
+                "https://s3.example.test\r\nEvil: 1".to_string(),
+                "auto".to_string(),
+                "bucket".to_string(),
+                None,
+                "ak".to_string(),
+                zeroize::Zeroizing::new("sk".to_string()),
+                true,
+            )
+            .await;
+            assert!(matches!(s3_err, Err(super::CommandError::InvalidInput(_))));
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

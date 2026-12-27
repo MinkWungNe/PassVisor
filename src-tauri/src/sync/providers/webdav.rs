@@ -57,14 +57,7 @@ impl WebDavProvider {
         vault_id: Option<String>,
     ) -> Result<Self, SyncError> {
         let trimmed = url.trim().trim_end_matches('/').to_string();
-        if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
-            return Err(SyncError::InvalidConfig(
-                "WebDAV URL must start with https:// or http://".to_string(),
-            ));
-        }
-        if trimmed.len() <= 8 {
-            return Err(SyncError::InvalidConfig("Invalid WebDAV URL".to_string()));
-        }
+        crate::util::validate_sync_url(&trimmed, "WebDAV").map_err(SyncError::InvalidConfig)?;
 
         let creds = Zeroizing::new(format!("{}:{}", username.trim(), password.as_str()));
         let encoded = Zeroizing::new(base64_encode(creds.as_bytes()));

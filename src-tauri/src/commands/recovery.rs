@@ -12,7 +12,7 @@ use crate::crypto::{kdf, recovery, CryptoError, KdfParams};
 use crate::db;
 use crate::util::unix_now_secs;
 use super::error::CommandError;
-use super::state::AppState;
+use super::state::{ensure_window_label, AppState};
 use super::vault::{rotate_master_key_and_unlock, validate_new_master_password};
 
 /// Non-secret metadata snapshot stored inside `key_slots.metadata` for recovery keys.
@@ -89,8 +89,10 @@ pub async fn exec_get_recovery_key_status(state: &AppState) -> Result<RecoveryKe
 
 #[tauri::command]
 pub async fn get_recovery_key_status(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<RecoveryKeyStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_get_recovery_key_status(&state).await
 }
 
@@ -141,8 +143,10 @@ pub async fn exec_generate_recovery_key(state: &AppState) -> Result<GeneratedRec
 
 #[tauri::command]
 pub async fn generate_recovery_key(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<GeneratedRecoveryKey, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_generate_recovery_key(&state).await
 }
 
@@ -160,7 +164,11 @@ pub async fn exec_revoke_recovery_key(state: &AppState) -> Result<bool, CommandE
 }
 
 #[tauri::command]
-pub async fn revoke_recovery_key(state: State<'_, AppState>) -> Result<bool, CommandError> {
+pub async fn revoke_recovery_key(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<bool, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_revoke_recovery_key(&state).await
 }
 
@@ -233,10 +241,12 @@ pub async fn exec_recover_vault_with_key(
 
 #[tauri::command]
 pub async fn recover_vault_with_key(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     recovery_key: Zeroizing<String>,
     new_master_password: Zeroizing<String>,
 ) -> Result<(), CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_recover_vault_with_key(&state, recovery_key, new_master_password).await
 }
 

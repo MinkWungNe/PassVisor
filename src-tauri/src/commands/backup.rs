@@ -18,7 +18,7 @@ use crate::db::{
     ThirdPartyPreview,
 };
 use super::error::CommandError;
-use super::state::AppState;
+use super::state::{ensure_fs_scope_allowed, ensure_window_label, AppState};
 use super::vault::{MAX_MASTER_PASSWORD_LEN, MIN_MASTER_PASSWORD_LEN};
 
 fn validate_backup_password(pwd: &str) -> Result<(), CommandError> {
@@ -57,6 +57,7 @@ fn validate_backup_password(pwd: &str) -> Result<(), CommandError> {
 const MAX_BACKUP_IMPORT_BYTES: usize = 64 * 1024 * 1024; // 64 MiB
 
 fn read_user_selected_bytes(app: &AppHandle, file_path: &str) -> Result<Vec<u8>, CommandError> {
+    ensure_fs_scope_allowed(app, file_path)?;
     if file_path.starts_with("content://") || file_path.starts_with("file://") {
         let url = tauri::Url::parse(file_path)
             .map_err(|e| CommandError::InvalidInput(format!("Invalid file URI: {}", e)))?;
@@ -111,6 +112,7 @@ fn write_user_selected_bytes(
     file_path: &str,
     data: &[u8],
 ) -> Result<(), CommandError> {
+    ensure_fs_scope_allowed(app, file_path)?;
     if crate::util::is_protected_vault_db_path(db_path, file_path) {
         return Err(CommandError::InvalidInput(
             "Cannot overwrite the active PassVisor vault database file.".to_string(),
@@ -287,6 +289,7 @@ pub async fn exec_export_vault_with_reauth_bytes(
 /// Tauri IPC command for re-authenticated vault export (`.pvbackup`, Encrypted JSON, or Plaintext CSV).
 #[tauri::command]
 pub async fn export_vault_with_reauth(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     file_path: String,
@@ -294,6 +297,7 @@ pub async fn export_vault_with_reauth(
     master_password: Zeroizing<String>,
     backup_password: Option<String>,
 ) -> Result<usize, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let bytes = exec_export_vault_with_reauth_bytes(
         &state,
         format,
@@ -309,11 +313,13 @@ pub async fn export_vault_with_reauth(
 /// Exports all vault categories and entries into an encrypted `.pvbackup` file.
 #[tauri::command]
 pub async fn export_vault_backup(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     file_path: String,
     backup_password: Option<String>,
 ) -> Result<usize, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let normalized_pwd = normalize_optional_password(backup_password);
     let bytes = exec_export_vault_backup_bytes(&state, normalized_pwd).await?;
     let byte_len = bytes.len();
@@ -369,11 +375,14 @@ pub async fn exec_preview_vault_backup_bytes(
 /// Previews an encrypted `.pvbackup` file before importing.
 #[tauri::command]
 pub async fn preview_vault_backup(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     file_path: String,
     backup_password: Option<String>,
 ) -> Result<BackupPreview, CommandError> {
+    ensure_window_label(window.label(), "main")?;
+    let _key = state.get_active_session_key()?;
     let raw_bytes = read_user_selected_bytes(&app, &file_path)?;
     exec_preview_vault_backup_bytes(&state, raw_bytes, normalize_optional_password(backup_password))
         .await
@@ -426,12 +435,15 @@ pub async fn exec_import_vault_backup_bytes(
 /// Imports an encrypted `.pvbackup` file into the unlocked vault.
 #[tauri::command]
 pub async fn import_vault_backup(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     file_path: String,
     backup_password: Option<String>,
     conflict_mode: ConflictMode,
 ) -> Result<ImportResult, CommandError> {
+    ensure_window_label(window.label(), "main")?;
+    let _key = state.get_active_session_key()?;
     let raw_bytes = read_user_selected_bytes(&app, &file_path)?;
     exec_import_vault_backup_bytes(
         &state,
@@ -484,13 +496,15 @@ pub async fn exec_preview_third_party_bytes(
 /// Previews a third-party import file (UTF-8 text or binary `.1pux` ZIP) before importing.
 #[tauri::command]
 pub async fn preview_third_party_import(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     file_path: String,
     format: ThirdPartyFormat,
 ) -> Result<ThirdPartyPreview, CommandError> {
-    let raw_bytes = Zeroizing::new(read_user_selected_bytes(&app, &file_path)?);
+    ensure_window_label(window.label(), "main")?;
     let _key = state.get_active_session_key()?;
+    let raw_bytes = Zeroizing::new(read_user_selected_bytes(&app, &file_path)?);
     let db = Arc::clone(&state.db);
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -553,14 +567,16 @@ pub async fn exec_import_third_party_bytes(
 /// Imports a third-party file (UTF-8 text or binary `.1pux` ZIP) into the unlocked vault.
 #[tauri::command]
 pub async fn import_third_party(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     file_path: String,
     format: ThirdPartyFormat,
     conflict_mode: ConflictMode,
 ) -> Result<ImportResult, CommandError> {
-    let raw_bytes = Zeroizing::new(read_user_selected_bytes(&app, &file_path)?);
+    ensure_window_label(window.label(), "main")?;
     let active_key = state.get_active_session_key()?;
+    let raw_bytes = Zeroizing::new(read_user_selected_bytes(&app, &file_path)?);
     let db = Arc::clone(&state.db);
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -603,5 +619,48 @@ mod tests {
         ));
         // Valid 8-char backup password accepted
         assert!(validate_backup_password("Backup#8").is_ok());
+    }
+
+    #[test]
+    fn test_locked_vault_blocks_backup_and_third_party_preview_and_import() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::init_schema(&conn).unwrap();
+        let state = crate::commands::state::AppState::new(conn);
+
+        tauri::async_runtime::block_on(async {
+            assert!(matches!(
+                super::exec_preview_vault_backup_bytes(&state, vec![1, 2, 3], None).await,
+                Err(CommandError::VaultLocked)
+            ));
+            assert!(matches!(
+                super::exec_import_vault_backup_bytes(
+                    &state,
+                    vec![1, 2, 3],
+                    None,
+                    crate::db::ConflictMode::Skip
+                )
+                .await,
+                Err(CommandError::VaultLocked)
+            ));
+            assert!(matches!(
+                super::exec_preview_third_party_bytes(
+                    &state,
+                    zeroize::Zeroizing::new("name,url,username,password,note\n".to_string()),
+                    crate::db::ThirdPartyFormat::ChromeCsv
+                )
+                .await,
+                Err(CommandError::VaultLocked)
+            ));
+            assert!(matches!(
+                super::exec_import_third_party_bytes(
+                    &state,
+                    zeroize::Zeroizing::new("name,url,username,password,note\n".to_string()),
+                    crate::db::ThirdPartyFormat::ChromeCsv,
+                    crate::db::ConflictMode::Skip
+                )
+                .await,
+                Err(CommandError::VaultLocked)
+            ));
+        });
     }
 }

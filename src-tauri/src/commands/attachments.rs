@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 
 use crate::db::{self, AttachmentMeta, MAX_ATTACHMENT_BYTES};
 use super::error::CommandError;
-use super::state::AppState;
+use super::state::{ensure_fs_scope_allowed, ensure_window_label, AppState};
 
 // ----------------------------------------------------------------------------
 // 1. read_attachment_path
@@ -26,6 +26,7 @@ use super::state::AppState;
 //   - Result<(String, Zeroizing<Vec<u8>>), CommandError>: Inferred filename and zeroized bytes.
 // ----------------------------------------------------------------------------
 fn read_attachment_path(app: &AppHandle, file_path: &str) -> Result<(String, Zeroizing<Vec<u8>>), CommandError> {
+    ensure_fs_scope_allowed(app, file_path)?;
     if file_path.starts_with("content://") || file_path.starts_with("file://") {
         let url = tauri::Url::parse(file_path)
             .map_err(|e| CommandError::InvalidInput(format!("Invalid file URI: {}", e)))?;
@@ -96,6 +97,7 @@ fn write_attachment_path(
     file_path: &str,
     data: &[u8],
 ) -> Result<(), CommandError> {
+    ensure_fs_scope_allowed(app, file_path)?;
     if crate::util::is_protected_vault_db_path(db_path, file_path) {
         return Err(CommandError::InvalidInput(
             "Cannot overwrite the active PassVisor vault database file.".to_string(),
@@ -141,9 +143,11 @@ pub async fn exec_list_entry_attachments(
 /// Tauri IPC wrapper returning attachment metadata for a vault entry.
 #[tauri::command]
 pub async fn list_entry_attachments(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     entry_id: String,
 ) -> Result<Vec<AttachmentMeta>, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_list_entry_attachments(&state, entry_id).await
 }
 
@@ -164,12 +168,14 @@ pub async fn list_entry_attachments(
 /// Tauri IPC command attaching an encrypted file to a vault entry.
 #[tauri::command]
 pub async fn add_entry_attachment(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     entry_id: String,
     file_path: String,
     override_filename: Option<String>,
 ) -> Result<AttachmentMeta, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let key = state.get_active_session_key()?;
     let (inferred_name, raw_bytes) = read_attachment_path(&app, &file_path)?;
     let filename = override_filename
@@ -197,11 +203,13 @@ pub async fn add_entry_attachment(
 /// Tauri IPC command exporting a decrypted attachment to disk.
 #[tauri::command]
 pub async fn export_entry_attachment(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     attachment_id: String,
     dest_path: String,
 ) -> Result<usize, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let key = state.get_active_session_key()?;
     let bytes = {
         let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
@@ -238,8 +246,10 @@ pub async fn exec_delete_entry_attachment(
 /// Tauri IPC wrapper deleting an attachment by ID.
 #[tauri::command]
 pub async fn delete_entry_attachment(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     attachment_id: String,
 ) -> Result<bool, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     exec_delete_entry_attachment(&state, attachment_id).await
 }

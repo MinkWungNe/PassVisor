@@ -9,7 +9,7 @@ use tauri::State;
 use crate::db;
 use crate::models::PasskeySummary;
 use super::error::CommandError;
-use super::state::AppState;
+use super::state::{ensure_window_label, AppState};
 
 // ----------------------------------------------------------------------------
 // 1. list_entry_passkeys
@@ -25,9 +25,11 @@ use super::state::AppState;
 /// Tauri IPC command returning non-sensitive Passkey summaries for an entry.
 #[tauri::command]
 pub async fn list_entry_passkeys(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     entry_id: String,
 ) -> Result<Vec<PasskeySummary>, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let key = state.get_active_session_key()?;
     let conn = state
         .db
@@ -51,10 +53,12 @@ pub async fn list_entry_passkeys(
 /// Tauri IPC command deleting a Passkey attached to a vault entry.
 #[tauri::command]
 pub async fn delete_entry_passkey(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     entry_id: String,
     credential_id: String,
 ) -> Result<bool, CommandError> {
+    ensure_window_label(window.label(), "main")?;
     let key = state.get_active_session_key()?;
     let conn = state
         .db
