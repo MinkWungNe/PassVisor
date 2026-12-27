@@ -13,7 +13,7 @@ fn encode_with_alphabet(input: &[u8], alphabet: &[u8; 64], pad: bool) -> String 
     if input.is_empty() {
         return String::new();
     }
-    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     let mut i = 0;
     while i < input.len() {
         let b0 = input[i] as u32;

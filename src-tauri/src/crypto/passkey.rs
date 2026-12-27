@@ -346,7 +346,7 @@ mod tests {
 
     fn base64url_decode(input: &str) -> Result<Vec<u8>, String> {
         let mut s = input.replace('-', "+").replace('_', "/");
-        while s.len() % 4 != 0 {
+        while !s.len().is_multiple_of(4) {
             s.push('=');
         }
         base64_decode(&s).map_err(|e| e.to_string())

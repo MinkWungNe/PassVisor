@@ -316,9 +316,7 @@ pub fn normalize_android_package(raw: &str) -> Option<String> {
     }
     for seg in segments {
         let mut chars = seg.chars();
-        let Some(first) = chars.next() else {
-            return None;
-        };
+        let first = chars.next()?;
         if !first.is_ascii_alphabetic() {
             return None;
         }

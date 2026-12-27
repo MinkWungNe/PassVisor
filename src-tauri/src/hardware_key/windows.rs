@@ -243,29 +243,61 @@ impl WebAuthnDll {
     //   - Result<Self, HardwareKeyError>: Loaded DLL handle and function pointers.
     // ----------------------------------------------------------------------------
     fn load() -> Result<Self, HardwareKeyError> {
+        struct ModuleGuard(HMODULE);
+        impl Drop for ModuleGuard {
+            fn drop(&mut self) {
+                if !self.0.is_invalid() {
+                    let _ = unsafe { FreeLibrary(self.0) };
+                }
+            }
+        }
+
         let module = unsafe { LoadLibraryW(w!("webauthn.dll")) }
             .map_err(|_| HardwareKeyError::Unavailable("webauthn.dll not available".to_string()))?;
+        let mut module_guard = ModuleGuard(module);
 
         let resolve = |name: windows::core::PCSTR| -> Result<*const (), HardwareKeyError> {
-            let proc = unsafe { GetProcAddress(module, name) };
+            let proc = unsafe { GetProcAddress(module_guard.0, name) };
             proc.map(|f| f as *const ()).ok_or_else(|| {
                 HardwareKeyError::Unavailable("Required webauthn.dll symbol missing".to_string())
             })
         };
 
+        let get_api_version = unsafe {
+            std::mem::transmute::<*const (), FnGetApiVersion>(resolve(s!(
+                "WebAuthNGetApiVersionNumber"
+            ))?)
+        };
+        let make_credential = unsafe {
+            std::mem::transmute::<*const (), FnMakeCredential>(resolve(s!(
+                "WebAuthNAuthenticatorMakeCredential"
+            ))?)
+        };
+        let get_assertion = unsafe {
+            std::mem::transmute::<*const (), FnGetAssertion>(resolve(s!(
+                "WebAuthNAuthenticatorGetAssertion"
+            ))?)
+        };
+        let free_attestation = unsafe {
+            std::mem::transmute::<*const (), FnFreeAttestation>(resolve(s!(
+                "WebAuthNFreeCredentialAttestation"
+            ))?)
+        };
+        let free_assertion = unsafe {
+            std::mem::transmute::<*const (), FnFreeAssertion>(resolve(s!(
+                "WebAuthNFreeAssertion"
+            ))?)
+        };
+
+        // Transfer ownership of the loaded DLL handle into WebAuthnDll.
+        let owned_module = std::mem::replace(&mut module_guard.0, HMODULE(std::ptr::null_mut()));
         let dll = Self {
-            module,
-            get_api_version: unsafe { std::mem::transmute(resolve(s!("WebAuthNGetApiVersionNumber"))?) },
-            make_credential: unsafe {
-                std::mem::transmute(resolve(s!("WebAuthNAuthenticatorMakeCredential"))?)
-            },
-            get_assertion: unsafe {
-                std::mem::transmute(resolve(s!("WebAuthNAuthenticatorGetAssertion"))?)
-            },
-            free_attestation: unsafe {
-                std::mem::transmute(resolve(s!("WebAuthNFreeCredentialAttestation"))?)
-            },
-            free_assertion: unsafe { std::mem::transmute(resolve(s!("WebAuthNFreeAssertion"))?) },
+            module: owned_module,
+            get_api_version,
+            make_credential,
+            get_assertion,
+            free_attestation,
+            free_assertion,
         };
 
         let ver = unsafe { (dll.get_api_version)() };
@@ -629,5 +661,33 @@ impl HardwareKeyBackend for WindowsWebAuthnBackend {
         };
 
         res
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::{align_of, size_of};
+
+    #[test]
+    fn test_webauthn_ffi_fn_pointer_sizes_match_raw_ptr() {
+        assert_eq!(size_of::<FnGetApiVersion>(), size_of::<*const ()>());
+        assert_eq!(size_of::<FnMakeCredential>(), size_of::<*const ()>());
+        assert_eq!(size_of::<FnGetAssertion>(), size_of::<*const ()>());
+        assert_eq!(size_of::<FnFreeAttestation>(), size_of::<*const ()>());
+        assert_eq!(size_of::<FnFreeAssertion>(), size_of::<*const ()>());
+
+        assert_eq!(align_of::<FnGetApiVersion>(), align_of::<*const ()>());
+        assert_eq!(align_of::<FnMakeCredential>(), align_of::<*const ()>());
+        assert_eq!(align_of::<FnGetAssertion>(), align_of::<*const ()>());
+        assert_eq!(align_of::<FnFreeAttestation>(), align_of::<*const ()>());
+        assert_eq!(align_of::<FnFreeAssertion>(), align_of::<*const ()>());
+    }
+
+    #[test]
+    fn test_map_hresult_cancelled_vs_failed() {
+        assert!(matches!(map_hresult(NTE_USER_CANCELLED), HardwareKeyError::Cancelled));
+        assert!(matches!(map_hresult(HRESULT_ERROR_CANCELLED), HardwareKeyError::Cancelled));
+        assert!(matches!(map_hresult(-1), HardwareKeyError::Failed(_)));
     }
 }

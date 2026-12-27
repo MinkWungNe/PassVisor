@@ -30,7 +30,7 @@ fn encode_base32_nopad(input: &[u8]) -> Zeroizing<String> {
     if input.is_empty() {
         return Zeroizing::new(String::new());
     }
-    let mut out = Zeroizing::new(String::with_capacity((input.len() * 8 + 4) / 5));
+    let mut out = Zeroizing::new(String::with_capacity((input.len() * 8).div_ceil(5)));
     let mut buffer: u32 = 0;
     let mut bits_left: u8 = 0;
 

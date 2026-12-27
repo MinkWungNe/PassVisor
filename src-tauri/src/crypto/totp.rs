@@ -14,18 +14,13 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::CryptoError;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum TotpAlgorithm {
+    #[default]
     SHA1,
     SHA256,
     SHA512,
-}
-
-impl Default for TotpAlgorithm {
-    fn default() -> Self {
-        Self::SHA1
-    }
 }
 
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]

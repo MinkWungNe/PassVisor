@@ -324,7 +324,7 @@ mod tests {
     #[test]
     fn test_merge_conflict_password_preservation_purge_dominance_and_unicode_categories() {
         let (db, key) = setup_vault_db("MergeMaster!1");
-        let mut conn = db.lock().unwrap();
+        let conn = db.lock().unwrap();
 
         // Seed entry locally (sync_dirty = 1) with password "LocalWinnerPassword" at t=2000
         create_entry(
@@ -373,7 +373,7 @@ mod tests {
             updated_by: "dev-remote".to_string(),
         };
 
-        let tx = Transaction::new_unchecked(&mut conn, TransactionBehavior::Immediate).unwrap();
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).unwrap();
         let stats = merge_sync_batch(&tx, &key, "dev-local", &[remote_cat], &remote_entries).unwrap();
         tx.commit().unwrap();
 
@@ -971,5 +971,57 @@ mod tests {
 
         let _ = ureq::get(&format!("{}/__stop", base)).call();
         let _ = handle.join();
+    }
+
+    #[test]
+    fn test_join_remote_vault_rejects_tampered_verifier_payload() {
+        let sync_dir = TempDirGuard::new("pv_tampered_verifier");
+        let provider = LocalFolderProvider::new(&sync_dir.path_str(), None).unwrap();
+
+        let salt = [0x33u8; 16];
+        let kdf_params = KdfParams {
+            memory_kib: 1024,
+            iterations: 1,
+            parallelism: 1,
+        };
+        let dummy_pass = "DummySyncPass123!";
+        let derived_key =
+            kdf::derive_key_with_params(Zeroizing::new(dummy_pass.to_string()), &salt, &kdf_params)
+                .unwrap();
+
+        // Encrypt wrong verifier bytes under the valid derived key
+        let bad_verifier =
+            crate::crypto::cipher::encrypt(&derived_key, b"WRONG_VERIFIER_TOKEN").unwrap();
+        let manifest = RemoteVaultManifest {
+            format_version: wire::SYNC_FORMAT_VERSION,
+            vault_id: "vault-dummy-tampered".to_string(),
+            key_version: 1,
+            salt_b64: encoding::base64_encode(&salt),
+            kdf_memory: kdf_params.memory_kib,
+            kdf_iterations: kdf_params.iterations,
+            kdf_parallelism: kdf_params.parallelism,
+            verifier_b64: encoding::base64_encode(&bad_verifier),
+            latest_checkpoint_id: None,
+            latest_checkpoint_seq: 0,
+            updated_at: 1_700_000_000,
+        };
+        provider.write_manifest(&manifest).unwrap();
+
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::init_schema(&conn).unwrap();
+        let db = Arc::new(Mutex::new(conn));
+        let res = join_remote_vault(
+            &db,
+            &provider,
+            &SyncConfig::LocalFolder {
+                folder_path: sync_dir.path_str(),
+            },
+            Zeroizing::new(dummy_pass.to_string()),
+        );
+        assert!(matches!(res, Err(SyncError::InvalidMasterPassword)));
+
+        // Local DB must remain uninitialized after failed join
+        let conn = db.lock().unwrap();
+        assert!(!crate::db::is_vault_initialized(&conn).unwrap());
     }
 }

@@ -262,7 +262,7 @@ fn upload_full_checkpoint(
     Ok((checkpoint_id, entry_revs, cat_revs, att_revs, item_count))
 }
 
-fn sort_deltas_deterministically(deltas: &mut Vec<RemoteDeltaMeta>) {
+fn sort_deltas_deterministically(deltas: &mut [RemoteDeltaMeta]) {
     deltas.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.path.cmp(&b.path)));
 }
 
@@ -405,10 +405,10 @@ fn run_sync_cycle_inner(
             let ckpt_payload =
                 open_checkpoint(master_key, &meta.vault_id, meta.key_version, &raw_ckpt)?;
 
-            let mut conn = db
+            let conn = db
                 .lock()
                 .map_err(|e| SyncError::Provider(format!("DB mutex poisoned: {}", e)))?;
-            let tx = Transaction::new_unchecked(&mut conn, TransactionBehavior::Immediate)?;
+            let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
             let stats = merge_sync_batch(
                 &tx,
                 master_key,
@@ -467,10 +467,10 @@ fn run_sync_cycle_inner(
         }
 
         if !downloaded_payloads.is_empty() {
-            let mut conn = db
+            let conn = db
                 .lock()
                 .map_err(|e| SyncError::Provider(format!("DB mutex poisoned: {}", e)))?;
-            let tx = Transaction::new_unchecked(&mut conn, TransactionBehavior::Immediate)?;
+            let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
             let mut batch_stats = MergeStats::default();
             for (delta_name, payload) in &downloaded_payloads {
                 let s = merge_sync_batch(
@@ -660,7 +660,7 @@ fn join_or_replace_remote_vault(
         CryptoError::DecryptionFailed => SyncError::InvalidMasterPassword,
         other => SyncError::Crypto(other.to_string()),
     })?;
-    if &*verifier_plain != VERIFIER_TOKEN_V1 {
+    if !cipher::ct_eq(&verifier_plain, VERIFIER_TOKEN_V1) {
         return Err(SyncError::InvalidMasterPassword);
     }
 
@@ -672,11 +672,11 @@ fn join_or_replace_remote_vault(
         .take_updated_config()
         .unwrap_or_else(|| sync_config.clone());
 
-    let mut conn = db
+    let conn = db
         .lock()
         .map_err(|e| SyncError::Provider(format!("DB mutex poisoned: {}", e)))?;
     let device_id = get_or_create_local_device_id(&conn)?;
-    let tx = Transaction::new_unchecked(&mut conn, TransactionBehavior::Immediate)?;
+    let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
 
     if replace_existing {
         tx.execute_batch(
@@ -843,7 +843,7 @@ pub fn reauth_remote_key_rotation(
         CryptoError::DecryptionFailed => SyncError::InvalidMasterPassword,
         other => SyncError::Crypto(other.to_string()),
     })?;
-    if &*verifier_plain != VERIFIER_TOKEN_V1 {
+    if !cipher::ct_eq(&verifier_plain, VERIFIER_TOKEN_V1) {
         return Err(SyncError::InvalidMasterPassword);
     }
 
@@ -856,10 +856,10 @@ pub fn reauth_remote_key_rotation(
     let mut conflicts_preserved = 0usize;
     let applied_units = delta_payloads.len() + usize::from(ckpt_payload.is_some());
     {
-        let mut conn = db
+        let conn = db
             .lock()
             .map_err(|e| SyncError::Provider(format!("DB mutex poisoned: {}", e)))?;
-        let tx = Transaction::new_unchecked(&mut conn, TransactionBehavior::Immediate)?;
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
 
         let local_rows: Vec<(String, Vec<u8>)> = {
             let mut stmt =

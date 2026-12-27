@@ -259,7 +259,7 @@ pub fn verify_master_key(conn: &Connection, candidate_key: &[u8; 32]) -> Result<
     };
 
     match cipher::decrypt(candidate_key, &verifier_bytes) {
-        Ok(decrypted) => Ok(&*decrypted == VERIFIER_TOKEN_V1),
+        Ok(decrypted) => Ok(cipher::ct_eq(&decrypted, VERIFIER_TOKEN_V1)),
         Err(CryptoError::DecryptionFailed) => Ok(false),
         Err(e) => Err(DbError::CryptoError(e)),
     }
@@ -447,4 +447,48 @@ pub fn reset_and_initialize_vault_with_sync(
     tx.commit()?;
     let _ = conn.execute_batch("VACUUM;");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::init_schema;
+
+    #[test]
+    fn test_verify_master_key_constant_time_accepts_valid_and_rejects_wrong_or_tampered() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+
+        let valid_key = [0x42u8; 32];
+        let wrong_key = [0x24u8; 32];
+        let salt = [0x11u8; 16];
+        let params = KdfParams::default();
+
+        initialize_vault(&conn, &valid_key, &salt, &params).unwrap();
+
+        // 1. Valid master key succeeds
+        assert!(verify_master_key(&conn, &valid_key).unwrap());
+        // 2. Wrong master key fails AEAD decryption cleanly
+        assert!(!verify_master_key(&conn, &wrong_key).unwrap());
+
+        // 3. Ciphertext encrypted under valid key with 1-byte tampered verifier token must fail
+        let mut tampered_same_len = VERIFIER_TOKEN_V1.to_vec();
+        tampered_same_len[0] ^= 0xFF;
+        let tampered_ct = cipher::encrypt(&valid_key, &tampered_same_len).unwrap();
+        conn.execute(
+            "UPDATE vault_meta SET verifier = ?1 WHERE id = 1",
+            params![tampered_ct],
+        )
+        .unwrap();
+        assert!(!verify_master_key(&conn, &valid_key).unwrap());
+
+        // 4. Ciphertext encrypted under valid key with different-length token must fail
+        let short_ct = cipher::encrypt(&valid_key, b"short").unwrap();
+        conn.execute(
+            "UPDATE vault_meta SET verifier = ?1 WHERE id = 1",
+            params![short_ct],
+        )
+        .unwrap();
+        assert!(!verify_master_key(&conn, &valid_key).unwrap());
+    }
 }

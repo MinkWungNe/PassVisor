@@ -114,3 +114,28 @@ pub fn decrypt_with_aad(
 
     Ok(Zeroizing::new(plaintext))
 }
+
+/// Constant-time byte slice equality check for secrets and verifier tokens.
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    std::hint::black_box(diff) == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ct_eq;
+
+    #[test]
+    fn test_ct_eq_matches_identical_and_rejects_diff_or_length_mismatch() {
+        assert!(ct_eq(b"", b""));
+        assert!(ct_eq(b"PASSVISOR_VERIFIER_V1", b"PASSVISOR_VERIFIER_V1"));
+        assert!(!ct_eq(b"PASSVISOR_VERIFIER_V1", b"PASSVISOR_VERIFIER_V2"));
+        assert!(!ct_eq(b"PASSVISOR_VERIFIER_V1", b"PASSVISOR_VERIFIER_V"));
+    }
+}

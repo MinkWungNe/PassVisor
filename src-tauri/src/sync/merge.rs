@@ -796,7 +796,7 @@ fn preserve_conflicting_passwords(
     winner_payload.password_history.extend(new_history_items);
     winner_payload
         .password_history
-        .sort_by(|a, b| b.changed_at.cmp(&a.changed_at));
+        .sort_by_key(|item| std::cmp::Reverse(item.changed_at));
     winner_payload
         .password_history
         .truncate(MAX_PASSWORD_HISTORY_ITEMS);
