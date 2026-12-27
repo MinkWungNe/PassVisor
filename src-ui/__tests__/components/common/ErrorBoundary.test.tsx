@@ -54,6 +54,7 @@ describe("ErrorBoundary", () => {
     // Outer shell remains mounted and fallback alert is shown instead of white screen
     expect(screen.getByTestId("outer-shell")).toBeTruthy();
     expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByText("ERR_ITEM_RENDER (TypeError)")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Lock Vault/i }));
     expect(onLock).toHaveBeenCalledTimes(1);

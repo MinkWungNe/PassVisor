@@ -1,12 +1,13 @@
 // ============================================================================
 // File: ErrorBoundary.tsx
 // Description: Defensive React Error Boundary isolating render exceptions in
-//              vault cards or root shell to prevent WebView white-screening.
+//              vault cards or root shell with a clean, canvas-native layout.
 // ============================================================================
 
 import React from "react";
-import { AlertTriangle, Lock, RotateCcw } from "lucide-react";
-import { logSafeError } from "../../utils/error";
+import { Lock, OctagonAlert, RotateCcw } from "lucide-react";
+import { Button } from "./Button";
+import { getErrorCode, logSafeError } from "../../utils/error";
 
 export interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -21,16 +22,79 @@ export interface ErrorBoundaryProps {
 
 interface ErrorBoundaryState {
   hasError: boolean;
+  faultDetail: string | null;
+}
+
+type BoundaryLocale = "en" | "vi";
+
+const COPY: Record<
+  BoundaryLocale,
+  {
+    rootTitle: string;
+    rootDescription: string;
+    paneTitle: string;
+    paneDescription: string;
+    reloadBtn: string;
+    retryBtn: string;
+    lockBtn: string;
+  }
+> = {
+  en: {
+    rootTitle: "Critical interface fault",
+    rootDescription:
+      "PassVisor halted this window to protect your session after an unrecoverable display error. Your encrypted vault was not modified — reload to restore a clean state.",
+    paneTitle: "Item display halted",
+    paneDescription:
+      "This item could not be rendered safely due to a display fault. Your encrypted vault was not modified and other items remain unaffected.",
+    reloadBtn: "Reload PassVisor",
+    retryBtn: "Retry display",
+    lockBtn: "Lock Vault",
+  },
+  vi: {
+    rootTitle: "Lỗi nghiêm trọng giao diện",
+    rootDescription:
+      "PassVisor đã dừng cửa sổ này để bảo vệ phiên làm việc sau lỗi hiển thị không thể phục hồi. Kho mã hóa không bị ảnh hưởng — hãy tải lại để khôi phục trạng thái an toàn.",
+    paneTitle: "Tạm dừng hiển thị mục này",
+    paneDescription:
+      "Không thể hiển thị mục này an toàn do lỗi xử lý dữ liệu. Kho mã hóa không bị ảnh hưởng và các mục khác vẫn hoạt động bình thường.",
+    reloadBtn: "Tải lại PassVisor",
+    retryBtn: "Thử hiển thị lại",
+    lockBtn: "Khóa Kho",
+  },
+};
+
+function detectLocale(): BoundaryLocale {
+  if (typeof window === "undefined") return "en";
+  try {
+    const saved = window.localStorage.getItem("passvisor_lang");
+    if (saved === "vi" || saved === "en") return saved;
+  } catch {
+    // Ignore storage access errors
+  }
+  return typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("vi")
+    ? "vi"
+    : "en";
+}
+
+function extractSafeFaultDetail(error: unknown): string | null {
+  const code = getErrorCode(error);
+  if (code && /^[A-Z0-9_:-]{1,32}$/.test(code)) {
+    return code;
+  }
+  if (error instanceof Error && /^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(error.name)) {
+    return error.name;
+  }
+  return null;
 }
 
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false };
+    this.state = { hasError: false, faultDetail: null };
   }
 
-  static getDerivedStateFromError(): ErrorBoundaryState {
-    return { hasError: true };
+  static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
+    return { hasError: true, faultDetail: extractSafeFaultDetail(error) };
   }
 
   componentDidCatch(error: Error): void {
@@ -39,7 +103,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   componentDidUpdate(prevProps: ErrorBoundaryProps): void {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false });
+      this.setState({ hasError: false, faultDetail: null });
     }
   }
 
@@ -48,7 +112,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       window.location.reload();
       return;
     }
-    this.setState({ hasError: false });
+    this.setState({ hasError: false, faultDetail: null });
   };
 
   render(): React.ReactNode {
@@ -57,49 +121,93 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     }
 
     const isRoot = this.props.scope === "root";
-    const title = this.props.title ?? "Something went wrong";
+    const copy = COPY[detectLocale()];
+    const title = this.props.title ?? (isRoot ? copy.rootTitle : copy.paneTitle);
     const description =
-      this.props.description ??
-      (isRoot
-        ? "PassVisor encountered an unexpected display error. Reload to recover safely."
-        : "This view could not be displayed due to unexpected item data.");
-    const retryLabel = this.props.retryLabel ?? (isRoot ? "Reload" : "Try again");
-    const lockLabel = this.props.lockLabel ?? "Lock Vault";
+      this.props.description ?? (isRoot ? copy.rootDescription : copy.paneDescription);
+    const retryLabel = this.props.retryLabel ?? (isRoot ? copy.reloadBtn : copy.retryBtn);
+    const lockLabel = this.props.lockLabel ?? copy.lockBtn;
+    const baseCode = isRoot ? "ERR_WINDOW_RENDER" : "ERR_ITEM_RENDER";
+    const faultCode = this.state.faultDetail
+      ? `${baseCode} (${this.state.faultDetail})`
+      : baseCode;
 
     return (
       <div
         role="alert"
-        className={`flex-1 flex flex-col items-center justify-center p-6 text-center bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 ${
-          isRoot ? "h-full w-full min-h-screen" : "min-h-0"
+        aria-live="assertive"
+        className={`flex-1 flex flex-col items-center justify-center bg-zinc-50/60 dark:bg-zinc-950 text-zinc-950 dark:text-zinc-100 select-none ${
+          isRoot
+            ? "h-full w-full min-h-0 border-t-2 border-rose-600 dark:border-rose-500 px-6 py-10"
+            : "min-h-0 px-6 py-10"
         }`}
       >
-        <div className="max-w-sm w-full p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center">
-            <AlertTriangle size={20} aria-hidden="true" />
-          </div>
-          <div className="flex flex-col gap-1">
-            <h2 className="text-sm font-semibold text-zinc-950 dark:text-white">{title}</h2>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">{description}</p>
-          </div>
-          <div className="flex items-center justify-center gap-2 pt-1 w-full">
-            <button
-              type="button"
-              onClick={this.handleReset}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-950 transition-colors cursor-pointer"
-            >
-              <RotateCcw size={13} aria-hidden="true" />
-              <span>{retryLabel}</span>
-            </button>
-            {this.props.onLock && (
-              <button
+        <div className="w-full max-w-lg mx-auto flex flex-col items-center text-center">
+          <OctagonAlert
+            size={isRoot ? 40 : 36}
+            strokeWidth={1.65}
+            aria-hidden="true"
+            className="text-rose-600 dark:text-rose-500 mb-4 shrink-0"
+          />
+
+          <h2
+            className={`${
+              isRoot ? "text-xl" : "text-lg"
+            } font-bold tracking-[-0.02em] text-zinc-950 dark:text-white leading-snug text-balance`}
+          >
+            {title}
+          </h2>
+
+          <p className="mt-2.5 max-w-[46ch] text-[13px] text-zinc-600 dark:text-zinc-400 leading-relaxed text-pretty">
+            {description}
+          </p>
+
+          <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-2.5 w-full sm:w-auto">
+            {isRoot ? (
+              <Button
                 type="button"
-                onClick={this.props.onLock}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                variant="danger"
+                size="md"
+                onClick={this.handleReset}
+                icon={<RotateCcw size={14} />}
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
               >
-                <Lock size={13} aria-hidden="true" />
-                <span>{lockLabel}</span>
-              </button>
+                <span>{retryLabel}</span>
+              </Button>
+            ) : (
+              <>
+                {this.props.onLock && (
+                  <Button
+                    type="button"
+                    variant="danger"
+                    size="sm"
+                    onClick={this.props.onLock}
+                    icon={<Lock size={13} />}
+                    className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
+                  >
+                    <span>{lockLabel}</span>
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={this.handleReset}
+                  icon={<RotateCcw size={13} />}
+                  className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
+                >
+                  <span>{retryLabel}</span>
+                </Button>
+              </>
             )}
+          </div>
+
+          <div className="mt-7 inline-flex items-center justify-center gap-2 text-xs font-mono font-medium tabular-nums text-zinc-700 dark:text-zinc-300">
+            <span
+              aria-hidden="true"
+              className="w-1.5 h-1.5 rounded-full bg-rose-600 dark:bg-rose-500 shrink-0"
+            />
+            <span>{faultCode}</span>
           </div>
         </div>
       </div>
