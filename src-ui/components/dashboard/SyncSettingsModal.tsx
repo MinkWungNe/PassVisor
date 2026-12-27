@@ -5,15 +5,9 @@
 //              and WebDAV tucked inside Advanced options).
 // ============================================================================
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import {
-  AlertTriangle,
-  Check,
-  ChevronDown,
   ChevronRight,
-  Database,
-  FolderSync,
-  Globe,
   HardDrive,
   KeyRound,
   Trash2,
@@ -35,14 +29,14 @@ import { getErrorCode, getErrorMessage } from "../../utils/error";
 import { useFormError } from "../../hooks/useFormError";
 import { useI18n } from "../../i18n";
 import { Modal } from "../common/Modal";
-import { GoogleDriveIcon } from "../common/GoogleDriveIcon";
-import { OneDriveIcon } from "../common/OneDriveIcon";
 import { SpotlightBorder } from "../common/SpotlightBorder";
 import { Input } from "../common/Input";
 import { Button } from "../common/Button";
 import { FormErrorSlot } from "../common/FormErrorSlot";
+import { PasswordStrengthMeter } from "../common/PasswordStrengthMeter";
+import { SyncProviderChoice, SyncProviderFields } from "../common/SyncProviderFields";
 
-type ProviderChoice = "g_drive" | "local_folder" | "web_dav" | "s3_compatible" | "one_drive";
+type ProviderChoice = SyncProviderChoice;
 
 export interface SyncSettingsModalProps {
   isOpen: boolean;
@@ -78,6 +72,9 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
   initialView = "default",
 }) => {
   const { t } = useI18n();
+  const replaceFormId = useId();
+  const createFreshFormId = useId();
+  const connectFormId = useId();
   const [provider, setProvider] = useState<ProviderChoice>("g_drive");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [folderPath, setFolderPath] = useState("");
@@ -337,23 +334,125 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
         s3SecretKey.length > 0
       : true;
 
+  const modalTitle = isReplaceConfirm
+    ? t("sync.replaceTitle")
+    : isCreateFreshVault
+    ? t("sync.remoteEmptyCreateTitle")
+    : isRemoteEmptyChoice
+    ? t("sync.remoteEmptyTitle")
+    : t("sync.modalTitle");
+
+  const modalVariant = isCreateFreshVault
+    ? "danger"
+    : isReplaceConfirm || isRemoteEmptyChoice
+    ? "security"
+    : "default";
+
+  const modalFooter = isReplaceConfirm ? (
+    <div className="flex justify-between gap-2">
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        onClick={handleCancelReplace}
+        disabled={isBusy}
+      >
+        {t("common.back")}
+      </Button>
+      <Button
+        type="submit"
+        form={replaceFormId}
+        variant="danger"
+        size="sm"
+        isLoading={isBusy}
+        disabled={!replacePassword}
+        shake={isShaking}
+        icon={<KeyRound size={13} />}
+      >
+        <span>{t("sync.replaceSubmitBtn")}</span>
+      </Button>
+    </div>
+  ) : isCreateFreshVault ? (
+    <div className="flex justify-between gap-2">
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        onClick={() => {
+          setIsCreateFreshVault(false);
+          setNewVaultPassword("");
+          setConfirmNewVaultPassword("");
+          clearError();
+        }}
+        disabled={isBusy}
+      >
+        {t("common.back")}
+      </Button>
+      <Button
+        type="submit"
+        form={createFreshFormId}
+        variant="danger"
+        size="sm"
+        isLoading={isBusy}
+        disabled={!newVaultPassword || !confirmNewVaultPassword}
+        shake={isShaking}
+        icon={<Trash2 size={13} />}
+      >
+        <span>{t("sync.remoteEmptyCreateSubmitBtn")}</span>
+      </Button>
+    </div>
+  ) : isRemoteEmptyChoice ? (
+    <div className="flex justify-end">
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        onClick={handleCancelReplace}
+        disabled={isBusy}
+      >
+        {t("common.cancel")}
+      </Button>
+    </div>
+  ) : (
+    <div className="flex justify-end gap-2">
+      <Button type="button" variant="secondary" size="sm" onClick={handleModalClose} disabled={isBusy}>
+        {t("common.cancel")}
+      </Button>
+      <Button
+        type="submit"
+        form={connectFormId}
+        variant="primary"
+        size="sm"
+        isLoading={isBusy}
+        disabled={!canSubmit}
+        shake={isShaking}
+      >
+        {isBusy
+          ? t("sync.connecting")
+          : provider === "g_drive"
+          ? t("sync.gdriveSignInBtn")
+          : provider === "one_drive"
+          ? t("sync.onedriveSignInBtn")
+          : t("sync.connectAndSyncBtn")}
+      </Button>
+    </div>
+  );
+
   return (
-    <Modal isOpen={isOpen} onClose={handleModalClose} title={t("sync.modalTitle")} maxWidth="md">
+    <Modal
+      isOpen={isOpen}
+      onClose={handleModalClose}
+      title={modalTitle}
+      maxWidth="md"
+      variant={modalVariant}
+      dismissible={!isBusy}
+      footer={modalFooter}
+    >
       {isReplaceConfirm ? (
-        <form onSubmit={handleConfirmReplace} className="flex flex-col gap-4 text-left">
-          <div className="flex flex-col items-center text-center pt-1 pb-3.5 px-2 border-b border-zinc-200/80 dark:border-zinc-800/80">
-            <AlertTriangle
-              size={24}
-              strokeWidth={1.75}
-              className="text-amber-500 dark:text-amber-400 mb-2"
-            />
-            <h4 className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-white">
-              {t("sync.replaceTitle")}
-            </h4>
-            <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400 mt-1">
-              {t("sync.replaceWarning")}
-            </p>
-          </div>
+        <form id={replaceFormId} onSubmit={handleConfirmReplace} className="flex flex-col gap-3.5 text-left">
+          <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
+            {t("sync.replaceWarning")}
+          </p>
 
           <Input
             label={t("sync.replacePasswordLabel")}
@@ -370,45 +469,12 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
           />
 
           <FormErrorSlot error={error} />
-
-          <div className="flex justify-between gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={handleCancelReplace}
-              disabled={isBusy}
-            >
-              {t("common.back")}
-            </Button>
-            <Button
-              type="submit"
-              variant="danger"
-              size="sm"
-              isLoading={isBusy}
-              disabled={!replacePassword}
-              shake={isShaking}
-              icon={<KeyRound size={13} />}
-            >
-              <span>{t("sync.replaceSubmitBtn")}</span>
-            </Button>
-          </div>
         </form>
       ) : isCreateFreshVault ? (
-        <form onSubmit={handleCreateFreshVaultForPending} className="flex flex-col gap-4 text-left">
-          <div className="flex flex-col items-center text-center pt-1 pb-3.5 px-2 border-b border-zinc-200/80 dark:border-zinc-800/80">
-            <AlertTriangle
-              size={24}
-              strokeWidth={1.75}
-              className="text-rose-500 dark:text-rose-400 mb-2"
-            />
-            <h4 className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-white">
-              {t("sync.remoteEmptyCreateTitle")}
-            </h4>
-            <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400 mt-1">
-              {t("sync.remoteEmptyCreateWarn")}
-            </p>
-          </div>
+        <form id={createFreshFormId} onSubmit={handleCreateFreshVaultForPending} className="flex flex-col gap-3.5 text-left">
+          <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
+            {t("sync.remoteEmptyCreateWarn")}
+          </p>
 
           <Input
             label={t("sync.remoteEmptyNewPwdLabel")}
@@ -424,6 +490,8 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
             disabled={isBusy}
           />
 
+          <PasswordStrengthMeter password={newVaultPassword} className="-mt-1" />
+
           <Input
             label={t("sync.remoteEmptyConfirmPwdLabel")}
             isPassword
@@ -438,50 +506,12 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
           />
 
           <FormErrorSlot error={error} />
-
-          <div className="flex justify-between gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setIsCreateFreshVault(false);
-                setNewVaultPassword("");
-                setConfirmNewVaultPassword("");
-                clearError();
-              }}
-              disabled={isBusy}
-            >
-              {t("common.back")}
-            </Button>
-            <Button
-              type="submit"
-              variant="danger"
-              size="sm"
-              isLoading={isBusy}
-              disabled={!newVaultPassword || !confirmNewVaultPassword}
-              shake={isShaking}
-              icon={<Trash2 size={13} />}
-            >
-              <span>{t("sync.remoteEmptyCreateSubmitBtn")}</span>
-            </Button>
-          </div>
         </form>
       ) : isRemoteEmptyChoice ? (
-        <div className="flex flex-col gap-4 text-left">
-          <div className="flex flex-col items-center text-center pt-1 pb-3.5 px-2 border-b border-zinc-200/80 dark:border-zinc-800/80">
-            <AlertTriangle
-              size={24}
-              strokeWidth={1.75}
-              className="text-amber-500 dark:text-amber-400 mb-2"
-            />
-            <h4 className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-white">
-              {t("sync.remoteEmptyTitle")}
-            </h4>
-            <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400 mt-1">
-              {t("sync.remoteEmptyDesc")}
-            </p>
-          </div>
+        <div className="flex flex-col gap-3.5 text-left">
+          <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300 text-pretty">
+            {t("sync.remoteEmptyDesc")}
+          </p>
 
           <div className="flex flex-col gap-2.5 p-0.5">
             <button
@@ -517,7 +547,7 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
                 clearError();
                 setIsCreateFreshVault(true);
               }}
-              className="group spotlight-card relative w-full p-3.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800/70 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors flex items-center gap-3.5 text-left cursor-pointer disabled:opacity-50 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
+              className="group spotlight-card relative w-full p-3.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800/70 hover:border-rose-300/80 dark:hover:border-rose-500/35 transition-colors flex items-center gap-3.5 text-left cursor-pointer disabled:opacity-50 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
               style={{ "--glow-color": "rgb(244 63 94)" } as React.CSSProperties}
             >
               <SpotlightBorder radius={12} glowSize={160} />
@@ -542,311 +572,43 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
           </div>
 
           <FormErrorSlot error={error} />
-
-          <div className="flex justify-start">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={handleCancelReplace}
-              disabled={isBusy}
-            >
-              {t("common.cancel")}
-            </Button>
-          </div>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="flex flex-col gap-3.5 text-left">
-        {/* Primary Consumer Providers: Google Drive & OneDrive */}
-        <div className="flex flex-col gap-2 p-0.5">
-          <button
-            type="button"
-            onClick={() => {
-              setProvider("g_drive");
-              clearError();
-            }}
-            className={`spotlight-card relative w-full rounded-2xl border p-3.5 text-left transition-colors cursor-pointer ${
-              provider === "g_drive"
-                ? "border-zinc-900 dark:border-zinc-100 bg-zinc-50 dark:bg-zinc-950/70"
-                : "border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 hover:border-zinc-300 dark:hover:border-zinc-700"
-            }`}
-          >
-            <SpotlightBorder radius={16} glowSize={160} />
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-white dark:bg-zinc-800/90 border border-zinc-200/80 dark:border-zinc-700/60 flex items-center justify-center shrink-0">
-                  <GoogleDriveIcon size={18} />
-                </div>
-                <span className="text-sm font-semibold text-zinc-950 dark:text-white">
-                  {t("sync.providerGdrive")}
-                </span>
-              </div>
-              <span
-                className={`w-5 h-5 rounded-full flex items-center justify-center border transition-colors shrink-0 ${
-                  provider === "g_drive"
-                    ? "bg-zinc-900 border-zinc-900 text-white dark:bg-zinc-100 dark:border-zinc-100 dark:text-zinc-950"
-                    : "border-zinc-300 dark:border-zinc-700 text-transparent"
-                }`}
-              >
-                <Check size={12} strokeWidth={2.5} />
-              </span>
-            </div>
-          </button>
+        <form id={connectFormId} onSubmit={handleSubmit} className="flex flex-col gap-3.5 text-left">
+          <SyncProviderFields
+            provider={provider}
+            onProviderChange={setProvider}
+            showAdvanced={showAdvanced}
+            onToggleAdvanced={() => setShowAdvanced((v) => !v)}
+            isBusy={isBusy}
+            onClearError={clearError}
+            folderPath={folderPath}
+            onFolderPathChange={setFolderPath}
+            onBrowseFolder={() => void handleBrowseFolder()}
+            webdavUrl={webdavUrl}
+            onWebdavUrlChange={setWebdavUrl}
+            webdavUser={webdavUser}
+            onWebdavUserChange={setWebdavUser}
+            webdavPass={webdavPass}
+            onWebdavPassChange={setWebdavPass}
+            s3Endpoint={s3Endpoint}
+            onS3EndpointChange={setS3Endpoint}
+            s3Bucket={s3Bucket}
+            onS3BucketChange={setS3Bucket}
+            s3Region={s3Region}
+            onS3RegionChange={setS3Region}
+            s3Prefix={s3Prefix}
+            onS3PrefixChange={setS3Prefix}
+            s3AccessKey={s3AccessKey}
+            onS3AccessKeyChange={setS3AccessKey}
+            s3SecretKey={s3SecretKey}
+            onS3SecretKeyChange={setS3SecretKey}
+            s3PathStyle={s3PathStyle}
+            onS3PathStyleChange={setS3PathStyle}
+          />
 
-          <button
-            type="button"
-            onClick={() => {
-              setProvider("one_drive");
-              clearError();
-            }}
-            className={`spotlight-card relative w-full rounded-2xl border p-3.5 text-left transition-colors cursor-pointer ${
-              provider === "one_drive"
-                ? "border-zinc-900 dark:border-zinc-100 bg-zinc-50 dark:bg-zinc-950/70"
-                : "border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 hover:border-zinc-300 dark:hover:border-zinc-700"
-            }`}
-          >
-            <SpotlightBorder radius={16} glowSize={160} />
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-white dark:bg-zinc-800/90 border border-zinc-200/80 dark:border-zinc-700/60 flex items-center justify-center shrink-0">
-                  <OneDriveIcon size={18} />
-                </div>
-                <span className="text-sm font-semibold text-zinc-950 dark:text-white">
-                  OneDrive
-                </span>
-              </div>
-              <span
-                className={`w-5 h-5 rounded-full flex items-center justify-center border transition-colors shrink-0 ${
-                  provider === "one_drive"
-                    ? "bg-zinc-900 border-zinc-900 text-white dark:bg-zinc-100 dark:border-zinc-100 dark:text-zinc-950"
-                    : "border-zinc-300 dark:border-zinc-700 text-transparent"
-                }`}
-              >
-                <Check size={12} strokeWidth={2.5} />
-              </span>
-            </div>
-          </button>
-        </div>
-
-        {/* Collapsible Advanced Options (Self-hosted / Technical) — flat, zero nested cards */}
-        <div className="flex flex-col gap-3 border-t border-zinc-200/80 dark:border-zinc-800/80 pt-3">
-          <button
-            type="button"
-            aria-expanded={showAdvanced}
-            onClick={() => setShowAdvanced((v) => !v)}
-            className="flex items-center justify-between w-full px-0.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors cursor-pointer"
-          >
-            <span>{t("sync.advancedOptions")}</span>
-            <ChevronDown
-              size={14}
-              className={`transition-transform duration-200 ${showAdvanced ? "rotate-180" : ""}`}
-            />
-          </button>
-
-          {showAdvanced && (
-            <div className="flex flex-col gap-3">
-              <div className="grid grid-cols-3 gap-2 p-0.5">
-                {(
-                  [
-                    { id: "local_folder" as ProviderChoice, label: t("sync.providerLocal"), icon: FolderSync },
-                    { id: "web_dav" as ProviderChoice, label: "WebDAV", icon: Globe },
-                    { id: "s3_compatible" as ProviderChoice, label: "S3 / R2", icon: Database },
-                  ]
-                ).map((opt) => {
-                  const Icon = opt.icon;
-                  const active = provider === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        setProvider(opt.id);
-                        clearError();
-                      }}
-                      className={`spotlight-card relative flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-                        active
-                          ? "bg-zinc-100 dark:bg-zinc-800 border-zinc-900 dark:border-zinc-100 text-zinc-950 dark:text-white"
-                          : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:border-zinc-300 dark:hover:border-zinc-700"
-                      }`}
-                    >
-                      <SpotlightBorder radius={12} glowSize={110} />
-                      <Icon size={13} className="shrink-0" />
-                      <span className="truncate">{opt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {provider === "local_folder" && (
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-end gap-2">
-                    <div className="flex-1 min-w-0">
-                      <Input
-                        label={t("sync.folderLabel")}
-                        value={folderPath}
-                        onChange={(e) => {
-                          setFolderPath(e.target.value);
-                          if (error) clearError();
-                        }}
-                        placeholder={t("sync.folderPlaceholder")}
-                        disabled={isBusy}
-                      />
-                    </div>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="md"
-                      onClick={() => void handleBrowseFolder()}
-                      disabled={isBusy}
-                    >
-                      {t("sync.pickFolderBtn")}
-                    </Button>
-                  </div>
-                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    {t("sync.folderHint")}
-                  </p>
-                </div>
-              )}
-
-              {provider === "web_dav" && (
-                <div className="flex flex-col gap-3">
-                  <Input
-                    label={t("sync.webdavUrlLabel")}
-                    value={webdavUrl}
-                    onChange={(e) => {
-                      setWebdavUrl(e.target.value);
-                      if (error) clearError();
-                    }}
-                    placeholder={t("sync.webdavUrlPlaceholder")}
-                    disabled={isBusy}
-                  />
-                  <Input
-                    label={t("sync.webdavUserLabel")}
-                    value={webdavUser}
-                    onChange={(e) => {
-                      setWebdavUser(e.target.value);
-                      if (error) clearError();
-                    }}
-                    placeholder={t("sync.webdavUserPlaceholder")}
-                    disabled={isBusy}
-                  />
-                  <Input
-                    label={t("sync.webdavPassLabel")}
-                    isPassword
-                    value={webdavPass}
-                    onChange={(e) => {
-                      setWebdavPass(e.target.value);
-                      if (error) clearError();
-                    }}
-                    placeholder={t("sync.webdavPassPlaceholder")}
-                    disabled={isBusy}
-                  />
-                </div>
-              )}
-
-              {provider === "s3_compatible" && (
-                <div className="flex flex-col gap-2.5">
-                  <Input
-                    label={t("sync.s3EndpointLabel")}
-                    value={s3Endpoint}
-                    onChange={(e) => {
-                      setS3Endpoint(e.target.value);
-                      if (error) clearError();
-                    }}
-                    placeholder={t("sync.s3EndpointPlaceholder")}
-                    disabled={isBusy}
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <Input
-                      label={t("sync.s3BucketLabel")}
-                      value={s3Bucket}
-                      onChange={(e) => {
-                        setS3Bucket(e.target.value);
-                        if (error) clearError();
-                      }}
-                      placeholder={t("sync.s3BucketPlaceholder")}
-                      disabled={isBusy}
-                    />
-                    <Input
-                      label={t("sync.s3RegionLabel")}
-                      value={s3Region}
-                      onChange={(e) => {
-                        setS3Region(e.target.value);
-                        if (error) clearError();
-                      }}
-                      placeholder={t("sync.s3RegionPlaceholder")}
-                      disabled={isBusy}
-                    />
-                  </div>
-                  <Input
-                    label={t("sync.s3PrefixLabel")}
-                    value={s3Prefix}
-                    onChange={(e) => setS3Prefix(e.target.value)}
-                    placeholder={t("sync.s3PrefixPlaceholder")}
-                    disabled={isBusy}
-                  />
-                  <Input
-                    label={t("sync.s3AccessKeyLabel")}
-                    value={s3AccessKey}
-                    onChange={(e) => {
-                      setS3AccessKey(e.target.value);
-                      if (error) clearError();
-                    }}
-                    placeholder={t("sync.s3AccessKeyPlaceholder")}
-                    disabled={isBusy}
-                  />
-                  <Input
-                    label={t("sync.s3SecretKeyLabel")}
-                    isPassword
-                    value={s3SecretKey}
-                    onChange={(e) => {
-                      setS3SecretKey(e.target.value);
-                      if (error) clearError();
-                    }}
-                    placeholder={t("sync.s3SecretKeyPlaceholder")}
-                    disabled={isBusy}
-                  />
-                  <label className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={s3PathStyle}
-                      onChange={(e) => setS3PathStyle(e.target.checked)}
-                      disabled={isBusy}
-                      className="rounded border-zinc-300 dark:border-zinc-700"
-                    />
-                    <span>{t("sync.s3PathStyleLabel")}</span>
-                  </label>
-                </div>
-              )}
-
-            </div>
-          )}
-        </div>
-
-        <FormErrorSlot error={error} />
-
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" size="sm" onClick={handleModalClose} disabled={isBusy}>
-            {t("common.cancel")}
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            size="sm"
-            isLoading={isBusy}
-            disabled={!canSubmit}
-            shake={isShaking}
-          >
-            {isBusy
-              ? t("sync.connecting")
-              : provider === "g_drive"
-              ? t("sync.gdriveSignInBtn")
-              : provider === "one_drive"
-              ? t("sync.onedriveSignInBtn")
-              : t("sync.connectAndSyncBtn")}
-          </Button>
-        </div>
-      </form>
+          <FormErrorSlot error={error} />
+        </form>
       )}
     </Modal>
   );

@@ -284,7 +284,7 @@ export const TrayMenuPopup: React.FC = () => {
             type="button"
             onClick={() => void handleQuit()}
             style={{ "--glow-color": "rgba(244, 63, 94, 0.75)" } as React.CSSProperties}
-            className="spotlight-card relative w-full flex items-center gap-2 px-2 py-1.5 rounded-lg border border-transparent text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 dark:hover:bg-rose-500/15 transition-colors cursor-pointer text-left"
+            className="spotlight-card relative w-full flex items-center gap-2 px-2 py-1.5 rounded-lg border border-transparent hover:border-rose-400/30 dark:hover:border-rose-500/30 text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 dark:hover:bg-rose-500/15 transition-colors cursor-pointer text-left"
           >
             <SpotlightBorder radius={8} glowSize={90} />
             <Power size={13} className="shrink-0" />

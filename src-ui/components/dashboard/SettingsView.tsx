@@ -4,7 +4,7 @@
 //              and a clean 2-level Master->Detail navigation menu on Mobile.
 // ============================================================================
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import {
   Moon,
   Sun,
@@ -20,12 +20,12 @@ import {
   RefreshCw,
   Unplug,
   ChevronRight,
+  Check,
   Copy,
   Download,
   Globe,
   Monitor,
   Shield,
-  AlertTriangle,
   Trash2,
 } from "lucide-react";
 import { ThemeMode } from "../../hooks/useTheme";
@@ -67,6 +67,7 @@ import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { Button } from "../common/Button";
 import { Input } from "../common/Input";
 import { Modal } from "../common/Modal";
+import { FormErrorSlot } from "../common/FormErrorSlot";
 import { getErrorMessage } from "../../utils/error";
 import { saveTextFile } from "../../services/fileTransfer";
 import { ChangePasswordModal } from "./ChangePasswordModal";
@@ -164,6 +165,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [isRecoveryBusy, setIsRecoveryBusy] = useState(false);
   const [generatedKey, setGeneratedKey] = useState<string | null>(null);
   const [recoveryAckChecked, setRecoveryAckChecked] = useState(false);
+  const [hasCopiedRecovery, setHasCopiedRecovery] = useState(false);
+  const [hasDownloadedRecovery, setHasDownloadedRecovery] = useState(false);
   const [minimizeToTray, setMinimizeToTrayState] = useState(false);
   const [isTrayBusy, setIsTrayBusy] = useState(false);
   const [extStatus, setExtStatus] = useState<BrowserExtensionStatus | null>(null);
@@ -174,7 +177,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [isHwKeyModalOpen, setIsHwKeyModalOpen] = useState(false);
   const [hwKeyLabel, setHwKeyLabel] = useState("");
   const [hwKeyMasterPwd, setHwKeyMasterPwd] = useState("");
+  const [hwKeyError, setHwKeyError] = useState<string | null>(null);
   const [isHwKeyBusy, setIsHwKeyBusy] = useState(false);
+  const hwKeyFormId = useId();
+  const recoveryWarnId = useId();
+  const disconnectDescId = useId();
+  const disconnectCancelRef = useRef<HTMLButtonElement | null>(null);
   const [internalMobileSection, setInternalMobileSection] =
     useState<MobileSettingsSection | null>(null);
 
@@ -401,6 +409,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const res = await generateRecoveryKey();
       setGeneratedKey(res.recovery_key);
       setRecoveryAckChecked(false);
+      setHasCopiedRecovery(false);
+      setHasDownloadedRecovery(false);
       setRecoveryStatus({ enabled: true, hint: res.hint, created_at: res.created_at });
     } catch {
       onNotify?.(t("recovery.errGenerate"), "error");
@@ -426,10 +436,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!generatedKey) return;
     if (onCopy) {
       await onCopy(generatedKey, "recovery-key", true);
+      setHasCopiedRecovery(true);
       return;
     }
     try {
       await navigator.clipboard.writeText(generatedKey);
+      setHasCopiedRecovery(true);
       onNotify?.(t("recovery.copiedToast"), "info");
     } catch {
       onNotify?.(t("recovery.errGenerate"), "error");
@@ -450,6 +462,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     ].join("\n");
     try {
       await saveTextFile("passvisor-recovery-key.txt", text);
+      setHasDownloadedRecovery(true);
     } catch {
       onNotify?.(t("recovery.errGenerate"), "error");
     }
@@ -1524,47 +1537,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           if (!isHwKeyBusy) {
             setIsHwKeyModalOpen(false);
             setHwKeyMasterPwd("");
+            setHwKeyError(null);
           }
         }}
         title={t("hwkey.modalTitle")}
         maxWidth="sm"
-      >
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!hwKeyLabel.trim() || !hwKeyMasterPwd) return;
-            setIsHwKeyBusy(true);
-            const pwd = hwKeyMasterPwd;
-            setHwKeyMasterPwd("");
-            try {
-              const created = await registerHardwareKey(pwd, hwKeyLabel.trim());
-              setHwKeys((prev) => [...prev, created]);
-              setIsHwKeyModalOpen(false);
-              onNotify?.(t("hwkey.registeredToast"), "info");
-            } catch (err) {
-              onNotify?.(getErrorMessage(err, t("lock.hardwareKeyFailed")), "error");
-            } finally {
-              setIsHwKeyBusy(false);
-            }
-          }}
-          className="flex flex-col gap-3.5 text-left"
-        >
-          <Input
-            label={t("hwkey.labelInput")}
-            value={hwKeyLabel}
-            onChange={(e) => setHwKeyLabel(e.target.value)}
-            placeholder={t("hwkey.labelPlaceholder")}
-            disabled={isHwKeyBusy}
-            autoFocus
-          />
-          <Input
-            label={t("hwkey.passwordLabel")}
-            isPassword
-            value={hwKeyMasterPwd}
-            onChange={(e) => setHwKeyMasterPwd(e.target.value)}
-            placeholder="••••••••••••"
-            disabled={isHwKeyBusy}
-          />
+        variant="security"
+        dismissible={!isHwKeyBusy}
+        footer={
           <div className="flex justify-end gap-2">
             <Button
               type="button"
@@ -1574,12 +1554,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onClick={() => {
                 setIsHwKeyModalOpen(false);
                 setHwKeyMasterPwd("");
+                setHwKeyError(null);
               }}
             >
               {t("common.cancel")}
             </Button>
             <Button
               type="submit"
+              form={hwKeyFormId}
               variant="primary"
               size="sm"
               isLoading={isHwKeyBusy}
@@ -1589,6 +1571,56 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span>{t("hwkey.submitBtn")}</span>
             </Button>
           </div>
+        }
+      >
+        <form
+          id={hwKeyFormId}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!hwKeyLabel.trim() || !hwKeyMasterPwd) return;
+            setHwKeyError(null);
+            setIsHwKeyBusy(true);
+            const pwd = hwKeyMasterPwd;
+            setHwKeyMasterPwd("");
+            try {
+              const created = await registerHardwareKey(pwd, hwKeyLabel.trim());
+              setHwKeys((prev) => [...prev, created]);
+              setIsHwKeyModalOpen(false);
+              setHwKeyError(null);
+              onNotify?.(t("hwkey.registeredToast"), "info");
+            } catch (err) {
+              const msg = getErrorMessage(err, t("lock.hardwareKeyFailed"));
+              setHwKeyError(msg);
+              onNotify?.(msg, "error");
+            } finally {
+              setIsHwKeyBusy(false);
+            }
+          }}
+          className="flex flex-col gap-3.5 text-left"
+        >
+          <Input
+            label={t("hwkey.labelInput")}
+            value={hwKeyLabel}
+            onChange={(e) => {
+              setHwKeyLabel(e.target.value);
+              if (hwKeyError) setHwKeyError(null);
+            }}
+            placeholder={t("hwkey.labelPlaceholder")}
+            disabled={isHwKeyBusy}
+            autoFocus
+          />
+          <Input
+            label={t("hwkey.passwordLabel")}
+            isPassword
+            value={hwKeyMasterPwd}
+            onChange={(e) => {
+              setHwKeyMasterPwd(e.target.value);
+              if (hwKeyError) setHwKeyError(null);
+            }}
+            placeholder="••••••••••••"
+            disabled={isHwKeyBusy}
+          />
+          <FormErrorSlot error={hwKeyError} />
         </form>
       </Modal>
 
@@ -1598,57 +1630,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           if (recoveryAckChecked) {
             setGeneratedKey(null);
             setRecoveryAckChecked(false);
+            setHasCopiedRecovery(false);
+            setHasDownloadedRecovery(false);
           }
         }}
         title={t("recovery.modalTitle")}
         maxWidth="md"
-      >
-        <div className="flex flex-col gap-3 text-left">
-          <div className="flex flex-col items-center gap-2 text-center py-1">
-            <AlertTriangle
-              size={28}
-              className="text-rose-600 dark:text-rose-400 shrink-0"
-              aria-hidden="true"
-            />
-            <p className="text-xs font-semibold text-rose-600 dark:text-rose-400 leading-relaxed max-w-sm">
-              {t("recovery.modalWarn")}
-            </p>
-          </div>
-          <div className="p-3 rounded-xl bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono text-xs break-all select-all text-zinc-900 dark:text-zinc-100 leading-relaxed">
-            {generatedKey}
-          </div>
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              icon={<Copy size={14} />}
-              onClick={() => void handleCopyRecoveryKey()}
-              className="flex-1"
-            >
-              {t("recovery.copyBtn")}
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              icon={<Download size={14} />}
-              onClick={() => void handleDownloadRecoveryKey()}
-              className="flex-1"
-            >
-              {t("recovery.downloadBtn")}
-            </Button>
-          </div>
-          <label className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer pt-1">
-            <input
-              type="checkbox"
-              checked={recoveryAckChecked}
-              onChange={(e) => setRecoveryAckChecked(e.target.checked)}
-              className="rounded border-zinc-300 dark:border-zinc-700"
-            />
-            <span>{t("recovery.savedCheck")}</span>
-          </label>
-          <div className="flex justify-end pt-1">
+        variant="security"
+        dismissible={recoveryAckChecked}
+        ariaDescribedBy={recoveryWarnId}
+        footer={
+          <div className="flex justify-end">
             <Button
               type="button"
               variant="primary"
@@ -1657,11 +1649,56 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onClick={() => {
                 setGeneratedKey(null);
                 setRecoveryAckChecked(false);
+                setHasCopiedRecovery(false);
+                setHasDownloadedRecovery(false);
               }}
             >
               {t("recovery.doneBtn")}
             </Button>
           </div>
+        }
+      >
+        <div className="flex flex-col gap-3 text-left">
+          <p
+            id={recoveryWarnId}
+            className="text-xs font-medium text-rose-600 dark:text-rose-400 leading-relaxed"
+          >
+            {t("recovery.modalWarn")}
+          </p>
+          <div className="p-3 rounded-xl bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono text-xs break-all select-all text-zinc-900 dark:text-zinc-100 leading-relaxed">
+            {generatedKey}
+          </div>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              icon={hasCopiedRecovery ? <Check size={14} className="text-emerald-600 dark:text-emerald-400" /> : <Copy size={14} />}
+              onClick={() => void handleCopyRecoveryKey()}
+              className="flex-1 min-h-[44px] sm:min-h-0"
+            >
+              {hasCopiedRecovery ? t("recovery.copiedBtn") : t("recovery.copyBtn")}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              icon={hasDownloadedRecovery ? <Check size={14} className="text-emerald-600 dark:text-emerald-400" /> : <Download size={14} />}
+              onClick={() => void handleDownloadRecoveryKey()}
+              className="flex-1 min-h-[44px] sm:min-h-0"
+            >
+              {hasDownloadedRecovery ? t("recovery.downloadedBtn") : t("recovery.downloadBtn")}
+            </Button>
+          </div>
+          <label className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              checked={recoveryAckChecked}
+              onChange={(e) => setRecoveryAckChecked(e.target.checked)}
+              className="w-4 h-4 rounded border-zinc-300 dark:border-zinc-700"
+            />
+            <span>{t("recovery.savedCheck")}</span>
+          </label>
         </div>
       </Modal>
 
@@ -1701,16 +1738,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       <Modal
         isOpen={isDisconnectConfirmOpen}
-        onClose={() => setIsDisconnectConfirmOpen(false)}
+        onClose={() => {
+          if (!isSyncActionBusy) setIsDisconnectConfirmOpen(false);
+        }}
         title={t("sync.disconnectTitle")}
         maxWidth="sm"
-      >
-        <div className="flex flex-col gap-4 text-left">
-          <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
-            {t("sync.disconnectConfirm")}
-          </p>
-          <div className="flex justify-end gap-2 pt-1">
+        variant="danger"
+        dismissible={!isSyncActionBusy}
+        ariaDescribedBy={disconnectDescId}
+        initialFocusRef={disconnectCancelRef}
+        footer={
+          <div className="flex justify-end gap-2">
             <Button
+              ref={disconnectCancelRef}
               type="button"
               variant="secondary"
               size="sm"
@@ -1729,7 +1769,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {t("sync.disconnectBtn")}
             </Button>
           </div>
-        </div>
+        }
+      >
+        <p id={disconnectDescId} className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+          {t("sync.disconnectConfirm")}
+        </p>
       </Modal>
 
       <BackupImportModal

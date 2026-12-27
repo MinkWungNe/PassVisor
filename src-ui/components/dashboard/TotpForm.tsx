@@ -28,6 +28,9 @@ export interface TotpFormProps {
   onNotify: (message: string, type?: "info" | "error") => void;
   onCancel: () => void;
   isMobilePage?: boolean;
+  formId?: string;
+  hideFooterActions?: boolean;
+  onBusyChange?: (busy: boolean) => void;
 }
 
 // ----------------------------------------------------------------------------
@@ -58,6 +61,9 @@ export const TotpForm: React.FC<TotpFormProps> = ({
   onNotify,
   onCancel,
   isMobilePage = false,
+  formId,
+  hideFooterActions = false,
+  onBusyChange,
 }) => {
   const { t } = useI18n();
   const [serviceName, setServiceName] = useState("");
@@ -289,8 +295,13 @@ export const TotpForm: React.FC<TotpFormProps> = ({
     }
   };
 
+  useEffect(() => {
+    onBusyChange?.(isBusy);
+  }, [isBusy, onBusyChange]);
+
   return (
     <form
+      id={formId}
       onSubmit={handleSubmit}
       className={`flex flex-col gap-4 text-left w-full max-w-full ${
         isMobilePage ? "p-4 pb-20" : ""
@@ -495,21 +506,23 @@ export const TotpForm: React.FC<TotpFormProps> = ({
 
       <FormErrorSlot error={error} />
 
-      <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-        <Button type="button" variant="secondary" size="sm" onClick={handleClose} disabled={isBusy}>
-          {t("common.cancel")}
-        </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          size="sm"
-          isLoading={isBusy}
-          shake={isShaking}
-          icon={<KeyRound size={14} />}
-        >
-          <span>{t("auth2fa.saveBtn")}</span>
-        </Button>
-      </div>
+      {!hideFooterActions && (
+        <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+          <Button type="button" variant="secondary" size="sm" onClick={handleClose} disabled={isBusy}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            isLoading={isBusy}
+            shake={isShaking}
+            icon={<KeyRound size={14} />}
+          >
+            <span>{t("auth2fa.saveBtn")}</span>
+          </Button>
+        </div>
+      )}
 
       <QrScannerModal
         isOpen={isQrOpen}

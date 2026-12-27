@@ -5,6 +5,7 @@
 // ============================================================================
 
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Plus, X } from "lucide-react";
 import { CustomCategory } from "../../types";
 import { getLabelStyle, LABEL_COLOR_TOKENS, useLabelStylesVersion } from "../../services/labelStyles";
@@ -41,8 +42,10 @@ export const LabelBar: React.FC<LabelBarProps> = ({
   const { t } = useI18n();
   useLabelStylesVersion();
   const [isOverflowOpen, setIsOverflowOpen] = useState(false);
+  const [overflowPos, setOverflowPos] = useState<{ top: number; right: number } | null>(null);
   const [isPickerOpen, setIsPickerOpen] = useState(false);
-  const overflowRef = useRef<HTMLDivElement>(null);
+  const overflowBtnRef = useRef<HTMLButtonElement>(null);
+  const overflowPopoverRef = useRef<HTMLDivElement>(null);
 
   const visibleLabels = selectedLabels.slice(0, MAX_INLINE_LABELS);
   const hiddenLabels = selectedLabels.slice(MAX_INLINE_LABELS);
@@ -54,14 +57,20 @@ export const LabelBar: React.FC<LabelBarProps> = ({
   useEffect(() => {
     if (!isOverflowOpen) return;
     const handleOutside = (e: MouseEvent) => {
-      if (overflowRef.current && !overflowRef.current.contains(e.target as Node)) {
-        setIsOverflowOpen(false);
+      const target = e.target as Node;
+      if (
+        overflowBtnRef.current?.contains(target) ||
+        overflowPopoverRef.current?.contains(target)
+      ) {
+        return;
       }
+      setIsOverflowOpen(false);
     };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
         setIsOverflowOpen(false);
+        overflowBtnRef.current?.focus();
       }
     };
     document.addEventListener("mousedown", handleOutside);
@@ -71,6 +80,21 @@ export const LabelBar: React.FC<LabelBarProps> = ({
       document.removeEventListener("keydown", handleKey, true);
     };
   }, [isOverflowOpen]);
+
+  const toggleOverflow = () => {
+    if (isOverflowOpen) {
+      setIsOverflowOpen(false);
+      return;
+    }
+    const rect = overflowBtnRef.current?.getBoundingClientRect();
+    if (rect) {
+      setOverflowPos({
+        top: rect.bottom + 6,
+        right: Math.max(8, window.innerWidth - rect.right),
+      });
+    }
+    setIsOverflowOpen(true);
+  };
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -111,48 +135,54 @@ export const LabelBar: React.FC<LabelBarProps> = ({
           )}
         </div>
 
-        {/* Overflow +N pill with anchored popover */}
+        {/* Overflow +N pill with portaled popover */}
         {hiddenLabels.length > 0 && (
-          <div ref={overflowRef} className="relative shrink-0 flex items-center">
+          <div className="relative shrink-0 flex items-center">
             <button
+              ref={overflowBtnRef}
               type="button"
               aria-expanded={isOverflowOpen}
               aria-label={t("labels.moreCount", { count: hiddenLabels.length })}
-              onClick={() => setIsOverflowOpen((v) => !v)}
+              onClick={toggleOverflow}
               className="inline-flex items-center justify-center h-6 px-2 rounded-lg text-xs font-semibold font-mono leading-none bg-zinc-200/80 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-300/80 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
             >
               +{hiddenLabels.length}
             </button>
 
-            {isOverflowOpen && (
-              <div
-                role="dialog"
-                aria-label={t("labels.heading")}
-                className="absolute right-0 top-full mt-1.5 z-40 w-max max-w-[260px] p-2 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-lg flex flex-wrap gap-1.5"
-              >
-                {hiddenLabels.map((name) => {
-                  const st = getLabelStyle(name);
-                  const tokens = LABEL_COLOR_TOKENS[st.color];
-                  return (
-                    <span
-                      key={name}
-                      className={`inline-flex items-center gap-1 h-6 pl-2 pr-1 rounded-lg border text-xs font-medium leading-none max-w-[230px] ${tokens.chip}`}
-                    >
-                      <LabelIcon labelName={name} size={11} />
-                      <span className="truncate">{name}</span>
-                      <button
-                        type="button"
-                        onClick={() => onToggleLabel(name)}
-                        aria-label={`Remove ${name}`}
-                        className="p-0.5 rounded hover:opacity-70 cursor-pointer shrink-0"
+            {isOverflowOpen &&
+              overflowPos &&
+              createPortal(
+                <div
+                  ref={overflowPopoverRef}
+                  role="region"
+                  aria-label={t("labels.heading")}
+                  style={{ top: overflowPos.top, right: overflowPos.right }}
+                  className="fixed z-[85] w-max max-w-[260px] p-2 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-lg flex flex-wrap gap-1.5"
+                >
+                  {hiddenLabels.map((name) => {
+                    const st = getLabelStyle(name);
+                    const tokens = LABEL_COLOR_TOKENS[st.color];
+                    return (
+                      <span
+                        key={name}
+                        className={`inline-flex items-center gap-1 h-6 pl-2 pr-1 rounded-lg border text-xs font-medium leading-none max-w-[230px] ${tokens.chip}`}
                       >
-                        <X size={10} />
-                      </button>
-                    </span>
-                  );
-                })}
-              </div>
-            )}
+                        <LabelIcon labelName={name} size={11} />
+                        <span className="truncate">{name}</span>
+                        <button
+                          type="button"
+                          onClick={() => onToggleLabel(name)}
+                          aria-label={`Remove ${name}`}
+                          className="p-0.5 rounded hover:opacity-70 cursor-pointer shrink-0"
+                        >
+                          <X size={10} />
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>,
+                document.body
+              )}
           </div>
         )}
 

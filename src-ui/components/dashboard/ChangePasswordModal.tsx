@@ -4,16 +4,16 @@
 //              with Zero-Retention input clearing and password strength meter.
 // ============================================================================
 
-import React, { useEffect, useState } from "react";
-import { KeyRound } from "lucide-react";
+import React, { useEffect, useId, useState } from "react";
+import { Info, KeyRound } from "lucide-react";
 import { changeMasterPassword } from "../../services/tauriApi";
-import { calculatePasswordStrength } from "../../services/passwordGen";
 import { useFormError } from "../../hooks/useFormError";
 import { useI18n } from "../../i18n";
 import { Modal } from "../common/Modal";
 import { Input } from "../common/Input";
 import { Button } from "../common/Button";
 import { FormErrorSlot } from "../common/FormErrorSlot";
+import { PasswordStrengthMeter } from "../common/PasswordStrengthMeter";
 
 export interface ChangePasswordModalProps {
   isOpen: boolean;
@@ -56,13 +56,12 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   onSuccess,
 }) => {
   const { t } = useI18n();
+  const formId = useId();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const { error, isShaking, triggerError, clearError } = useFormError();
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const strength = calculatePasswordStrength(newPassword);
 
   const clearSecrets = () => {
     setCurrentPassword("");
@@ -131,31 +130,40 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
     }
   };
 
-  const localizedStrengthLabel = () => {
-    switch (strength.label) {
-      case "Very Weak":
-        return t("strength.veryWeak");
-      case "Weak":
-        return t("strength.weak");
-      case "Fair":
-        return t("strength.fair");
-      case "Strong":
-        return t("strength.strong");
-      case "Very Strong":
-        return t("strength.veryStrong");
-      default:
-        return t("strength.empty");
-    }
-  };
-
   return (
     <Modal
       isOpen={isOpen}
       onClose={handleClose}
       title={t("settings.changePwdModalTitle")}
       maxWidth="sm"
+      variant="security"
+      dismissible={!isSubmitting}
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={handleClose}
+            disabled={isSubmitting}
+          >
+            {t("common.cancel")}
+          </Button>
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            size="sm"
+            isLoading={isSubmitting}
+            shake={isShaking}
+            icon={<KeyRound size={13} />}
+          >
+            <span>{t("settings.changePwdSubmit")}</span>
+          </Button>
+        </div>
+      }
     >
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4 text-left">
+      <form id={formId} onSubmit={handleSubmit} className="flex flex-col gap-4 text-left">
         <Input
           label={t("settings.changePwdCurrentLabel")}
           isPassword
@@ -183,28 +191,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
           disabled={isSubmitting}
         />
 
-        {newPassword.length > 0 && (
-          <div className="flex flex-col gap-1.5 -mt-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-zinc-500 dark:text-zinc-400">
-                {t("strength.label", { label: localizedStrengthLabel() })}
-              </span>
-              <span className="text-zinc-500 dark:text-zinc-400 font-mono">
-                {t("strength.entropyBits", { entropy: strength.entropy })}
-              </span>
-            </div>
-            <div className="h-1.5 w-full bg-zinc-200 dark:bg-zinc-800 rounded-full overflow-hidden flex gap-1 p-0.5">
-              {[1, 2, 3, 4].map((level) => (
-                <div
-                  key={level}
-                  className={`h-full flex-1 rounded-full transition-all duration-300 ${
-                    strength.score >= level ? strength.colorClass : "bg-transparent"
-                  }`}
-                />
-              ))}
-            </div>
-          </div>
-        )}
+        <PasswordStrengthMeter password={newPassword} className="-mt-1" />
 
         <Input
           label={t("settings.changePwdConfirmLabel")}
@@ -219,30 +206,16 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
           disabled={isSubmitting}
         />
 
+        <div className="flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-400 leading-relaxed">
+          <Info size={15} aria-hidden="true" className="shrink-0" />
+          <p className="text-pretty">
+            <strong className="font-bold">{t("backup.warningPrefix")}</strong>{" "}
+            <span>{t("settings.changePwdBioNotice")}</span>
+          </p>
+        </div>
+
         {/* Reserved Error Slot preventing modal height jump */}
         <FormErrorSlot error={error} />
-
-        <div className="flex justify-end gap-2 pt-1">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={handleClose}
-            disabled={isSubmitting}
-          >
-            {t("common.cancel")}
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            size="sm"
-            isLoading={isSubmitting}
-            shake={isShaking}
-            icon={<KeyRound size={13} />}
-          >
-            <span>{t("settings.changePwdSubmit")}</span>
-          </Button>
-        </div>
       </form>
     </Modal>
   );

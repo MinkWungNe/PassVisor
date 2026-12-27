@@ -154,7 +154,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
           />
 
           {/* Reserved Error Slot - Keeps Height Completely Stable */}
-          <FormErrorSlot error={error} align="center" className="-my-1" />
+          <FormErrorSlot error={error} align="center" reserveSpace className="-my-1" />
 
           <Button
             type="submit"

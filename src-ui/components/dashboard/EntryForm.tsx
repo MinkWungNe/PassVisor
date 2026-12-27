@@ -5,8 +5,8 @@
 //              Designed for both desktop modal embedding and full mobile screen views.
 // ============================================================================
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Plus, Trash2, Sparkles, Check, X, ChevronUp, ChevronDown, GripVertical, QrCode, Smartphone, ArrowLeft } from "lucide-react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Plus, Trash2, Sparkles, Check, X, ChevronUp, ChevronDown, GripVertical, QrCode, Smartphone, ArrowLeftRight } from "lucide-react";
 import {
   BuiltinTemplate,
   CustomCategory,
@@ -24,6 +24,7 @@ import { Button } from "../common/Button";
 import { FormErrorSlot } from "../common/FormErrorSlot";
 import { Tooltip } from "../common/Tooltip";
 import { Select } from "../common/Select";
+import { SpotlightBorder } from "../common/SpotlightBorder";
 import { useI18n } from "../../i18n";
 import { useFormError } from "../../hooks/useFormError";
 import { usePointerSortable } from "../../hooks/usePointerSortable";
@@ -43,6 +44,7 @@ export interface EntryFormProps {
   onChangeTemplate?: () => void;
   customCategories?: CustomCategory[];
   onSave: (entry: VaultEntry, isNew: boolean) => Promise<boolean>;
+  onSaved?: () => void;
   onCancel: () => void;
   onOpenGeneratorForField: (fieldId: string) => void;
   generatedPassword?: { fieldId: string; value: string } | null;
@@ -50,6 +52,10 @@ export interface EntryFormProps {
   isMobilePage?: boolean;
   isPromotingFromTotp?: boolean;
   isAndroid?: boolean;
+  formId?: string;
+  hideFooterActions?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
 }
 
 // ----------------------------------------------------------------------------
@@ -81,6 +87,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   onChangeTemplate,
   customCategories = [],
   onSave,
+  onSaved,
   onCancel,
   onOpenGeneratorForField,
   generatedPassword,
@@ -88,8 +95,13 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   isMobilePage = false,
   isPromotingFromTotp = false,
   isAndroid,
+  formId,
+  hideFooterActions = false,
+  onDirtyChange,
+  onSavingChange,
 }) => {
   const { t } = useI18n();
+  const notesId = useId();
   const showAndroidAppLinker = isAndroid ?? isAndroidPlatform();
   const [title, setTitle] = useState("");
   const resolvedInitialTpl = initialTemplate
@@ -231,6 +243,44 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     }
     clearError();
   }, [initialEntry, initialCategory, initialTemplate, isPromotingFromTotp, clearError]);
+
+  useEffect(() => {
+    onSavingChange?.(isSaving);
+  }, [isSaving, onSavingChange]);
+
+  useEffect(() => {
+    if (initialEntry && !isPromotingFromTotp) {
+      const origLabels = getEntryCategories(initialEntry).filter((c) => !isBuiltinTemplate(c));
+      const origPackages = initialEntry.android_packages ?? [];
+      const changed =
+        title !== initialEntry.title ||
+        notes !== (initialEntry.notes || "") ||
+        JSON.stringify(selectedLabels) !== JSON.stringify(origLabels) ||
+        JSON.stringify(androidPackages) !== JSON.stringify(origPackages) ||
+        JSON.stringify(fields) !== JSON.stringify(initialEntry.fields);
+      onDirtyChange?.(changed);
+      return;
+    }
+    const defaultLabels =
+      initialCategory && !isBuiltinTemplate(initialCategory) ? [initialCategory] : [];
+    const hasTypedContent =
+      title.trim().length > 0 ||
+      notes.trim().length > 0 ||
+      fields.some((f) => f.value.trim().length > 0) ||
+      androidPackages.length > 0 ||
+      JSON.stringify(selectedLabels) !== JSON.stringify(defaultLabels);
+    onDirtyChange?.(hasTypedContent);
+  }, [
+    initialEntry,
+    initialCategory,
+    isPromotingFromTotp,
+    title,
+    notes,
+    selectedLabels,
+    androidPackages,
+    fields,
+    onDirtyChange,
+  ]);
 
   useEffect(() => {
     if (generatedPassword) {
@@ -399,7 +449,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     const success = await onSave(entryPayload, !initialEntry);
     setIsSaving(false);
     if (success) {
-      onCancel();
+      (onSaved ?? onCancel)();
     } else {
       triggerError(t("form.errSave"));
     }
@@ -407,47 +457,60 @@ export const EntryForm: React.FC<EntryFormProps> = ({
 
   return (
     <form
+      id={formId}
       onSubmit={handleSubmit}
       className={`flex flex-col gap-5 text-left w-full max-w-full ${
         isMobilePage ? "p-4 pb-20" : ""
       }`}
     >
-      {/* Active Template Banner + Change Template Button (new item only) */}
-      {!initialEntry && onChangeTemplate && (
-        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-100/80 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-zinc-600 dark:text-zinc-300 shrink-0">
-              {getCategoryIcon(template, 15)}
-            </span>
-            <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 truncate">
-              {templateDisplayLabel(template)}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={handleRequestChangeTemplate}
-            className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white px-2 py-1 rounded-lg hover:bg-zinc-200/70 dark:hover:bg-zinc-800 transition-colors cursor-pointer shrink-0"
-          >
-            <ArrowLeft size={12} />
-            <span>{t("tpl.changeBtn")}</span>
-          </button>
-        </div>
-      )}
-
-      {/* Title & Many-to-Many Category Picker (built-in + custom categories) */}
+      {/* Title & Template Switcher (combined on 1 row when creating) + Labels */}
       <div className="flex flex-col gap-3">
-        <Input
-          label={t("form.titleLabel")}
-          value={title}
-          onChange={(e) => {
-            setTitle(e.target.value);
-            if (error) clearError();
-          }}
-          placeholder={t("form.titlePlaceholder")}
-          spotlight
-          autoFocus
-          required
-        />
+        <div
+          className={
+            !initialEntry && onChangeTemplate
+              ? "grid grid-cols-1 sm:grid-cols-[1fr_32%] gap-3 items-end"
+              : "flex flex-col"
+          }
+        >
+          <Input
+            label={t("form.titleLabel")}
+            value={title}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              if (error) clearError();
+            }}
+            placeholder={t("form.titlePlaceholder")}
+            spotlight
+            autoFocus
+            required
+          />
+          {!initialEntry && onChangeTemplate && (
+            <div className="flex flex-col gap-1.5 w-full text-left">
+              <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400 select-none tracking-wide">
+                {t("tpl.fieldLabel")}
+              </span>
+              <Tooltip content={t("tpl.changeBtn")} placement="top">
+                <button
+                  type="button"
+                  onClick={handleRequestChangeTemplate}
+                  aria-label={`${t("tpl.changeBtn")}: ${templateDisplayLabel(template)}`}
+                  className="spotlight-card relative h-[38px] w-full flex items-center justify-between gap-2 px-3 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-zinc-800 dark:text-zinc-200 transition-colors cursor-pointer"
+                >
+                  <SpotlightBorder radius={12} glowSize={140} />
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-zinc-600 dark:text-zinc-300 shrink-0">
+                      {getCategoryIcon(template, 14)}
+                    </span>
+                    <span className="text-xs font-semibold truncate">
+                      {templateDisplayLabel(template)}
+                    </span>
+                  </span>
+                  <ArrowLeftRight size={13} aria-hidden="true" className="text-zinc-400 dark:text-zinc-500 shrink-0" />
+                </button>
+              </Tooltip>
+            </div>
+          )}
+        </div>
 
         {isPromotingFromTotp ? (
           <div className="flex flex-col gap-1.5">
@@ -563,6 +626,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                     value={field.label}
                     onChange={(e) => handleLabelChange(field.id, e.target.value)}
                     placeholder={t("form.fieldLabelPlaceholder")}
+                    aria-label={t("form.fieldLabelPlaceholder")}
                     className="flex-1 min-w-[100px] bg-transparent text-xs font-semibold text-zinc-700 dark:text-zinc-300 focus:outline-none focus:text-zinc-950 dark:focus:text-white truncate"
                   />
                 </div>
@@ -727,6 +791,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                     }
                   }}
                   placeholder={t("form.androidAppsPlaceholder")}
+                  aria-label={t("form.androidAppsPlaceholder")}
                   className="flex-1 min-w-0 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:border-zinc-800 dark:focus:border-zinc-400"
                 />
                 <Button
@@ -740,7 +805,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                 </Button>
               </div>
               {packageError && (
-                <p className="text-[11px] text-rose-600 dark:text-rose-400">{packageError}</p>
+                <p role="alert" className="text-[11px] text-rose-600 dark:text-rose-400">{packageError}</p>
               )}
             </div>
           )}
@@ -777,10 +842,11 @@ export const EntryForm: React.FC<EntryFormProps> = ({
 
       {/* Notes Textarea */}
       <div className="flex flex-col gap-1.5">
-        <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+        <label htmlFor={notesId} className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
           {t("form.notesLabel")}
         </label>
         <textarea
+          id={notesId}
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           rows={3}
@@ -791,29 +857,30 @@ export const EntryForm: React.FC<EntryFormProps> = ({
 
       <FormErrorSlot error={error} />
 
-      {/* Form Action Buttons */}
-      <div className="flex justify-end gap-2.5 pt-3 border-t border-zinc-200 dark:border-zinc-800">
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          onClick={onCancel}
-          disabled={isSaving}
-        >
-          <X size={15} />
-          <span>{t("common.cancel")}</span>
-        </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          size="sm"
-          isLoading={isSaving}
-          shake={isShaking}
-          icon={<Check size={15} />}
-        >
-          <span>{initialEntry && !isPromotingFromTotp ? t("form.saveChanges") : t("form.createItem")}</span>
-        </Button>
-      </div>
+      {/* Form Action Buttons (omitted when hosted in Modal sticky footer) */}
+      {!hideFooterActions && (
+        <div className="flex justify-end gap-2.5 pt-3 border-t border-zinc-200 dark:border-zinc-800">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={onCancel}
+            disabled={isSaving}
+          >
+            <span>{t("common.cancel")}</span>
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            isLoading={isSaving}
+            shake={isShaking}
+            icon={<Check size={15} />}
+          >
+            <span>{initialEntry && !isPromotingFromTotp ? t("form.saveChanges") : t("form.createItem")}</span>
+          </Button>
+        </div>
+      )}
 
       <AndroidAppPickerModal
         isOpen={isAppPickerOpen}

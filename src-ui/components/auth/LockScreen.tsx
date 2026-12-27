@@ -5,7 +5,7 @@
 // ============================================================================
 
 import React, { useState } from "react";
-import { AlertTriangle, Fingerprint, KeyRound, Unlock } from "lucide-react";
+import { Fingerprint, KeyRound, Unlock } from "lucide-react";
 import { Button } from "../common/Button";
 import { FormErrorSlot } from "../common/FormErrorSlot";
 import { Input } from "../common/Input";
@@ -176,7 +176,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
           />
 
           {/* Reserved Error Slot - Keeps Height Stable */}
-          <FormErrorSlot error={error} align="center" className="my-1.5 px-1" />
+          <FormErrorSlot error={error} align="center" reserveSpace className="my-1.5 px-1" />
 
           <Button
             type="submit"
@@ -256,19 +256,27 @@ export const LockScreen: React.FC<LockScreenProps> = ({
           onClose={() => setIsRecoveryOpen(false)}
           title={t("recovery.notSetTitle")}
           maxWidth="sm"
+          variant="security"
+          footer={
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                className="w-full sm:w-auto"
+                onClick={() => setIsRecoveryOpen(false)}
+              >
+                {t("recovery.notSetCloseBtn")}
+              </Button>
+            </div>
+          }
         >
-          <div className="flex flex-col items-center text-center gap-4 pt-1">
-            <AlertTriangle
-              size={28}
-              className="text-rose-600 dark:text-rose-400 shrink-0"
-              aria-hidden="true"
-            />
-
-            <div className="flex flex-col gap-1.5 max-w-xs">
-              <p className="text-sm font-semibold text-rose-600 dark:text-rose-400 text-balance">
+          <div className="flex flex-col gap-3 text-left">
+            <div className="flex flex-col gap-1.5">
+              <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                 {t("recovery.notSetHeadline")}
               </p>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed whitespace-pre-line text-balance">
+              <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed whitespace-pre-line">
                 {t("recovery.notSetDesc")}
               </p>
             </div>
@@ -281,16 +289,6 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 {t("recovery.notSetTipPath")}
               </span>
             </div>
-
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              className="w-full"
-              onClick={() => setIsRecoveryOpen(false)}
-            >
-              {t("recovery.notSetCloseBtn")}
-            </Button>
           </div>
         </Modal>
       )}

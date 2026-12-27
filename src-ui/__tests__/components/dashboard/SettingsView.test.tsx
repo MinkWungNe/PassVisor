@@ -254,7 +254,7 @@ describe("SettingsView biometric settings", () => {
     expect(onSyncNow).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
-    const dialog = await screen.findByRole("dialog", { name: "Disconnect Cloud Sync?" });
+    const dialog = await screen.findByRole("alertdialog", { name: "Disconnect Cloud Sync?" });
     const confirmBtn = dialog.querySelector("button.bg-rose-600") ?? screen.getAllByRole("button", { name: "Disconnect" }).pop()!;
     fireEvent.click(confirmBtn);
 

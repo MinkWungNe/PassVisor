@@ -55,16 +55,31 @@ export const LabelPickerModal: React.FC<LabelPickerModalProps> = ({
   }, [availableLabels, query]);
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={t("labels.pickerTitle")} maxWidth="sm">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={t("labels.pickerTitle")}
+      maxWidth="sm"
+      footer={
+        <div className="flex justify-end">
+          <Button type="button" variant="primary" size="sm" onClick={onClose}>
+            {selectedLabels.length > 0
+              ? t("common.doneCount", { count: selectedLabels.length })
+              : t("common.done")}
+          </Button>
+        </div>
+      }
+    >
       <div className="flex flex-col gap-3 text-left">
         {/* Search Input */}
         <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus-within:border-zinc-800 dark:focus-within:border-zinc-400">
-          <Search size={14} className="text-zinc-400 shrink-0" />
+          <Search size={14} aria-hidden="true" className="text-zinc-400 shrink-0" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("labels.searchPlaceholder")}
+            aria-label={t("labels.searchPlaceholder")}
             autoFocus
             className="flex-1 min-w-0 bg-transparent text-xs text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none"
           />
@@ -72,9 +87,10 @@ export const LabelPickerModal: React.FC<LabelPickerModalProps> = ({
             <button
               type="button"
               onClick={() => setQuery("")}
-              className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+              aria-label={t("common.clearSearch")}
+              className="min-h-[32px] min-w-[32px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 cursor-pointer"
             >
-              <X size={12} />
+              <X size={13} />
             </button>
           )}
         </div>
@@ -104,7 +120,7 @@ export const LabelPickerModal: React.FC<LabelPickerModalProps> = ({
                   role="option"
                   aria-selected={isSelected}
                   onClick={() => onToggleLabel(label.name)}
-                  className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                  className={`w-full min-h-[44px] sm:min-h-0 flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
                     isSelected
                       ? "bg-zinc-100 dark:bg-zinc-800 border-zinc-300 dark:border-zinc-600 text-zinc-950 dark:text-white"
                       : "bg-white dark:bg-zinc-900 border-zinc-200/70 dark:border-zinc-800/70 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
@@ -127,12 +143,6 @@ export const LabelPickerModal: React.FC<LabelPickerModalProps> = ({
               );
             })
           )}
-        </div>
-
-        <div className="flex justify-end pt-2 border-t border-zinc-200 dark:border-zinc-800">
-          <Button type="button" variant="primary" size="sm" onClick={onClose}>
-            {t("bulk.cancel")}
-          </Button>
         </div>
       </div>
     </Modal>

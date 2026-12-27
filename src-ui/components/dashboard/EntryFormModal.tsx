@@ -4,9 +4,11 @@
 //              creation flow and direct EntryForm editing.
 // ============================================================================
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
+import { Check } from "lucide-react";
 import { BuiltinTemplate, CustomCategory, VaultEntry } from "../../types";
 import { Modal } from "../common/Modal";
+import { Button } from "../common/Button";
 import { EntryForm } from "./EntryForm";
 import { TemplatePickerContent } from "./TemplatePickerContent";
 import { useI18n } from "../../i18n";
@@ -24,25 +26,6 @@ export interface EntryFormModalProps {
   isPromotingFromTotp?: boolean;
 }
 
-// ----------------------------------------------------------------------------
-// 1. EntryFormModal
-// - Desktop modal orchestrating template selection for new items and EntryForm editing.
-//
-// Args:
-//   - isOpen: Controls modal visibility and resets the picked template on close.
-//   - onClose: Callback invoked when dismissing the modal.
-//   - onSave: Persists a new or modified VaultEntry.
-//   - initialEntry: Existing entry to edit, or null/undefined when creating.
-//   - initialCategory: Active category or label used to prefill new entries.
-//   - customCategories: Available custom labels passed down to EntryForm.
-//   - onOpenGeneratorForField: Opens the password generator for a specific field ID.
-//   - generatedPassword: Generated password payload awaiting injection.
-//   - onConsumeGeneratedPassword: Clears the pending generated password after consumption.
-//   - isPromotingFromTotp: Indicates promotion from a standalone TOTP entry.
-//
-// Return:
-//   - React.ReactElement: Rendered modal displaying TemplatePickerContent or EntryForm.
-// ----------------------------------------------------------------------------
 export const EntryFormModal: React.FC<EntryFormModalProps> = ({
   isOpen,
   onClose,
@@ -56,11 +39,20 @@ export const EntryFormModal: React.FC<EntryFormModalProps> = ({
   isPromotingFromTotp = false,
 }) => {
   const { t } = useI18n();
+  const entryFormId = useId();
+  const discardDescId = useId();
+  const keepEditingRef = useRef<HTMLButtonElement | null>(null);
   const [pickedTemplate, setPickedTemplate] = useState<BuiltinTemplate | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDiscardConfirmOpen, setIsDiscardConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (!isOpen) {
       setPickedTemplate(null);
+      setIsDirty(false);
+      setIsSaving(false);
+      setIsDiscardConfirmOpen(false);
     }
   }, [isOpen]);
 
@@ -73,29 +65,121 @@ export const EntryFormModal: React.FC<EntryFormModalProps> = ({
       ? t("form.editTitle")
       : t("form.newTitle");
 
+  const handleRequestClose = () => {
+    if (isSaving) return;
+    if (!showTemplatePicker && isDirty) {
+      setIsDiscardConfirmOpen(true);
+      return;
+    }
+    onClose();
+  };
+
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={modalTitle} maxWidth="lg">
-      {showTemplatePicker ? (
-        <TemplatePickerContent
-          onSelectTemplate={(template) => setPickedTemplate(template)}
-        />
-      ) : (
-        <EntryForm
-          key={pickedTemplate ?? initialEntry?.id ?? "form"}
-          initialEntry={initialEntry}
-          initialTemplate={pickedTemplate}
-          initialCategory={pickedTemplate ?? initialCategory}
-          onChangeTemplate={isCreating ? () => setPickedTemplate(null) : undefined}
-          customCategories={customCategories}
-          onSave={onSave}
-          onCancel={onClose}
-          onOpenGeneratorForField={onOpenGeneratorForField}
-          generatedPassword={generatedPassword}
-          onConsumeGeneratedPassword={onConsumeGeneratedPassword}
-          isMobilePage={false}
-          isPromotingFromTotp={isPromotingFromTotp}
-        />
-      )}
-    </Modal>
+    <>
+      <Modal
+        isOpen={isOpen}
+        onClose={handleRequestClose}
+        title={modalTitle}
+        maxWidth="lg"
+        dismissible={!isSaving}
+        closeOnBackdrop={showTemplatePicker || !isDirty}
+        footer={
+          showTemplatePicker ? undefined : (
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleRequestClose}
+                disabled={isSaving}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                type="submit"
+                form={entryFormId}
+                variant="primary"
+                size="sm"
+                isLoading={isSaving}
+                icon={<Check size={15} />}
+              >
+                <span>
+                  {initialEntry && !isPromotingFromTotp ? t("form.saveChanges") : t("form.createItem")}
+                </span>
+              </Button>
+            </div>
+          )
+        }
+      >
+        {showTemplatePicker ? (
+          <TemplatePickerContent
+            onSelectTemplate={(template) => setPickedTemplate(template)}
+          />
+        ) : (
+          <EntryForm
+            key={pickedTemplate ?? initialEntry?.id ?? "form"}
+            formId={entryFormId}
+            hideFooterActions
+            initialEntry={initialEntry}
+            initialTemplate={pickedTemplate}
+            initialCategory={pickedTemplate ?? initialCategory}
+            onChangeTemplate={isCreating ? () => setPickedTemplate(null) : undefined}
+            customCategories={customCategories}
+            onSave={onSave}
+            onSaved={() => {
+              setIsDirty(false);
+              onClose();
+            }}
+            onCancel={handleRequestClose}
+            onOpenGeneratorForField={onOpenGeneratorForField}
+            generatedPassword={generatedPassword}
+            onConsumeGeneratedPassword={onConsumeGeneratedPassword}
+            isMobilePage={false}
+            isPromotingFromTotp={isPromotingFromTotp}
+            onDirtyChange={setIsDirty}
+            onSavingChange={setIsSaving}
+          />
+        )}
+      </Modal>
+
+      <Modal
+        isOpen={isDiscardConfirmOpen}
+        onClose={() => setIsDiscardConfirmOpen(false)}
+        title={t("common.discardTitle")}
+        maxWidth="sm"
+        variant="danger"
+        ariaDescribedBy={discardDescId}
+        initialFocusRef={keepEditingRef}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              ref={keepEditingRef}
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setIsDiscardConfirmOpen(false)}
+            >
+              {t("common.keepEditing")}
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                setIsDiscardConfirmOpen(false);
+                setIsDirty(false);
+                onClose();
+              }}
+            >
+              {t("common.discardBtn")}
+            </Button>
+          </div>
+        }
+      >
+        <p id={discardDescId} className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+          {t("common.discardBody")}
+        </p>
+      </Modal>
+    </>
   );
 };

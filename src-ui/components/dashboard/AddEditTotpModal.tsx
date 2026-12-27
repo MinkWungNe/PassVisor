@@ -4,10 +4,12 @@
 //              codes and linking/promoting standalone 2FA entries.
 // ============================================================================
 
-import React from "react";
+import React, { useId, useState } from "react";
+import { KeyRound } from "lucide-react";
 import { VaultEntry, VaultEntryHeader } from "../../types";
 import { useI18n } from "../../i18n";
 import { Modal } from "../common/Modal";
+import { Button } from "../common/Button";
 import { TotpForm } from "./TotpForm";
 
 export interface AddEditTotpModalProps {
@@ -22,24 +24,6 @@ export interface AddEditTotpModalProps {
   onNotify: (message: string, type?: "info" | "error") => void;
 }
 
-// ----------------------------------------------------------------------------
-// 1. AddEditTotpModal
-// - Desktop modal wrapper around TotpForm for adding, editing, and promoting 2FA entries.
-//
-// Args:
-//   - isOpen: Controls modal visibility.
-//   - onClose: Callback invoked when closing the modal.
-//   - editingEntry: Existing TOTP entry to edit, or null when creating new.
-//   - initialSecret: Optional prefilled secret or otpauth URI.
-//   - vaultHeaders: Available vault entry headers for linking standalone 2FA codes.
-//   - onSaveEntry: Persists a new or updated vault entry.
-//   - onPromoteToCard: Converts a standalone TOTP entry into a full vault card.
-//   - onVaultChanged: Notifies parent to refresh vault state after mutations.
-//   - onNotify: Displays status or error toast notifications.
-//
-// Return:
-//   - React.ReactElement: Rendered modal dialog containing TotpForm.
-// ----------------------------------------------------------------------------
 export const AddEditTotpModal: React.FC<AddEditTotpModalProps> = ({
   isOpen,
   onClose,
@@ -52,16 +36,43 @@ export const AddEditTotpModal: React.FC<AddEditTotpModalProps> = ({
   onNotify,
 }) => {
   const { t } = useI18n();
+  const totpFormId = useId();
+  const [isBusy, setIsBusy] = useState(false);
   const isEditing = Boolean(editingEntry);
+
+  const handleClose = () => {
+    if (isBusy) return;
+    onClose();
+  };
 
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleClose}
       title={isEditing ? t("auth2fa.editTitle") : t("auth2fa.addTitle")}
       maxWidth="md"
+      dismissible={!isBusy}
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" size="sm" onClick={handleClose} disabled={isBusy}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            type="submit"
+            form={totpFormId}
+            variant="primary"
+            size="sm"
+            isLoading={isBusy}
+            icon={<KeyRound size={14} />}
+          >
+            <span>{t("auth2fa.saveBtn")}</span>
+          </Button>
+        </div>
+      }
     >
       <TotpForm
+        formId={totpFormId}
+        hideFooterActions
         editingEntry={editingEntry}
         initialSecret={initialSecret}
         vaultHeaders={vaultHeaders}
@@ -69,7 +80,8 @@ export const AddEditTotpModal: React.FC<AddEditTotpModalProps> = ({
         onPromoteToCard={onPromoteToCard}
         onVaultChanged={onVaultChanged}
         onNotify={onNotify}
-        onCancel={onClose}
+        onCancel={handleClose}
+        onBusyChange={setIsBusy}
         isMobilePage={false}
       />
     </Modal>

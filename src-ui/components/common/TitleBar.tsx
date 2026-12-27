@@ -98,6 +98,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenShortcuts }) => {
 
   return (
     <div
+      data-titlebar="true"
       onMouseDown={handleMouseDown}
       className="h-8 w-full bg-zinc-100 dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between select-none shrink-0 z-50 relative transition-colors duration-150 cursor-default"
     >

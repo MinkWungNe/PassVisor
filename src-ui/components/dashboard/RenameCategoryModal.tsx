@@ -4,7 +4,7 @@
 //              reusing shared category validation and error-shake feedback.
 // ============================================================================
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import { Pencil } from "lucide-react";
 import { CustomCategory } from "../../types";
 import { validateCategoryName } from "../../services/categoryValidation";
@@ -49,6 +49,7 @@ export const RenameCategoryModal: React.FC<RenameCategoryModalProps> = ({
   onRename,
 }) => {
   const { t } = useI18n();
+  const formId = useId();
   const [name, setName] = useState("");
   const [labelStyle, setLabelStyle] = useState<LabelStyle>(DEFAULT_LABEL_STYLE);
   const [isSaving, setIsSaving] = useState(false);
@@ -103,26 +104,15 @@ export const RenameCategoryModal: React.FC<RenameCategoryModalProps> = ({
       onClose={onClose}
       title={t("cat.renameTitle")}
       maxWidth="sm"
-    >
-      <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-        <Input
-          label={t("cat.renameLabel")}
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            if (error) clearError();
-          }}
-          autoFocus
-          disabled={isSaving}
-        />
-        <LabelStyleControls style={labelStyle} onChange={setLabelStyle} disabled={isSaving} />
-        <FormErrorSlot error={error} />
-        <div className="flex justify-end gap-2 pt-1">
+      dismissible={!isSaving}
+      footer={
+        <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={isSaving}>
             {t("common.cancel")}
           </Button>
           <Button
             type="submit"
+            form={formId}
             variant="primary"
             size="sm"
             isLoading={isSaving}
@@ -132,6 +122,23 @@ export const RenameCategoryModal: React.FC<RenameCategoryModalProps> = ({
             {t("cat.renameSave")}
           </Button>
         </div>
+      }
+    >
+      <form id={formId} onSubmit={handleSubmit} className="flex flex-col gap-3">
+        <Input
+          label={t("cat.renameLabel")}
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value);
+            if (error) clearError();
+          }}
+          maxLength={32}
+          spotlight
+          autoFocus
+          disabled={isSaving}
+        />
+        <LabelStyleControls style={labelStyle} onChange={setLabelStyle} disabled={isSaving} />
+        <FormErrorSlot error={error} />
       </form>
     </Modal>
   );

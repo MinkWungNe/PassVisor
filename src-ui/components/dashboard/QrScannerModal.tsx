@@ -12,6 +12,7 @@ import { isAndroidPlatform } from "../../utils/platform";
 import { useI18n } from "../../i18n";
 import { Modal } from "../common/Modal";
 import { Button } from "../common/Button";
+import { Input } from "../common/Input";
 
 export interface QrScannerModalProps {
   isOpen: boolean;
@@ -59,6 +60,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
   const [status, setStatus] = useState<"loading" | "streaming" | "denied" | "native">("loading");
   const [error, setError] = useState<string | null>(null);
+  const [manualUri, setManualUri] = useState("");
 
   // --------------------------------------------------------------------------
   // Handler: stopCamera
@@ -173,6 +175,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     if (!isOpen) {
       stopCamera();
       setError(null);
+      setManualUri("");
       return;
     }
 
@@ -234,8 +237,54 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     }
   };
 
+  // On Android native Tauri, don't flash a "Loading camera..." modal behind the native CameraX activity.
+  const shouldShowModal = isOpen && (!isNativeMobileTauri() || status === "denied" || Boolean(error));
+
+  const handleManualUriSubmit = (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    if (!manualUri.trim()) return;
+    void validateAndAccept(manualUri);
+  };
+
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={t("qr.modalTitle")} maxWidth="sm">
+    <Modal
+      isOpen={shouldShowModal}
+      onClose={onClose}
+      title={t("qr.modalTitle")}
+      maxWidth="sm"
+      footer={
+        <div className="flex items-center justify-between gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <ImageUp size={14} />
+            <span>{t("qr.uploadImage")}</span>
+          </Button>
+
+          <div className="flex items-center gap-2">
+            {status === "denied" && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  void (isNativeMobileTauri() ? startNativeMobileScan() : startDesktopCamera())
+                }
+              >
+                <RefreshCw size={13} />
+                <span>{t("qr.retryCamera")}</span>
+              </Button>
+            )}
+            <Button type="button" variant="secondary" size="sm" onClick={onClose}>
+              {t("common.cancel")}
+            </Button>
+          </div>
+        </div>
+      }
+    >
       <div className="flex flex-col gap-3.5">
         <div className="relative aspect-square w-full max-w-[280px] mx-auto rounded-2xl overflow-hidden bg-zinc-950 border border-zinc-800 flex items-center justify-center">
           <video
@@ -252,7 +301,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
           {status !== "streaming" && (
             <div className="p-4 text-center flex flex-col items-center gap-2.5 text-zinc-400">
-              <Camera size={28} className="text-zinc-500" />
+              <Camera size={28} aria-hidden="true" className="text-zinc-500" />
               <p className="text-xs leading-relaxed">
                 {status === "denied" ? t("qr.cameraDenied") : t("qr.cameraLoading")}
               </p>
@@ -264,8 +313,27 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
           {t("qr.hint")}
         </p>
 
+        {status === "denied" && (
+          <form onSubmit={handleManualUriSubmit} className="flex items-end gap-2 pt-1">
+            <div className="flex-1 min-w-0">
+              <Input
+                label={t("qr.pasteUriLabel")}
+                value={manualUri}
+                onChange={(e) => {
+                  setManualUri(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder={t("qr.pasteUriPlaceholder")}
+              />
+            </div>
+            <Button type="submit" variant="primary" size="md" disabled={!manualUri.trim()}>
+              {t("qr.pasteUriSubmit")}
+            </Button>
+          </form>
+        )}
+
         {error && (
-          <p role="alert" className="text-xs text-center font-medium text-rose-500 dark:text-rose-400">
+          <p role="alert" className="text-xs text-center font-medium text-rose-600 dark:text-rose-400">
             {error}
           </p>
         )}
@@ -274,40 +342,11 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
           ref={fileInputRef}
           type="file"
           accept="image/*"
+          aria-hidden="true"
+          tabIndex={-1}
           className="hidden"
           onChange={handleImageUpload}
         />
-
-        <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <ImageUp size={14} />
-            <span>{t("qr.uploadImage")}</span>
-          </Button>
-
-          <div className="flex items-center gap-2">
-            {status === "denied" && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() =>
-                  void (isNativeMobileTauri() ? startNativeMobileScan() : startDesktopCamera())
-                }
-              >
-                <RefreshCw size={13} />
-                <span>{t("qr.retryCamera")}</span>
-              </Button>
-            )}
-            <Button type="button" variant="ghost" size="sm" onClick={onClose}>
-              {t("common.cancel")}
-            </Button>
-          </div>
-        </div>
       </div>
     </Modal>
   );

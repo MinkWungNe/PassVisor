@@ -170,20 +170,57 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
     };
   }, [isUnlocked, refreshCodes]);
 
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuPrevFocusRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     if (!openMenu) return;
+    menuPrevFocusRef.current = document.activeElement as HTMLElement | null;
+    const focusTimer = window.requestAnimationFrame(() => {
+      const firstItem = menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
+      firstItem?.focus();
+    });
+
     const closeMenu = () => setOpenMenu(null);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
         closeMenu();
+        return;
+      }
+      if (e.key === "Tab") {
+        closeMenu();
+        return;
+      }
+      const items = menuRef.current
+        ? Array.from(menuRef.current.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+        : [];
+      if (items.length === 0) return;
+      const idx = items.indexOf(document.activeElement as HTMLElement);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        items[(idx + 1) % items.length].focus();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        items[(idx - 1 + items.length) % items.length].focus();
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        items[0].focus();
+      } else if (e.key === "End") {
+        e.preventDefault();
+        items[items.length - 1].focus();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("resize", closeMenu);
     return () => {
+      window.cancelAnimationFrame(focusTimer);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", closeMenu);
+      const prev = menuPrevFocusRef.current;
+      if (prev && prev.isConnected && typeof prev.focus === "function") {
+        prev.focus();
+      }
     };
   }, [openMenu]);
 
@@ -578,6 +615,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
               onClick={() => setOpenMenu(null)}
             />
             <div
+              ref={menuRef}
               role="menu"
               aria-label={t("auth2fa.moreActions")}
               style={{

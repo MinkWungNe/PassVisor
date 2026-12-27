@@ -39,13 +39,15 @@ describe("Common UI primitives", () => {
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("FormErrorSlot reserves space when empty and displays error when set", () => {
+  it("FormErrorSlot collapses by default when empty, reserves space with reserveSpace, and displays error when set", () => {
     const { rerender } = render(<FormErrorSlot error={null} align="center" />);
-    const live = document.querySelector("[aria-live='polite']");
-    expect(live).toBeTruthy();
+    expect(document.querySelector("[aria-live='polite']")).toBeNull();
+
+    rerender(<FormErrorSlot error={null} align="center" reserveSpace />);
+    expect(document.querySelector("[aria-live='polite']")).toBeTruthy();
 
     rerender(<FormErrorSlot error="Wrong password" />);
-    expect(screen.getByText("Wrong password")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Wrong password");
   });
 
   it("Input toggles password visibility and shows validation error", () => {

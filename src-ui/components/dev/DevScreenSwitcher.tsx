@@ -5,6 +5,7 @@
 // ============================================================================
 
 import React, { useState } from "react";
+import { createPortal } from "react-dom";
 
 export type DevScreenTarget =
   | "setup"
@@ -99,7 +100,7 @@ export const DevScreenSwitcher: React.FC<DevScreenSwitcherProps> = ({
 }) => {
   const [isOpen, setIsOpen] = useState(false);
 
-  return (
+  const switcher = (
     <div className="fixed bottom-20 left-3 sm:bottom-3 sm:left-3 z-[9999] flex flex-col items-start gap-2 select-none">
       {isOpen && (
         <div
@@ -172,4 +173,6 @@ export const DevScreenSwitcher: React.FC<DevScreenSwitcherProps> = ({
       </button>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(switcher, document.body) : switcher;
 };

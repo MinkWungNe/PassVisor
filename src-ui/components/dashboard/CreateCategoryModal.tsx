@@ -4,7 +4,7 @@
 //              with isolated input state to prevent root App re-renders on typing.
 // ============================================================================
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import { CustomCategory } from "../../types";
 import { validateCategoryName } from "../../services/categoryValidation";
 import { getErrorMessage } from "../../utils/error";
@@ -47,6 +47,7 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
   onCreated,
 }) => {
   const { t } = useI18n();
+  const formId = useId();
   const [name, setName] = useState("");
   const [labelStyle, setLabelStyle] = useState<LabelStyle>(DEFAULT_LABEL_STYLE);
   const [isSaving, setIsSaving] = useState(false);
@@ -89,8 +90,37 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={t("cat.modalTitle")} maxWidth="sm">
-      <form onSubmit={handleSubmit} className="flex flex-col gap-3 text-left">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={t("cat.modalTitle")}
+      maxWidth="sm"
+      dismissible={!isSaving}
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={onClose}
+            disabled={isSaving}
+          >
+            {t("common.cancel")}
+          </Button>
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            size="sm"
+            isLoading={isSaving}
+            shake={isShaking}
+          >
+            {t("cat.create")}
+          </Button>
+        </div>
+      }
+    >
+      <form id={formId} onSubmit={handleSubmit} className="flex flex-col gap-3 text-left">
         <Input
           label={t("cat.nameLabel")}
           value={name}
@@ -109,26 +139,6 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
         </p>
         <LabelStyleControls style={labelStyle} onChange={setLabelStyle} disabled={isSaving} />
         <FormErrorSlot error={error} />
-        <div className="flex justify-end gap-2 pt-1">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={onClose}
-            disabled={isSaving}
-          >
-            {t("common.cancel")}
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            size="sm"
-            isLoading={isSaving}
-            shake={isShaking}
-          >
-            {t("cat.create")}
-          </Button>
-        </div>
       </form>
     </Modal>
   );

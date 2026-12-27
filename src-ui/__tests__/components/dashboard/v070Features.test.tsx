@@ -73,13 +73,13 @@ describe("v0.7.0 UI features", () => {
     fireEvent.click(screen.getByRole("option", { name: "Finance" }));
     fireEvent.click(screen.getByRole("option", { name: "Travel" }));
     fireEvent.click(screen.getByRole("option", { name: "Family" }));
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: /Done/i }));
 
-    // Overflow "+1" button opens popover showing "Family"
+    // Overflow "+1" button opens portaled popover showing "Family"
     const overflowBtn = screen.getByRole("button", { name: "1 more labels" });
     expect(overflowBtn.textContent).toBe("+1");
     fireEvent.click(overflowBtn);
-    expect(within(overflowBtn.parentElement!).getByText("Family")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Labels" })).getByText("Family")).toBeTruthy();
 
     const titleInput = screen.getByPlaceholderText(/e\.g\./i);
     fireEvent.change(titleInput, { target: { value: "Office WiFi" } });

@@ -92,6 +92,15 @@ export const AndroidAppPickerModal: React.FC<AndroidAppPickerModalProps> = ({
       onClose={onClose}
       title={t("form.androidAppsPickerTitle")}
       maxWidth="md"
+      footer={
+        <div className="flex justify-end">
+          <Button type="button" variant="primary" size="sm" onClick={onClose}>
+            {selectedPackages.length > 0
+              ? t("common.doneCount", { count: selectedPackages.length })
+              : t("common.done")}
+          </Button>
+        </div>
+      }
     >
       <div className="flex flex-col gap-3 text-left">
         <SearchBar
@@ -159,12 +168,6 @@ export const AndroidAppPickerModal: React.FC<AndroidAppPickerModalProps> = ({
               );
             })
           )}
-        </div>
-
-        <div className="flex justify-end pt-1">
-          <Button type="button" variant="primary" size="sm" onClick={onClose}>
-            {t("common.close")}
-          </Button>
         </div>
       </div>
     </Modal>

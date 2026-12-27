@@ -9,30 +9,31 @@ import React from "react";
 export interface FormErrorSlotProps {
   error: string | null;
   align?: "left" | "center";
+  reserveSpace?: boolean;
   className?: string;
 }
 
 // ----------------------------------------------------------------------------
 // 1. FormErrorSlot
-// - Renders a fixed-height error container preventing layout shift on errors.
-//
-// Args:
-//   - error: Current error message or null when hidden.
-//   - align: Horizontal text alignment ("left" or "center").
-//   - className: Optional additional Tailwind utility classes.
-//
-// Return:
-//   - JSX.Element: Accessible aria-live error message slot.
+// - Renders an accessible form error banner; collapses to null by default when
+//   empty so modals with sticky footers have no dead vertical gap, while full-page
+//   auth cards can opt into `reserveSpace` to prevent vertical shift.
 // ----------------------------------------------------------------------------
 export const FormErrorSlot: React.FC<FormErrorSlotProps> = ({
   error,
   align = "left",
+  reserveSpace = false,
   className = "",
 }) => {
+  if (!error && !reserveSpace) {
+    return null;
+  }
+
   return (
     <div
+      role={error ? "alert" : undefined}
       aria-live="polite"
-      className={`min-h-5 flex items-center ${
+      className={`${reserveSpace ? "min-h-4" : ""} flex items-center ${
         align === "center" ? "justify-center text-center" : "justify-start text-left"
       } ${className}`}
     >

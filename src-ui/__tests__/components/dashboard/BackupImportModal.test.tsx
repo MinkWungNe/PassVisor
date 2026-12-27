@@ -27,7 +27,7 @@ describe("BackupImportModal", () => {
     cleanup();
   });
 
-  it("exports vault backup across the 2-step flow using Master Password by default", async () => {
+  it("exports vault backup directly in 1 step using Master Password by default", async () => {
     vi.mocked(fileTransfer.pickSaveBackupPath).mockResolvedValue("D:\\backups\\vault.pvbackup");
     vi.mocked(tauriApi.exportVaultBackup).mockResolvedValue(2048);
 
@@ -43,8 +43,7 @@ describe("BackupImportModal", () => {
       />
     );
 
-    // Step 1 -> Continue -> Step 2 (confirm + minimalist warning)
-    fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+    // Master Password + .pvbackup exports directly from Step 1 with reminder visible
     expect(screen.getByText(/Note:/i)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Choose Location & Export/i }));
@@ -54,6 +53,23 @@ describe("BackupImportModal", () => {
       expect(onNotify).toHaveBeenCalledWith("Encrypted backup exported successfully", "info");
       expect(onClose).toHaveBeenCalled();
     });
+  });
+
+  it("does not show encrypted-password reminder on Plaintext CSV Step 2", () => {
+    render(
+      <BackupImportModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onNotify={vi.fn()}
+        onImported={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /CSV \(Plaintext\)/i }));
+    expect(screen.getByText(/Plaintext CSV is NOT encrypted/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+
+    expect(screen.queryByText(/Note:/i)).toBeNull();
   });
 
   it("validates custom export password mismatch on Step 2 without calling export IPC", () => {
@@ -113,7 +129,7 @@ describe("BackupImportModal", () => {
     );
 
     // Step 1: pick source + file, Continue -> Step 2 automatic inspect
-    fireEvent.click(screen.getByRole("button", { name: /Import Data/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /Import Data/i }));
     fireEvent.click(screen.getByRole("button", { name: /Chrome \/ Edge \(CSV\)/i }));
     fireEvent.click(screen.getByRole("button", { name: /Choose File/i }));
 
@@ -171,7 +187,7 @@ describe("BackupImportModal", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /Import Data/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /Import Data/i }));
     fireEvent.click(screen.getByRole("button", { name: /Choose File/i }));
     await waitFor(() => expect(screen.getByText("custom.pvbackup")).toBeTruthy());
 

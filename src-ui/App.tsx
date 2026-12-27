@@ -33,7 +33,7 @@ import { PasswordGeneratorModal } from "./components/generator/PasswordGenerator
 import { TitleBar } from "./components/common/TitleBar";
 import { KeyboardShortcutsModal } from "./components/common/KeyboardShortcutsModal";
 import { Toast } from "./components/common/Toast";
-import { Modal } from "./components/common/Modal";
+import { Modal, hasOpenModal } from "./components/common/Modal";
 import { Button } from "./components/common/Button";
 import { FormErrorSlot } from "./components/common/FormErrorSlot";
 import { Input } from "./components/common/Input";
@@ -107,6 +107,10 @@ export function App() {
   const { copiedFieldId, copiedMessage, copyToClipboard, clearSensitiveClipboard } =
     useSecureClipboard();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const deleteCancelRef = useRef<HTMLButtonElement>(null);
+  const purgeCancelRef = useRef<HTMLButtonElement>(null);
+  const emptyTrashCancelRef = useRef<HTMLButtonElement>(null);
+  const deleteCategoryCancelRef = useRef<HTMLButtonElement>(null);
 
   const {
     headers,
@@ -392,6 +396,10 @@ export function App() {
       if (key === "l" && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         lock();
+        return;
+      }
+
+      if (hasOpenModal()) {
         return;
       }
 
@@ -1171,14 +1179,45 @@ export function App() {
       <Modal
         isOpen={needsRemoteReauth}
         onClose={() => {
+          if (isReauthBusy) return;
           setReauthPassword("");
           clearReauthError();
           dismissRemoteReauth();
         }}
         title={t("sync.reauthTitle")}
         maxWidth="sm"
+        variant="security"
+        dismissible={!isReauthBusy}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setReauthPassword("");
+                clearReauthError();
+                dismissRemoteReauth();
+              }}
+              disabled={isReauthBusy}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="submit"
+              form="remote-reauth-form"
+              variant="primary"
+              size="sm"
+              isLoading={isReauthBusy}
+              disabled={!reauthPassword}
+              shake={isReauthShaking}
+            >
+              {t("sync.reauthSubmit")}
+            </Button>
+          </div>
+        }
       >
-        <form onSubmit={handleSubmitRemoteReauth} className="flex flex-col gap-3.5 text-left">
+        <form id="remote-reauth-form" onSubmit={handleSubmitRemoteReauth} className="flex flex-col gap-3.5 text-left">
           <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
             {t("sync.reauthDesc")}
           </p>
@@ -1196,31 +1235,6 @@ export function App() {
             disabled={isReauthBusy}
           />
           <FormErrorSlot error={reauthError} />
-          <div className="flex justify-end gap-2 pt-1">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setReauthPassword("");
-                clearReauthError();
-                dismissRemoteReauth();
-              }}
-              disabled={isReauthBusy}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              isLoading={isReauthBusy}
-              disabled={!reauthPassword}
-              shake={isReauthShaking}
-            >
-              {t("sync.reauthSubmit")}
-            </Button>
-          </div>
         </form>
       </Modal>
 
@@ -1234,26 +1248,40 @@ export function App() {
         onClose={() => setDeleteCandidate(null)}
         title={deleteCandidate?.standaloneTitle ? t("auth2fa.deleteAction") : t("delete.title")}
         maxWidth="sm"
-      >
-        <div className="flex flex-col gap-4 text-left">
-          <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
-            {deleteCandidate?.standaloneTitle
-              ? t("auth2fa.deleteConfirm", { title: deleteCandidate.standaloneTitle })
-              : t("delete.confirm")}
-          </p>
-          {!deleteCandidate?.standaloneTitle && deleteCandidate?.hasTotp && (
-            <p className="text-xs font-medium text-rose-600 dark:text-rose-400 leading-relaxed">
-              {t("delete.totpWarning")}
-            </p>
-          )}
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="secondary" size="sm" onClick={() => setDeleteCandidate(null)}>
+        variant="danger"
+        ariaDescribedBy="delete-entry-confirm-desc"
+        initialFocusRef={deleteCancelRef}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button ref={deleteCancelRef} variant="secondary" size="sm" onClick={() => setDeleteCandidate(null)}>
               {t("common.cancel")}
             </Button>
             <Button variant="danger" size="sm" onClick={confirmDelete}>
               {t("delete.submit")}
             </Button>
           </div>
+        }
+      >
+        <div className="flex flex-col gap-3 text-left">
+          <p id="delete-entry-confirm-desc" className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+            {(() => {
+              if (deleteCandidate?.standaloneTitle) {
+                return t("auth2fa.deleteConfirm", { title: deleteCandidate.standaloneTitle });
+              }
+              const entryTitle = deleteCandidate
+                ? (vaultHeaders.find((h) => h.id === deleteCandidate.id)?.title ??
+                  headers.find((h) => h.id === deleteCandidate.id)?.title)
+                : undefined;
+              return entryTitle
+                ? t("delete.confirmNamed", { title: entryTitle })
+                : t("delete.confirm");
+            })()}
+          </p>
+          {!deleteCandidate?.standaloneTitle && deleteCandidate?.hasTotp && (
+            <p className="text-xs font-medium text-rose-600 dark:text-rose-400 leading-relaxed">
+              {t("delete.totpWarning")}
+            </p>
+          )}
         </div>
       </Modal>
 
@@ -1262,20 +1290,31 @@ export function App() {
         onClose={() => setPurgeCandidateId(null)}
         title={t("trash.purgeTitle")}
         maxWidth="sm"
-      >
-        <div className="flex flex-col gap-4 text-left">
-          <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
-            {t("trash.purgeConfirm")}
-          </p>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="secondary" size="sm" onClick={() => setPurgeCandidateId(null)}>
+        variant="danger"
+        ariaDescribedBy="purge-entry-confirm-desc"
+        initialFocusRef={purgeCancelRef}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button ref={purgeCancelRef} variant="secondary" size="sm" onClick={() => setPurgeCandidateId(null)}>
               {t("common.cancel")}
             </Button>
             <Button variant="danger" size="sm" onClick={confirmPurgeEntry}>
               {t("trash.deleteForever")}
             </Button>
           </div>
-        </div>
+        }
+      >
+        <p id="purge-entry-confirm-desc" className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+          {(() => {
+            const purgeTitle = purgeCandidateId
+              ? (headers.find((h) => h.id === purgeCandidateId)?.title ??
+                vaultHeaders.find((h) => h.id === purgeCandidateId)?.title)
+              : undefined;
+            return purgeTitle
+              ? t("trash.purgeConfirmNamed", { title: purgeTitle })
+              : t("trash.purgeConfirm");
+          })()}
+        </p>
       </Modal>
 
       <Modal
@@ -1283,13 +1322,13 @@ export function App() {
         onClose={() => setIsEmptyTrashConfirmOpen(false)}
         title={t("trash.emptyConfirmTitle")}
         maxWidth="sm"
-      >
-        <div className="flex flex-col gap-4 text-left">
-          <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
-            {t("trash.emptyConfirmBody")}
-          </p>
-          <div className="flex justify-end gap-2 pt-2">
+        variant="danger"
+        ariaDescribedBy="empty-trash-confirm-desc"
+        initialFocusRef={emptyTrashCancelRef}
+        footer={
+          <div className="flex justify-end gap-2">
             <Button
+              ref={emptyTrashCancelRef}
               variant="secondary"
               size="sm"
               onClick={() => setIsEmptyTrashConfirmOpen(false)}
@@ -1300,7 +1339,13 @@ export function App() {
               {t("trash.emptyConfirmBtn")}
             </Button>
           </div>
-        </div>
+        }
+      >
+        <p id="empty-trash-confirm-desc" className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+          {counts.trash > 0
+            ? t("trash.emptyConfirmBodyCount", { count: counts.trash })
+            : t("trash.emptyConfirmBody")}
+        </p>
       </Modal>
 
       <RenameCategoryModal
@@ -1322,13 +1367,13 @@ export function App() {
         onClose={() => setDeleteCategoryCandidate(null)}
         title={t("cat.deleteTitle")}
         maxWidth="sm"
-      >
-        <div className="flex flex-col gap-4 text-left">
-          <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
-            {t("cat.deleteConfirm", { name: deleteCategoryCandidate?.name ?? "" })}
-          </p>
-          <div className="flex justify-end gap-2 pt-2">
+        variant="danger"
+        ariaDescribedBy="delete-category-confirm-desc"
+        initialFocusRef={deleteCategoryCancelRef}
+        footer={
+          <div className="flex justify-end gap-2">
             <Button
+              ref={deleteCategoryCancelRef}
               variant="secondary"
               size="sm"
               onClick={() => setDeleteCategoryCandidate(null)}
@@ -1339,7 +1384,11 @@ export function App() {
               {t("cat.deleteBtn")}
             </Button>
           </div>
-        </div>
+        }
+      >
+        <p id="delete-category-confirm-desc" className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+          {t("cat.deleteConfirm", { name: deleteCategoryCandidate?.name ?? "" })}
+        </p>
       </Modal>
     </>
   );

@@ -342,7 +342,7 @@ describe("EntryForm", () => {
       expect(screen.getByText("Techcombank")).toBeTruthy();
     });
     fireEvent.click(screen.getByText("GitHub"));
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: /Done/i }));
 
     // Open manual fallback, validate invalid, duplicate, and add second package
     fireEvent.click(screen.getByRole("button", { name: "Enter package ID manually" }));

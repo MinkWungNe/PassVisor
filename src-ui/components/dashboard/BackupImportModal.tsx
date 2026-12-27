@@ -4,7 +4,7 @@
 //              export/restore and Bitwarden/Chrome migration with smart unlock.
 // ============================================================================
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -15,8 +15,10 @@ import {
   Download,
   FileUp,
   HardDriveUpload,
+  Info,
   KeyRound,
   Loader2,
+  Lock,
   Shield,
   Upload,
 } from "lucide-react";
@@ -38,6 +40,7 @@ import { TranslationKey, useI18n } from "../../i18n";
 import { Modal } from "../common/Modal";
 import { Input } from "../common/Input";
 import { Button } from "../common/Button";
+import { FormErrorSlot } from "../common/FormErrorSlot";
 
 type ModalTab = "export" | "import";
 type WizardStep = 1 | 2;
@@ -61,20 +64,21 @@ export interface BackupImportModalProps {
 
 const IMPORT_SOURCES: Array<{
   id: ImportSource;
+  group: "primary" | "managers" | "browsers";
   labelKey: TranslationKey;
   extensions: string[];
   filterName: string;
 }> = [
-  { id: "pvbackup", labelKey: "backup.sourcePvbackup", extensions: ["pvbackup", "json"], filterName: "PassVisor Backup" },
-  { id: "bitwarden_json", labelKey: "backup.sourceBitwardenJson", extensions: ["json"], filterName: "Bitwarden JSON" },
-  { id: "bitwarden_csv", labelKey: "backup.sourceBitwardenCsv", extensions: ["csv"], filterName: "Bitwarden CSV" },
-  { id: "chrome_csv", labelKey: "backup.sourceChromeCsv", extensions: ["csv"], filterName: "Browser CSV" },
-  { id: "firefox_csv", labelKey: "backup.sourceFirefoxCsv", extensions: ["csv"], filterName: "Firefox CSV" },
-  { id: "one_password_csv", labelKey: "backup.sourceOnePasswordCsv", extensions: ["csv"], filterName: "1Password CSV" },
-  { id: "one_password_1pux", labelKey: "import.onePassword1Pux", extensions: ["1pux"], filterName: "1Password 1PUX" },
-  { id: "keepass_xml", labelKey: "import.keepassXml", extensions: ["xml"], filterName: "KeePass XML" },
-  { id: "google_csv", labelKey: "import.googleCsv", extensions: ["csv"], filterName: "Google Passwords CSV" },
-  { id: "apple_csv", labelKey: "import.appleCsv", extensions: ["csv"], filterName: "Apple Passwords CSV" },
+  { id: "pvbackup", group: "primary", labelKey: "backup.sourcePvbackup", extensions: ["pvbackup", "json"], filterName: "PassVisor Backup" },
+  { id: "bitwarden_json", group: "managers", labelKey: "backup.sourceBitwardenJson", extensions: ["json"], filterName: "Bitwarden JSON" },
+  { id: "bitwarden_csv", group: "managers", labelKey: "backup.sourceBitwardenCsv", extensions: ["csv"], filterName: "Bitwarden CSV" },
+  { id: "one_password_1pux", group: "managers", labelKey: "import.onePassword1Pux", extensions: ["1pux"], filterName: "1Password 1PUX" },
+  { id: "one_password_csv", group: "managers", labelKey: "backup.sourceOnePasswordCsv", extensions: ["csv"], filterName: "1Password CSV" },
+  { id: "keepass_xml", group: "managers", labelKey: "import.keepassXml", extensions: ["xml"], filterName: "KeePass XML" },
+  { id: "chrome_csv", group: "browsers", labelKey: "backup.sourceChromeCsv", extensions: ["csv"], filterName: "Browser CSV" },
+  { id: "firefox_csv", group: "browsers", labelKey: "backup.sourceFirefoxCsv", extensions: ["csv"], filterName: "Firefox CSV" },
+  { id: "google_csv", group: "browsers", labelKey: "import.googleCsv", extensions: ["csv"], filterName: "Google Passwords CSV" },
+  { id: "apple_csv", group: "browsers", labelKey: "import.appleCsv", extensions: ["csv"], filterName: "Apple Passwords CSV" },
 ];
 
 const CONFLICT_MODES: Array<{ id: ConflictMode; labelKey: TranslationKey }> = [
@@ -461,16 +465,158 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
   };
 
   const activeSourceMeta = IMPORT_SOURCES.find((s) => s.id === importSource) ?? IMPORT_SOURCES[0];
+  const exportFormId = useId();
+  const unlockFormId = useId();
+  const isDirectMasterExport = exportFormat === "pv_backup" && !useCustomPassword;
+
+  const selectImportSource = (id: ImportSource) => {
+    setImportSource(id);
+    setSelectedFile(null);
+    setPreview(null);
+    setNeedsPassword(false);
+    setImportPassword("");
+    setError(null);
+  };
+
+  const modalFooter =
+    tab === "export" ? (
+      exportStep === 1 ? (
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" size="sm" onClick={handleClose} disabled={isBusy}>
+            {t("common.cancel")}
+          </Button>
+          {isDirectMasterExport ? (
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              isLoading={isBusy}
+              onClick={(e) => void handleExport(e)}
+            >
+              <Download size={14} />
+              <span>{isBusy ? t("backup.exporting") : t("backup.exportBtn")}</span>
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setError(null);
+                setExportStep(2);
+              }}
+            >
+              <span>{t("backup.nextBtn")}</span>
+              <ArrowRight size={14} />
+            </Button>
+          )}
+        </div>
+      ) : (
+        <div className="flex justify-between gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setError(null);
+              setCustomPassword("");
+              setConfirmPassword("");
+              setExportStep(1);
+            }}
+            disabled={isBusy}
+          >
+            <ArrowLeft size={14} />
+            <span>{t("backup.backBtn")}</span>
+          </Button>
+          <Button
+            type="submit"
+            form={exportFormId}
+            variant={exportFormat === "plaintext_csv" ? "danger" : "primary"}
+            size="sm"
+            isLoading={isBusy}
+          >
+            <Download size={14} />
+            <span>{isBusy ? t("backup.exporting") : t("backup.exportBtn")}</span>
+          </Button>
+        </div>
+      )
+    ) : importStep === 1 ? (
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="secondary" size="sm" onClick={handleClose} disabled={isBusy}>
+          {t("common.cancel")}
+        </Button>
+        <Button
+          type="button"
+          variant="primary"
+          size="sm"
+          disabled={!selectedFile}
+          onClick={handleContinueImport}
+        >
+          <span>{t("backup.nextBtn")}</span>
+          <ArrowRight size={14} />
+        </Button>
+      </div>
+    ) : (
+      <div className="flex justify-between gap-2">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={handleBackImport}
+          disabled={isBusy}
+        >
+          <ArrowLeft size={14} />
+          <span>{t("backup.backBtn")}</span>
+        </Button>
+
+        {needsPassword && !preview ? (
+          <Button
+            type="submit"
+            form={unlockFormId}
+            variant="primary"
+            size="sm"
+            disabled={isInspecting}
+          >
+            <KeyRound size={14} />
+            <span>{t("backup.unlockBtn")}</span>
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            disabled={!preview || isInspecting}
+            isLoading={isBusy}
+            onClick={() => void handleExecuteImport()}
+          >
+            <HardDriveUpload size={14} />
+            <span>{isBusy ? t("backup.importing") : t("backup.importBtn")}</span>
+          </Button>
+        )}
+      </div>
+    );
 
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} title={t("backup.modalTitle")} maxWidth="md">
+    <Modal
+      isOpen={isOpen}
+      onClose={handleClose}
+      title={t("backup.modalTitle")}
+      maxWidth="md"
+      dismissible={!isBusy && !isInspecting}
+      footer={modalFooter}
+    >
       <div className="flex flex-col gap-4">
         {/* Tabs */}
-        <div className="p-1 rounded-xl bg-zinc-200 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 grid grid-cols-2 gap-1">
+        <div
+          role="tablist"
+          className="p-1 rounded-xl bg-zinc-200 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 grid grid-cols-2 gap-1"
+        >
           {(["export", "import"] as const).map((mode) => (
             <button
               key={mode}
               type="button"
+              role="tab"
+              aria-selected={tab === mode}
               disabled={isBusy || isInspecting}
               onClick={() => handleSwitchTab(mode)}
               className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
@@ -485,20 +631,22 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
           ))}
         </div>
 
-        {/* 2-Step Progress Bar */}
-        <WizardStepper
-          step={tab === "export" ? exportStep : importStep}
-          labels={
-            tab === "export"
-              ? [t("backup.stepExport1"), t("backup.stepExport2")]
-              : [t("backup.stepImport1"), t("backup.stepImport2")]
-          }
-        />
+        {/* 2-Step Progress Bar (hidden when direct 1-step Master export is active) */}
+        {!(tab === "export" && isDirectMasterExport) && (
+          <WizardStepper
+            step={tab === "export" ? exportStep : importStep}
+            labels={
+              tab === "export"
+                ? [t("backup.stepExport1"), t("backup.stepExport2")]
+                : [t("backup.stepImport1"), t("backup.stepImport2")]
+            }
+          />
+        )}
 
         {tab === "export" ? (
           exportStep === 1 ? (
             <div className="flex flex-col gap-4">
-              {/* Export Format Selector (v0.7.0) */}
+              {/* Export Format Selector */}
               <div className="flex flex-col gap-1.5">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                   {t("export.formatLabel")}
@@ -534,88 +682,88 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
               </div>
 
               {exportFormat === "plaintext_csv" ? (
-                <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300">
-                  <AlertTriangle size={15} className="shrink-0 mt-0.5" />
-                  <p className="leading-relaxed font-medium">{t("export.csvWarning")}</p>
+                <div className="py-4 px-4 rounded-2xl bg-zinc-50/80 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 flex flex-col items-center text-center gap-1.5">
+                  <AlertTriangle size={24} aria-hidden="true" className="text-rose-600 dark:text-rose-400 shrink-0 mb-0.5" />
+                  <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                    {t("export.csvWarningHeading")}
+                  </p>
+                  <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300 text-pretty max-w-sm">
+                    {t("export.csvWarning")}
+                  </p>
                 </div>
               ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUseCustomPassword(false);
-                    setError(null);
-                  }}
-                  className={`p-3.5 rounded-2xl border text-left flex flex-col gap-1.5 transition-colors cursor-pointer ${
-                    !useCustomPassword
-                      ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100"
-                      : "bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <Shield size={15} className="shrink-0" />
-                    <span className="text-sm font-bold">{t("backup.useMasterPwd")}</span>
-                  </div>
-                  <p
-                    className={`text-xs leading-relaxed ${
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUseCustomPassword(false);
+                      setError(null);
+                    }}
+                    className={`p-3.5 rounded-2xl border text-left flex flex-col gap-1.5 transition-colors cursor-pointer ${
                       !useCustomPassword
-                        ? "text-zinc-300 dark:text-zinc-600"
-                        : "text-zinc-500 dark:text-zinc-400"
+                        ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100"
+                        : "bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
                     }`}
                   >
-                    {t("backup.useMasterPwdDesc")}
-                  </p>
-                </button>
+                    <div className="flex items-center gap-2">
+                      <Shield size={15} className="shrink-0" />
+                      <span className="text-sm font-bold">{t("backup.useMasterPwd")}</span>
+                    </div>
+                    <p
+                      className={`text-xs leading-relaxed ${
+                        !useCustomPassword
+                          ? "text-zinc-300 dark:text-zinc-600"
+                          : "text-zinc-500 dark:text-zinc-400"
+                      }`}
+                    >
+                      {t("backup.useMasterPwdDesc")}
+                    </p>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUseCustomPassword(true);
-                    setError(null);
-                  }}
-                  className={`p-3.5 rounded-2xl border text-left flex flex-col gap-1.5 transition-colors cursor-pointer ${
-                    useCustomPassword
-                      ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100"
-                      : "bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <KeyRound size={15} className="shrink-0" />
-                    <span className="text-sm font-bold">{t("backup.useCustomPwd")}</span>
-                  </div>
-                  <p
-                    className={`text-xs leading-relaxed ${
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUseCustomPassword(true);
+                      setError(null);
+                    }}
+                    className={`p-3.5 rounded-2xl border text-left flex flex-col gap-1.5 transition-colors cursor-pointer ${
                       useCustomPassword
-                        ? "text-zinc-300 dark:text-zinc-600"
-                        : "text-zinc-500 dark:text-zinc-400"
+                        ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100"
+                        : "bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
                     }`}
                   >
-                    {t("backup.useCustomPwdDesc")}
-                  </p>
-                </button>
-              </div>
+                    <div className="flex items-center gap-2">
+                      <KeyRound size={15} className="shrink-0" />
+                      <span className="text-sm font-bold">{t("backup.useCustomPwd")}</span>
+                    </div>
+                    <p
+                      className={`text-xs leading-relaxed ${
+                        useCustomPassword
+                          ? "text-zinc-300 dark:text-zinc-600"
+                          : "text-zinc-500 dark:text-zinc-400"
+                      }`}
+                    >
+                      {t("backup.useCustomPwdDesc")}
+                    </p>
+                  </button>
+                </div>
               )}
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-                <Button type="button" variant="ghost" size="sm" onClick={handleClose}>
-                  {t("common.cancel")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    setError(null);
-                    setExportStep(2);
-                  }}
-                >
-                  <span>{t("backup.nextBtn")}</span>
-                  <ArrowRight size={14} />
-                </Button>
-              </div>
+              {isDirectMasterExport && (
+                <>
+                  <div className="flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-400 leading-relaxed">
+                    <Info size={15} aria-hidden="true" className="shrink-0" />
+                    <p className="text-pretty">
+                      <strong className="font-bold">{t("backup.warningPrefix")}</strong>{" "}
+                      <span>{t("backup.warningForgetPwd")}</span>
+                    </p>
+                  </div>
+                  <FormErrorSlot error={error} />
+                </>
+              )}
             </div>
           ) : (
-            <form onSubmit={handleExport} className="flex flex-col gap-4">
+            <form id={exportFormId} onSubmit={handleExport} className="flex flex-col gap-4">
               {exportFormat !== "pv_backup" && (
                 <Input
                   label={t("export.masterPasswordLabel")}
@@ -632,10 +780,9 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
                 />
               )}
               {exportFormat === "plaintext_csv" ? (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300">
-                  <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-                  <p className="leading-relaxed font-medium">{t("export.csvWarning")}</p>
-                </div>
+                <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
+                  {t("export.formatCsvDesc")}
+                </p>
               ) : !useCustomPassword ? (
                 <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
                   {t("backup.masterConfirmDesc")}
@@ -670,93 +817,102 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
                 </div>
               )}
 
-              {/* Minimalist Warning Line */}
-              <div className="flex items-start gap-1.5 text-xs text-rose-600 dark:text-rose-400">
-                <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-                <p className="leading-relaxed">
-                  <strong className="font-bold">{t("backup.warningPrefix")}</strong>{" "}
-                  <span className="font-semibold">{t("backup.warningForgetPwd")}</span>
-                </p>
-              </div>
-
-              {useCustomPassword && (
-                <div className="min-h-[18px]">
-                  {error && (
-                    <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
-                      {error}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {!useCustomPassword && error && (
-                <div className="min-h-[18px]">
-                  <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
-                    {error}
+              {/* Encrypted-backup password reminder (omitted for Plaintext CSV) */}
+              {exportFormat !== "plaintext_csv" && (
+                <div className="flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-400 leading-relaxed">
+                  <Info size={15} aria-hidden="true" className="shrink-0" />
+                  <p className="text-pretty">
+                    <strong className="font-bold">{t("backup.warningPrefix")}</strong>{" "}
+                    <span>{t("backup.warningForgetPwd")}</span>
                   </p>
                 </div>
               )}
 
-              <div className="flex justify-between gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setError(null);
-                    setCustomPassword("");
-                    setConfirmPassword("");
-                    setExportStep(1);
-                  }}
-                  disabled={isBusy}
-                >
-                  <ArrowLeft size={14} />
-                  <span>{t("backup.backBtn")}</span>
-                </Button>
-                <Button type="submit" variant="primary" size="sm" isLoading={isBusy}>
-                  <Download size={14} />
-                  <span>{isBusy ? t("backup.exporting") : t("backup.exportBtn")}</span>
-                </Button>
-              </div>
+              <FormErrorSlot error={error} />
             </form>
           )
         ) : importStep === 1 ? (
           <div className="flex flex-col gap-3.5">
-            {/* Import Source Grid */}
-            <div className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                {t("backup.importSourceLabel")}
-              </span>
-              <div className="grid grid-cols-2 gap-1.5">
-                {IMPORT_SOURCES.map((src) => (
-                  <button
-                    key={src.id}
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => {
-                      setImportSource(src.id);
-                      setSelectedFile(null);
-                      setPreview(null);
-                      setNeedsPassword(false);
-                      setImportPassword("");
-                      setError(null);
-                    }}
-                    className={`py-2 px-2.5 rounded-xl border text-xs font-medium text-left transition-colors cursor-pointer ${
-                      importSource === src.id
-                        ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100"
-                        : "bg-white dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
-                    }`}
-                  >
-                    {t(src.labelKey)}
-                  </button>
-                ))}
+            {/* Tier 1: Primary PassVisor Encrypted Backup Card */}
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => selectImportSource("pvbackup")}
+              className={`p-3.5 rounded-2xl border text-left flex flex-col gap-1.5 transition-colors cursor-pointer ${
+                importSource === "pvbackup"
+                  ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100"
+                  : "bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Lock size={14} aria-hidden="true" className="shrink-0" />
+                  <span className="text-xs font-bold truncate">
+                    {t("backup.sourcePvbackup")}
+                  </span>
+                </div>
+                <span
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                    importSource === "pvbackup"
+                      ? "bg-white/15 text-white dark:bg-zinc-900/15 dark:text-zinc-900"
+                      : "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+                  }`}
+                >
+                  {t("backup.importPrimaryBadge")}
+                </span>
               </div>
+              <p
+                className={`text-[11px] leading-relaxed ${
+                  importSource === "pvbackup"
+                    ? "text-zinc-300 dark:text-zinc-600"
+                    : "text-zinc-500 dark:text-zinc-400"
+                }`}
+              >
+                {t("backup.importPrimaryDesc")}
+              </p>
+            </button>
+
+            {/* Tier 2: Grouped Third-Party Sources */}
+            <div className="flex flex-col gap-2.5 pt-2 border-t border-zinc-200/80 dark:border-zinc-800/80">
+              <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                {t("backup.importOtherHeading")}
+              </span>
+
+              {(
+                [
+                  { key: "managers" as const, heading: t("backup.importOtherGroupManagers") },
+                  { key: "browsers" as const, heading: t("backup.importOtherGroupBrowsers") },
+                ]
+              ).map((grp) => (
+                <div key={grp.key} className="flex flex-col gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 px-0.5">
+                    {grp.heading}
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {IMPORT_SOURCES.filter((s) => s.group === grp.key).map((src) => (
+                      <button
+                        key={src.id}
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => selectImportSource(src.id)}
+                        className={`py-2 px-2.5 rounded-xl border text-xs font-medium text-left transition-colors cursor-pointer ${
+                          importSource === src.id
+                            ? "bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-950 dark:border-zinc-100"
+                            : "bg-white dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
+                        }`}
+                      >
+                        {t(src.labelKey)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
 
             {/* File Selector */}
             <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/60">
               <div className="flex items-center gap-2 min-w-0">
-                <FileUp size={15} className="shrink-0 text-zinc-500" />
+                <FileUp size={15} aria-hidden="true" className="shrink-0 text-zinc-500" />
                 <span className="text-xs text-zinc-700 dark:text-zinc-300 truncate">
                   {selectedFile ? selectedFile.displayName : `${t("backup.selectedFileLabel")}: —`}
                 </span>
@@ -772,29 +928,13 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
                 {t("backup.chooseFileBtn")}
               </Button>
             </div>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-              <Button type="button" variant="ghost" size="sm" onClick={handleClose}>
-                {t("common.cancel")}
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                disabled={!selectedFile}
-                onClick={handleContinueImport}
-              >
-                <span>{t("backup.nextBtn")}</span>
-                <ArrowRight size={14} />
-              </Button>
-            </div>
           </div>
         ) : (
           <div className="flex flex-col gap-3.5">
             {/* Compact Selected File Line */}
             <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/60">
               <div className="flex items-center gap-2 min-w-0">
-                <FileUp size={14} className="shrink-0 text-zinc-500" />
+                <FileUp size={14} aria-hidden="true" className="shrink-0 text-zinc-500" />
                 <span className="text-xs font-medium text-zinc-800 dark:text-zinc-200 truncate">
                   {selectedFile?.displayName}
                 </span>
@@ -812,7 +952,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
                 </span>
               </div>
             ) : needsPassword && !preview ? (
-              <form id="unlock-backup-form" onSubmit={handleUnlockAndInspect} className="flex flex-col gap-3">
+              <form id={unlockFormId} onSubmit={handleUnlockAndInspect} className="flex flex-col gap-3">
                 <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
                   {t("backup.unlockNeededHint")}
                 </p>
@@ -828,21 +968,15 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
                   spotlight
                   autoFocus
                 />
-                <div className="min-h-[20px] flex items-center justify-center text-center">
-                  {error && (
-                    <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
-                      {error}
-                    </p>
-                  )}
-                </div>
+                <FormErrorSlot error={error} align="center" />
               </form>
             ) : (
               <div className="flex flex-col gap-3">
-                {/* 1. Inspection Result (top, left-aligned with action below) */}
+                {/* 1. Inspection Result */}
                 {preview && (
                   <div className="flex flex-col gap-1 px-0.5 animate-fade-in">
                     <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-                      <CheckCircle2 size={15} className="shrink-0" />
+                      <CheckCircle2 size={15} aria-hidden="true" className="shrink-0" />
                       <p className="text-xs font-semibold">
                         {t("backup.previewSummary", {
                           total: preview.totalEntries,
@@ -885,57 +1019,9 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
                   </div>
                 )}
 
-                {/* Reserved Error Slot */}
-                <div className="min-h-[18px] flex items-center px-0.5 select-none">
-                  {error && (
-                    <p
-                      role="alert"
-                      className="text-xs font-medium text-rose-600 dark:text-rose-400 animate-fade-in"
-                    >
-                      {error}
-                    </p>
-                  )}
-                </div>
+                <FormErrorSlot error={error} />
               </div>
             )}
-
-            <div className="flex justify-between gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={handleBackImport}
-                disabled={isBusy}
-              >
-                <ArrowLeft size={14} />
-                <span>{t("backup.backBtn")}</span>
-              </Button>
-
-              {needsPassword && !preview ? (
-                <Button
-                  type="submit"
-                  form="unlock-backup-form"
-                  variant="primary"
-                  size="sm"
-                  disabled={isInspecting}
-                >
-                  <KeyRound size={14} />
-                  <span>{t("backup.unlockBtn")}</span>
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  disabled={!preview || isInspecting}
-                  isLoading={isBusy}
-                  onClick={() => void handleExecuteImport()}
-                >
-                  <HardDriveUpload size={14} />
-                  <span>{isBusy ? t("backup.importing") : t("backup.importBtn")}</span>
-                </Button>
-              )}
-            </div>
           </div>
         )}
       </div>

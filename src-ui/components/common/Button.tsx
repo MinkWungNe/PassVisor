@@ -22,7 +22,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 // - When `icon` is provided and `isLoading` is true, swaps the icon in-place
 //   for a matching spinner so text never shifts or double-icons.
 // ----------------------------------------------------------------------------
-export const Button: React.FC<ButtonProps> = ({
+export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(({
   variant = "primary",
   size = "md",
   isLoading = false,
@@ -32,7 +32,7 @@ export const Button: React.FC<ButtonProps> = ({
   children,
   className = "",
   ...props
-}) => {
+}, ref) => {
   const baseClasses =
     "inline-flex items-center justify-center font-medium rounded-xl whitespace-nowrap [&>svg]:shrink-0 transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-950 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer select-none active:scale-[0.98]";
 
@@ -68,6 +68,7 @@ export const Button: React.FC<ButtonProps> = ({
 
   return (
     <button
+      ref={ref}
       disabled={disabled || isLoading}
       className={`${baseClasses} ${sizeClasses} ${variantClasses} ${shakeClasses} ${className}`}
       {...props}
@@ -83,4 +84,6 @@ export const Button: React.FC<ButtonProps> = ({
       {children}
     </button>
   );
-};
+});
+
+Button.displayName = "Button";
