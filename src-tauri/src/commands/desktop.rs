@@ -111,34 +111,48 @@ pub async fn get_browser_extension_status(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<BrowserExtensionStatus, CommandError> {
-    let conn = state
-        .db
-        .lock()
-        .map_err(|e| CommandError::InternalError(e.to_string()))?;
-    let registered = matches!(
-        db::get_setting(&conn, SETTING_BROWSER_HOST_REGISTERED)?.as_deref(),
-        Some("1") | Some("true")
-    );
-    let extension_id = db::get_setting(&conn, SETTING_BROWSER_EXT_ID)?.filter(|s| !s.is_empty());
-    let manifest_path = if registered {
-        resolve_desktop_data_dir(&app)
-            .ok()
-            .map(|d| {
+    #[cfg(mobile)]
+    {
+        let _ = (app, state);
+        return Ok(BrowserExtensionStatus {
+            supported: false,
+            registered: false,
+            extension_id: None,
+            manifest_path: None,
+            is_portable: false,
+        });
+    }
+
+    #[cfg(not(mobile))]
+    {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        let registered = matches!(
+            db::get_setting(&conn, SETTING_BROWSER_HOST_REGISTERED)?.as_deref(),
+            Some("1") | Some("true")
+        );
+        let extension_id =
+            db::get_setting(&conn, SETTING_BROWSER_EXT_ID)?.filter(|s| !s.is_empty());
+        let manifest_path = if registered {
+            resolve_desktop_data_dir(&app).ok().map(|d| {
                 d.join(crate::native_host::MANIFEST_FILENAME)
                     .to_string_lossy()
                     .into_owned()
             })
-    } else {
-        None
-    };
+        } else {
+            None
+        };
 
-    Ok(BrowserExtensionStatus {
-        supported: crate::native_host::is_native_host_supported(),
-        registered,
-        extension_id,
-        manifest_path,
-        is_portable: state.storage_mode == StorageMode::Portable,
-    })
+        Ok(BrowserExtensionStatus {
+            supported: crate::native_host::is_native_host_supported(),
+            registered,
+            extension_id,
+            manifest_path,
+            is_portable: state.storage_mode == StorageMode::Portable,
+        })
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -162,36 +176,48 @@ pub async fn register_browser_host(
 ) -> Result<BrowserExtensionStatus, CommandError> {
     let _key = state.get_active_session_key()?;
 
-    if !crate::native_host::is_native_host_supported() {
+    #[cfg(mobile)]
+    {
+        let _ = (app, extension_id);
         return Err(CommandError::InvalidInput(
-            "Browser Native Messaging registration is not supported on this platform.".to_string(),
+            "Browser Native Messaging registration is not supported on mobile.".to_string(),
         ));
     }
 
-    let valid_id = crate::native_host::validate_extension_id(&extension_id)
-        .map_err(CommandError::InvalidInput)?;
-    let data_dir = resolve_desktop_data_dir(&app)?;
-    let exe_path =
-        std::env::current_exe().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    #[cfg(not(mobile))]
+    {
+        if !crate::native_host::is_native_host_supported() {
+            return Err(CommandError::InvalidInput(
+                "Browser Native Messaging registration is not supported on this platform."
+                    .to_string(),
+            ));
+        }
 
-    let manifest_str =
-        crate::native_host::register_native_host(&data_dir, &exe_path, &valid_id)
-            .map_err(CommandError::InternalError)?;
+        let valid_id = crate::native_host::validate_extension_id(&extension_id)
+            .map_err(CommandError::InvalidInput)?;
+        let data_dir = resolve_desktop_data_dir(&app)?;
+        let exe_path =
+            std::env::current_exe().map_err(|e| CommandError::InternalError(e.to_string()))?;
 
-    let conn = state
-        .db
-        .lock()
-        .map_err(|e| CommandError::InternalError(e.to_string()))?;
-    db::set_setting(&conn, SETTING_BROWSER_EXT_ID, &valid_id)?;
-    db::set_setting(&conn, SETTING_BROWSER_HOST_REGISTERED, "1")?;
+        let manifest_str =
+            crate::native_host::register_native_host(&data_dir, &exe_path, &valid_id)
+                .map_err(CommandError::InternalError)?;
 
-    Ok(BrowserExtensionStatus {
-        supported: true,
-        registered: true,
-        extension_id: Some(valid_id),
-        manifest_path: Some(manifest_str),
-        is_portable: state.storage_mode == StorageMode::Portable,
-    })
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        db::set_setting(&conn, SETTING_BROWSER_EXT_ID, &valid_id)?;
+        db::set_setting(&conn, SETTING_BROWSER_HOST_REGISTERED, "1")?;
+
+        Ok(BrowserExtensionStatus {
+            supported: true,
+            registered: true,
+            extension_id: Some(valid_id),
+            manifest_path: Some(manifest_str),
+            is_portable: state.storage_mode == StorageMode::Portable,
+        })
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -213,24 +239,40 @@ pub async fn unregister_browser_host(
 ) -> Result<BrowserExtensionStatus, CommandError> {
     let _key = state.get_active_session_key()?;
 
-    if let Ok(data_dir) = resolve_desktop_data_dir(&app) {
-        crate::native_host::unregister_native_host(&data_dir)
-            .map_err(CommandError::InternalError)?;
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        return Ok(BrowserExtensionStatus {
+            supported: false,
+            registered: false,
+            extension_id: None,
+            manifest_path: None,
+            is_portable: false,
+        });
     }
 
-    let conn = state
-        .db
-        .lock()
-        .map_err(|e| CommandError::InternalError(e.to_string()))?;
-    db::set_setting(&conn, SETTING_BROWSER_HOST_REGISTERED, "0")?;
+    #[cfg(not(mobile))]
+    {
+        if let Ok(data_dir) = resolve_desktop_data_dir(&app) {
+            crate::native_host::unregister_native_host(&data_dir)
+                .map_err(CommandError::InternalError)?;
+        }
 
-    Ok(BrowserExtensionStatus {
-        supported: crate::native_host::is_native_host_supported(),
-        registered: false,
-        extension_id: db::get_setting(&conn, SETTING_BROWSER_EXT_ID)?.filter(|s| !s.is_empty()),
-        manifest_path: None,
-        is_portable: state.storage_mode == StorageMode::Portable,
-    })
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        db::set_setting(&conn, SETTING_BROWSER_HOST_REGISTERED, "0")?;
+
+        Ok(BrowserExtensionStatus {
+            supported: crate::native_host::is_native_host_supported(),
+            registered: false,
+            extension_id: db::get_setting(&conn, SETTING_BROWSER_EXT_ID)?
+                .filter(|s| !s.is_empty()),
+            manifest_path: None,
+            is_portable: state.storage_mode == StorageMode::Portable,
+        })
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -250,13 +292,18 @@ pub async fn tray_open_main_window(
     app: tauri::AppHandle,
     view: Option<String>,
 ) -> Result<(), CommandError> {
-    if let Some(tray_win) = app.get_webview_window("tray-menu") {
-        let _ = tray_win.hide();
+    #[cfg(not(mobile))]
+    {
+        if let Some(tray_win) = app.get_webview_window("tray-menu") {
+            let _ = tray_win.hide();
+        }
+        crate::show_main_window(&app);
+        if let Some(target_view) = view.filter(|v| !v.trim().is_empty()) {
+            let _ = tauri::Emitter::emit(&app, "tray-navigate", target_view);
+        }
     }
-    crate::show_main_window(&app);
-    if let Some(target_view) = view.filter(|v| !v.trim().is_empty()) {
-        let _ = tauri::Emitter::emit(&app, "tray-navigate", target_view);
-    }
+    #[cfg(mobile)]
+    let _ = (app, view);
     Ok(())
 }
 

@@ -620,7 +620,7 @@ class AutofillAuthActivity : AppCompatActivity() {
       passkeyUserName = user?.optString("name", "") ?: ""
       passkeyUserDisplayName = user?.optString("displayName", passkeyUserName) ?: passkeyUserName
       passkeyChallenge = json.optString("challenge", "")
-      passkeyOrigin = req.callingAppInfo.origin ?: "https://$passkeyRpId"
+      passkeyOrigin = pkReq.origin?.takeIf { it.isNotBlank() } ?: "https://$passkeyRpId"
     } else if (mode == MODE_PASSKEY_GET) {
       val req = PendingIntentHandler.retrieveProviderGetCredentialRequest(intent) ?: return
       val opt = req.credentialOptions.filterIsInstance<GetPublicKeyCredentialOption>().firstOrNull()
@@ -632,7 +632,7 @@ class AutofillAuthActivity : AppCompatActivity() {
       }
       passkeyRpId = json.optString("rpId", "")
       passkeyChallenge = json.optString("challenge", "")
-      passkeyOrigin = req.callingAppInfo.origin ?: "https://$passkeyRpId"
+      passkeyOrigin = "https://$passkeyRpId"
       val allowArr = json.optJSONArray("allowCredentials")
       val ids = JSONArray()
       if (allowArr != null) {
