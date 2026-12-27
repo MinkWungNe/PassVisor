@@ -179,6 +179,7 @@ pub async fn exec_recover_vault_with_key(
     validate_new_master_password(&new_master_password)?;
 
     let _kdf_guard = state.acquire_kdf_guard()?;
+    let _sync_guard = state.acquire_sync_guard()?;
 
     // Step 1. Parse and validate the user-supplied Recovery Key format
     let recovery_key = recovery::parse_recovery_key(&recovery_key_input)?;
@@ -241,7 +242,12 @@ pub async fn recover_vault_with_key(
 
 #[cfg(test)]
 mod tests {
-    use super::GeneratedRecoveryKey;
+    use super::{exec_recover_vault_with_key, GeneratedRecoveryKey};
+    use crate::commands::error::CommandError;
+    use crate::commands::state::AppState;
+    use crate::db;
+    use rusqlite::Connection;
+    use zeroize::Zeroizing;
 
     #[test]
     fn test_generated_recovery_key_debug_redacts_secret() {
@@ -254,5 +260,23 @@ mod tests {
         assert!(!dbg.contains("PV-AAAA-BBBB-CCCC-DDDD"));
         assert!(dbg.contains("[REDACTED]"));
         assert!(dbg.contains("DDDD"));
+    }
+
+    #[test]
+    fn test_recover_vault_rejects_when_sync_in_flight() {
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_schema(&conn).unwrap();
+        let state = AppState::new(conn);
+
+        let _sync_guard = state.acquire_sync_guard().unwrap();
+        tauri::async_runtime::block_on(async {
+            let res = exec_recover_vault_with_key(
+                &state,
+                Zeroizing::new("PV-AAAA-BBBB-CCCC-DDDD".to_string()),
+                Zeroizing::new("NewMaster#123".to_string()),
+            )
+            .await;
+            assert!(matches!(res, Err(CommandError::SyncInProgress)));
+        });
     }
 }

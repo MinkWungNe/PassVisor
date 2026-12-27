@@ -1016,36 +1016,47 @@ pub fn sync_payload_categories_change(
     old_name: &str,
     new_name: Option<&str>,
 ) -> Result<usize, DbError> {
-    let headers = list_entry_headers_with_meta(conn, master_key)?;
-    let old_lower = old_name.to_lowercase();
-    let mut updated_count = 0usize;
-    for h in headers {
-        if !h.categories.iter().any(|c| c.to_lowercase() == old_lower) {
-            continue;
-        }
-        if let Some(mut entry) = get_entry_by_id(conn, master_key, &h.id)? {
-            let mut next_cats: Vec<String> = entry
-                .categories
-                .iter()
-                .filter_map(|c| {
-                    if c.to_lowercase() == old_lower {
-                        new_name.map(String::from)
-                    } else {
-                        Some(c.clone())
-                    }
-                })
-                .collect();
-            if next_cats.is_empty() {
-                next_cats.push("note".to_string());
+    let run = |c: &Connection| -> Result<usize, DbError> {
+        let headers = list_entry_headers_with_meta(c, master_key)?;
+        let old_lower = old_name.to_lowercase();
+        let mut updated_count = 0usize;
+        for h in headers {
+            if !h.categories.iter().any(|c| c.to_lowercase() == old_lower) {
+                continue;
             }
-            entry.category = next_cats[0].clone();
-            entry.categories = next_cats;
-            entry.updated_at = current_unix_timestamp();
-            update_entry(conn, master_key, &entry)?;
-            updated_count += 1;
+            if let Some(mut entry) = get_entry_by_id(c, master_key, &h.id)? {
+                let mut next_cats: Vec<String> = entry
+                    .categories
+                    .iter()
+                    .filter_map(|c| {
+                        if c.to_lowercase() == old_lower {
+                            new_name.map(String::from)
+                        } else {
+                            Some(c.clone())
+                        }
+                    })
+                    .collect();
+                if next_cats.is_empty() {
+                    next_cats.push("note".to_string());
+                }
+                entry.category = next_cats[0].clone();
+                entry.categories = next_cats;
+                entry.updated_at = current_unix_timestamp();
+                update_entry(c, master_key, &entry)?;
+                updated_count += 1;
+            }
         }
+        Ok(updated_count)
+    };
+
+    if conn.is_autocommit() {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        let updated = run(&tx)?;
+        tx.commit()?;
+        Ok(updated)
+    } else {
+        run(conn)
     }
-    Ok(updated_count)
 }
 
 fn payload_matches_query(payload: &VaultItemPayload, query_lower: &str) -> bool {
@@ -1720,11 +1731,21 @@ pub fn save_passkey_to_vault(
         created_at: now,
         updated_at: now,
     };
-    create_entry(conn, master_key, &entry)?;
-    update_entry_payload_passkeys(conn, master_key, &entry_id, |list| {
-        list.push(cred);
-        true
-    })?;
+    if conn.is_autocommit() {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        create_entry(&tx, master_key, &entry)?;
+        update_entry_payload_passkeys(&tx, master_key, &entry_id, |list| {
+            list.push(cred);
+            true
+        })?;
+        tx.commit()?;
+    } else {
+        create_entry(conn, master_key, &entry)?;
+        update_entry_payload_passkeys(conn, master_key, &entry_id, |list| {
+            list.push(cred);
+            true
+        })?;
+    }
 
     Ok(entry_id)
 }

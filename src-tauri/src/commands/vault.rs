@@ -404,6 +404,7 @@ pub async fn exec_change_master_password(
     }
 
     let _kdf_guard = state.acquire_kdf_guard()?;
+    let _sync_guard = state.acquire_sync_guard()?;
     let _active_key = state.get_active_session_key()?;
 
     let (current_salt, current_params) = {
@@ -545,11 +546,30 @@ mod tests {
     use zeroize::Zeroizing;
 
     use super::{
-        exec_init_vault, exec_unlock_vault, validate_new_master_password, MAX_MASTER_PASSWORD_LEN,
+        exec_change_master_password, exec_init_vault, exec_unlock_vault,
+        validate_new_master_password, MAX_MASTER_PASSWORD_LEN,
     };
     use crate::commands::error::CommandError;
     use crate::commands::state::AppState;
     use crate::db;
+
+    #[test]
+    fn test_change_master_password_rejects_when_sync_in_flight() {
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_schema(&conn).unwrap();
+        let state = AppState::new(conn);
+
+        let _sync_guard = state.acquire_sync_guard().unwrap();
+        tauri::async_runtime::block_on(async {
+            let res = exec_change_master_password(
+                &state,
+                Zeroizing::new("OldPass#123".to_string()),
+                Zeroizing::new("NewPass#456".to_string()),
+            )
+            .await;
+            assert!(matches!(res, Err(CommandError::SyncInProgress)));
+        });
+    }
 
     #[test]
     fn test_master_password_rejects_whitespace_oversized_and_empty_unlock() {

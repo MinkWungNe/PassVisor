@@ -4,6 +4,7 @@
 //              inactivity auto-lock timer management for PassVisor IPC commands.
 // ============================================================================
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard};
 use std::time::{Duration, Instant};
@@ -82,7 +83,10 @@ impl VaultSession {
         }
 
         self.touch();
-        Ok(self.master_key.as_ref().unwrap().clone())
+        self.master_key
+            .as_ref()
+            .cloned()
+            .ok_or(CommandError::VaultLocked)
     }
 }
 
@@ -103,6 +107,7 @@ pub type SyncFlightGuard<'a> = FlightGuard<'a>;
 /// Shared application state managed by Tauri across IPC threads.
 pub struct AppState {
     pub db: Arc<Mutex<Connection>>,
+    pub db_path: Option<PathBuf>,
     pub session: RwLock<VaultSession>,
     pub storage_mode: StorageMode,
     kdf_in_flight: AtomicBool,
@@ -161,6 +166,7 @@ impl AppState {
     ) -> Self {
         Self {
             db: Arc::new(Mutex::new(conn)),
+            db_path: None,
             session: RwLock::new(VaultSession::new(timeout_secs)),
             storage_mode,
             kdf_in_flight: AtomicBool::new(false),
@@ -169,6 +175,12 @@ impl AppState {
             pending_join_oauth: Mutex::new(None),
             pending_replace_sync: Mutex::new(None),
         }
+    }
+
+    /// Attaches the active on-disk SQLite path so export commands cannot overwrite `vault.db`.
+    pub fn with_db_path(mut self, path: PathBuf) -> Self {
+        self.db_path = Some(path);
+        self
     }
 
     /// Acquires exclusive permission to run an Argon2id KDF operation, rejecting concurrent calls.
@@ -245,5 +257,26 @@ impl AppState {
     pub fn get_active_session_key(&self) -> Result<Zeroizing<[u8; 32]>, CommandError> {
         let mut session = self.write_session()?;
         session.get_key_if_active()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_vault_session_locked_returns_err_without_panic() {
+        let mut session = VaultSession::new(300);
+        assert!(matches!(
+            session.get_key_if_active(),
+            Err(CommandError::VaultLocked)
+        ));
+        session.unlock(Zeroizing::new([0x77u8; 32]));
+        assert_eq!(*session.get_key_if_active().unwrap(), [0x77u8; 32]);
+        session.lock();
+        assert!(matches!(
+            session.get_key_if_active(),
+            Err(CommandError::VaultLocked)
+        ));
     }
 }

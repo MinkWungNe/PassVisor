@@ -102,7 +102,8 @@ pub fn run() {
             .unwrap_or(commands::DEFAULT_AUTO_LOCK_TIMEOUT_SECS);
             let saved_minimize_to_tray = db::get_minimize_to_tray(&conn).unwrap_or(false);
             let app_state =
-                commands::AppState::with_timeout_and_mode(conn, saved_timeout, location.mode);
+                commands::AppState::with_timeout_and_mode(conn, saved_timeout, location.mode)
+                    .with_db_path(location.db_path.clone());
             app_state.set_minimize_to_tray_flag(saved_minimize_to_tray);
             app.manage(app_state);
 

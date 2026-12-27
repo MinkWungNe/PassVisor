@@ -491,6 +491,12 @@ pub fn apply_vault_import_with_attachments(
     attachments: &[BackupAttachment],
     conflict_mode: ConflictMode,
 ) -> Result<ImportResult, DbError> {
+    if entries.len() > super::importers::MAX_IMPORT_ENTRIES {
+        return Err(DbError::InvalidBackupFormat(format!(
+            "Backup exceeds maximum limit of {} entries.",
+            super::importers::MAX_IMPORT_ENTRIES
+        )));
+    }
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
 
     let mut valid_categories: HashMap<String, String> = [
@@ -619,10 +625,20 @@ pub fn apply_vault_import_with_attachments(
         }
     }
 
+    let max_b64_len = super::attachments::MAX_ATTACHMENT_BYTES
+        .div_ceil(3)
+        .saturating_mul(4)
+        .saturating_add(4);
     for att in attachments {
         let Some(target_entry_id) = old_to_new_entry_id.get(&att.entry_id) else {
             continue;
         };
+        if att.data_b64.len() > max_b64_len {
+            return Err(DbError::InvalidBackupFormat(format!(
+                "Backup attachment '{}' exceeds maximum size limit.",
+                att.filename
+            )));
+        }
         if let Ok(raw_bytes) = crate::sync::encoding::base64_decode(&att.data_b64) {
             let raw_bytes = Zeroizing::new(raw_bytes);
             let _ = super::attachments::add_entry_attachment(
@@ -648,7 +664,10 @@ pub fn apply_vault_import_with_attachments(
 
 #[cfg(test)]
 mod tests {
-    use super::BackupAttachment;
+    use super::{apply_vault_import_with_attachments, BackupAttachment, ConflictMode};
+    use crate::db::{init_schema, DbError, MAX_ATTACHMENT_BYTES};
+    use crate::models::VaultEntry;
+    use rusqlite::Connection;
 
     #[test]
     fn test_backup_attachment_debug_redacts_data_b64() {
@@ -665,5 +684,38 @@ mod tests {
         let dbg = format!("{:?}", att);
         assert!(!dbg.contains("RFVNTVlfU0VDUkVUX0JBQ0tVUA=="));
         assert!(dbg.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn test_apply_vault_import_rejects_oversized_attachment_base64() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let key = [0x55u8; 32];
+        let mut entry = VaultEntry::default();
+        entry.id = "entry-dummy-1".to_string();
+        entry.title = "Dummy".to_string();
+        entry.category = "login".to_string();
+        entry.created_at = 100;
+        entry.updated_at = 100;
+        let oversized_b64 = "A".repeat(MAX_ATTACHMENT_BYTES.div_ceil(3) * 4 + 16);
+        let att = BackupAttachment {
+            id: "att-big".to_string(),
+            entry_id: "entry-dummy-1".to_string(),
+            filename: "huge.bin".to_string(),
+            mime_type: "application/octet-stream".to_string(),
+            size_bytes: MAX_ATTACHMENT_BYTES + 10,
+            data_b64: oversized_b64,
+            created_at: 100,
+            updated_at: 100,
+        };
+        let res = apply_vault_import_with_attachments(
+            &conn,
+            &key,
+            &[],
+            &[entry],
+            &[att],
+            ConflictMode::Overwrite,
+        );
+        assert!(matches!(res, Err(DbError::InvalidBackupFormat(_))));
     }
 }

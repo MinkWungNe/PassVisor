@@ -13,7 +13,7 @@ fn encode_with_alphabet(input: &[u8], alphabet: &[u8; 64], pad: bool) -> String 
     if input.is_empty() {
         return String::new();
     }
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    let mut out = String::with_capacity(input.len().div_ceil(3).saturating_mul(4));
     let mut i = 0;
     while i < input.len() {
         let b0 = input[i] as u32;
@@ -108,7 +108,7 @@ pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
         return Err("Invalid base64 length".to_string());
     }
 
-    let mut out = Vec::with_capacity((clean.len() * 3) / 4);
+    let mut out = Vec::with_capacity((clean.len() / 4).saturating_mul(3).saturating_add(3));
     let mut i = 0;
     while i < clean.len() {
         let c0 = clean[i];
@@ -213,4 +213,18 @@ pub fn url_decode(input: &str) -> Result<String, String> {
         }
     }
     String::from_utf8(out).map_err(|_| "Invalid UTF-8 in URL string".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_base64_roundtrip_and_invalid_inputs() {
+        let payload = b"PassVisor-dummy-sync-bytes-0123456789";
+        let enc = base64_encode(payload);
+        assert_eq!(base64_decode(&enc).unwrap(), payload);
+        assert!(base64_decode("A").is_err());
+        assert!(base64_decode("@@@@").is_err());
+    }
 }

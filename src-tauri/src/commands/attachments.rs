@@ -29,17 +29,24 @@ fn read_attachment_path(app: &AppHandle, file_path: &str) -> Result<(String, Zer
     if file_path.starts_with("content://") || file_path.starts_with("file://") {
         let url = tauri::Url::parse(file_path)
             .map_err(|e| CommandError::InvalidInput(format!("Invalid file URI: {}", e)))?;
+        let mut opts = OpenOptions::new();
+        opts.read(true);
+        let file = app
+            .fs()
+            .open(FilePath::Url(url), opts)
+            .map_err(|e| CommandError::InternalError(format!("Failed to open file URI: {}", e)))?;
         let bytes = Zeroizing::new(
-            app.fs()
-                .read(FilePath::Url(url))
-                .map_err(|e| CommandError::InternalError(format!("Failed to read file URI: {}", e)))?,
+            crate::util::read_reader_bounded(file, MAX_ATTACHMENT_BYTES).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::InvalidData {
+                    CommandError::InvalidInput(format!(
+                        "Attachment exceeds maximum size of {} MiB.",
+                        MAX_ATTACHMENT_BYTES / (1024 * 1024)
+                    ))
+                } else {
+                    CommandError::InternalError(format!("Failed to read file URI: {}", e))
+                }
+            })?,
         );
-        if bytes.len() > MAX_ATTACHMENT_BYTES {
-            return Err(CommandError::InvalidInput(format!(
-                "Attachment exceeds maximum size of {} MiB.",
-                MAX_ATTACHMENT_BYTES / (1024 * 1024)
-            )));
-        }
         let fallback_name = file_path
             .rsplit(['/', '%'])
             .next()
@@ -49,22 +56,22 @@ fn read_attachment_path(app: &AppHandle, file_path: &str) -> Result<(String, Zer
         Ok((fallback_name, bytes))
     } else {
         let path = PathBuf::from(file_path);
-        let meta = std::fs::metadata(&path)
-            .map_err(|e| CommandError::InternalError(format!("Failed to inspect file: {}", e)))?;
-        if meta.len() as usize > MAX_ATTACHMENT_BYTES {
-            return Err(CommandError::InvalidInput(format!(
-                "Attachment exceeds maximum size of {} MiB.",
-                MAX_ATTACHMENT_BYTES / (1024 * 1024)
-            )));
-        }
         let filename = path
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("attachment.bin")
             .to_string();
         let bytes = Zeroizing::new(
-            std::fs::read(&path)
-                .map_err(|e| CommandError::InternalError(format!("Failed to read file: {}", e)))?,
+            crate::util::read_file_bounded(&path, MAX_ATTACHMENT_BYTES).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::InvalidData {
+                    CommandError::InvalidInput(format!(
+                        "Attachment exceeds maximum size of {} MiB.",
+                        MAX_ATTACHMENT_BYTES / (1024 * 1024)
+                    ))
+                } else {
+                    CommandError::InternalError(format!("Failed to read file: {}", e))
+                }
+            })?,
         );
         Ok((filename, bytes))
     }
@@ -76,13 +83,24 @@ fn read_attachment_path(app: &AppHandle, file_path: &str) -> Result<(String, Zer
 //
 // Args:
 //   - app: Tauri application handle used for URI-based filesystem access.
+//   - db_path: Optional active SQLite vault path protected from accidental overwrite.
 //   - file_path: Destination filesystem path or `content://` / `file://` URI.
 //   - data: Plaintext attachment bytes to write.
 //
 // Return:
 //   - Result<(), CommandError>: Ok on successful write or I/O error.
 // ----------------------------------------------------------------------------
-fn write_attachment_path(app: &AppHandle, file_path: &str, data: &[u8]) -> Result<(), CommandError> {
+fn write_attachment_path(
+    app: &AppHandle,
+    db_path: Option<&std::path::Path>,
+    file_path: &str,
+    data: &[u8],
+) -> Result<(), CommandError> {
+    if crate::util::is_protected_vault_db_path(db_path, file_path) {
+        return Err(CommandError::InvalidInput(
+            "Cannot overwrite the active PassVisor vault database file.".to_string(),
+        ));
+    }
     if file_path.starts_with("content://") || file_path.starts_with("file://") {
         let url = tauri::Url::parse(file_path)
             .map_err(|e| CommandError::InvalidInput(format!("Invalid file URI: {}", e)))?;
@@ -95,7 +113,7 @@ fn write_attachment_path(app: &AppHandle, file_path: &str, data: &[u8]) -> Resul
         file.write_all(data)
             .map_err(|e| CommandError::InternalError(format!("Failed to write file URI: {}", e)))
     } else {
-        std::fs::write(PathBuf::from(file_path), data)
+        crate::util::atomic_write_file(&PathBuf::from(file_path), data, true)
             .map_err(|e| CommandError::InternalError(format!("Failed to write file: {}", e)))
     }
 }
@@ -193,7 +211,7 @@ pub async fn export_entry_attachment(
         plaintext
     };
     let len = bytes.len();
-    write_attachment_path(&app, &dest_path, &bytes)?;
+    write_attachment_path(&app, state.db_path.as_deref(), &dest_path, &bytes)?;
     Ok(len)
 }
 

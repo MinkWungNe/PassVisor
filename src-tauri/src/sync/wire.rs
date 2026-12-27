@@ -56,7 +56,7 @@ impl RemoteVaultManifest {
                 self.format_version
             )));
         }
-        if self.vault_id.trim().is_empty() || self.key_version < 1 {
+        if !crate::util::is_safe_vault_id(&self.vault_id) || self.key_version < 1 {
             return Err(SyncError::InvalidFormat(
                 "Invalid vault identifier or key_version in remote manifest".to_string(),
             ));
@@ -549,4 +549,39 @@ pub fn open_delta(
         ));
     }
     Ok(payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_manifest_rejects_traversal_vault_id() {
+        let mut manifest = RemoteVaultManifest {
+            format_version: SYNC_FORMAT_VERSION,
+            vault_id: "../../evil".to_string(),
+            key_version: 1,
+            salt_b64: base64_encode(&[0x11u8; 16]),
+            kdf_memory: 65536,
+            kdf_iterations: 3,
+            kdf_parallelism: 2,
+            verifier_b64: base64_encode(&[0x22u8; 64]),
+            latest_checkpoint_id: None,
+            latest_checkpoint_seq: 0,
+            updated_at: 1_700_000_000,
+        };
+        assert!(matches!(
+            manifest.validate_and_decode(),
+            Err(SyncError::InvalidFormat(_))
+        ));
+
+        manifest.vault_id = "C:\\Windows\\System32".to_string();
+        assert!(matches!(
+            manifest.validate_and_decode(),
+            Err(SyncError::InvalidFormat(_))
+        ));
+
+        manifest.vault_id = "550e8400-e29b-41d4-a716-446655440000".to_string();
+        assert!(manifest.validate_and_decode().is_ok());
+    }
 }

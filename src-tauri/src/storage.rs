@@ -116,7 +116,11 @@ pub fn ensure_writable_storage_dir(location: &StorageLocation) -> Result<(), Str
         ));
     }
 
-    let probe_path = location.data_dir.join(".passvisor_write_probe");
+    let probe_path = location.data_dir.join(format!(
+        ".passvisor_write_probe_{}_{:016x}",
+        std::process::id(),
+        rand::random::<u64>()
+    ));
     if let Err(err) = fs::write(&probe_path, b"ok") {
         return Err(format!(
             "PassVisor storage directory '{}' is not writable: {}. Move Portable folder out of protected system directories.",

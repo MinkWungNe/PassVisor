@@ -17,6 +17,11 @@ use crate::util::{unix_now_secs as current_unix_timestamp, uuid_v4 as generate_u
 use super::categories::validate_category_name;
 use super::error::DbError;
 
+pub const MAX_IMPORT_ENTRIES: usize = 50_000;
+pub const MAX_FIELDS_PER_ENTRY: usize = 256;
+pub const MAX_XML_DEPTH: usize = 64;
+const MAX_1PUX_UNCOMPRESSED: usize = 64 * 1024 * 1024;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThirdPartyFormat {
@@ -121,6 +126,9 @@ fn push_non_empty_field(
     field_type: FieldType,
     value: Option<&str>,
 ) {
+    if fields.len() >= MAX_FIELDS_PER_ENTRY {
+        return;
+    }
     if let Some(val) = value {
         let trimmed = val.trim();
         if !trimmed.is_empty() {
@@ -132,6 +140,16 @@ fn push_non_empty_field(
             });
         }
     }
+}
+
+fn ensure_entry_capacity(count: usize) -> Result<(), DbError> {
+    if count >= MAX_IMPORT_ENTRIES {
+        return Err(DbError::InvalidBackupFormat(format!(
+            "Import exceeds maximum limit of {} entries.",
+            MAX_IMPORT_ENTRIES
+        )));
+    }
+    Ok(())
 }
 
 fn register_folder_category(
@@ -183,6 +201,12 @@ pub fn parse_bitwarden_json(raw: &str) -> Result<ParsedImportBatch, DbError> {
         return Err(DbError::InvalidBackupFormat(
             "Encrypted Bitwarden JSON exports are not supported. Export unencrypted JSON or CSV instead.".to_string(),
         ));
+    }
+    if export.items.len() > MAX_IMPORT_ENTRIES {
+        return Err(DbError::InvalidBackupFormat(format!(
+            "Import exceeds maximum limit of {} entries.",
+            MAX_IMPORT_ENTRIES
+        )));
     }
 
     let now = current_unix_timestamp();
@@ -423,6 +447,7 @@ pub fn parse_bitwarden_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
             .map(|v| matches!(v.trim().to_lowercase().as_str(), "1" | "true" | "yes"))
             .unwrap_or(false);
 
+        ensure_entry_capacity(entries.len())?;
         entries.push(build_imported_entry(title, category, is_favorite, fields, notes, now));
     }
 
@@ -500,6 +525,7 @@ pub fn parse_chrome_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
             hostname_from_url(raw_url).unwrap_or_else(|| "Untitled".to_string())
         };
 
+        ensure_entry_capacity(entries.len())?;
         entries.push(build_imported_entry(title, "login".to_string(), false, fields, notes, now));
     }
 
@@ -580,6 +606,7 @@ pub fn parse_firefox_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
             });
 
         let title = hostname_from_url(raw_url).unwrap_or_else(|| "Untitled".to_string());
+        ensure_entry_capacity(entries.len())?;
         entries.push(build_imported_entry(title, "login".to_string(), false, fields, notes, now));
     }
 
@@ -672,6 +699,7 @@ pub fn parse_onepassword_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
             hostname_from_url(raw_url).unwrap_or_else(|| "Untitled".to_string())
         };
 
+        ensure_entry_capacity(entries.len())?;
         entries.push(build_imported_entry(title, category, false, fields, notes, now));
     }
 
@@ -759,6 +787,7 @@ pub fn parse_apple_csv(raw: &str) -> Result<ParsedImportBatch, DbError> {
         } else {
             hostname_from_url(raw_url).unwrap_or_else(|| "Untitled".to_string())
         };
+        ensure_entry_capacity(entries.len())?;
         entries.push(build_imported_entry(title, "login".to_string(), false, fields, notes, now));
     }
 
@@ -820,7 +849,15 @@ pub fn parse_keepass_xml(raw: &str) -> Result<ParsedImportBatch, DbError> {
                 let qname = e.name();
                 let name = qname.as_ref();
                 match name {
-                    "Group" => group_stack.push(String::new()),
+                    "Group" => {
+                        if group_stack.len() >= MAX_XML_DEPTH {
+                            return Err(DbError::InvalidBackupFormat(format!(
+                                "KeePass XML exceeds maximum nesting depth of {}.",
+                                MAX_XML_DEPTH
+                            )));
+                        }
+                        group_stack.push(String::new());
+                    }
                     "Name" if !in_entry && !group_stack.is_empty() => in_group_name = true,
                     "History" if in_entry => in_history = true,
                     "Entry" if !in_history => {
@@ -964,6 +1001,7 @@ pub fn parse_keepass_xml(raw: &str) -> Result<ParsedImportBatch, DbError> {
                             title = "Untitled".to_string();
                         }
                         let category = register_folder_category(group_name, "login", now, &mut seen_cats);
+                        ensure_entry_capacity(entries.len())?;
                         let mut entry = build_imported_entry(title, category, false, fields, notes, now);
                         entry.categories = super::entries::sanitize_entry_categories(&entry.category, &[]);
                         entries.push(entry);
@@ -988,7 +1026,6 @@ pub fn parse_keepass_xml(raw: &str) -> Result<ParsedImportBatch, DbError> {
 
 /// Extracts `export.data` from a `.1pux` ZIP archive (supports Stored=0 and Deflate=8, capped at 64 MiB).
 fn extract_1pux_export_data(zip_bytes: &[u8]) -> Result<Vec<u8>, DbError> {
-    const MAX_UNCOMPRESSED: usize = 64 * 1024 * 1024;
     let mut pos = 0usize;
     while pos + 30 <= zip_bytes.len() {
         let sig = u32::from_le_bytes([
@@ -1037,18 +1074,18 @@ fn extract_1pux_export_data(zip_bytes: &[u8]) -> Result<Vec<u8>, DbError> {
             let slice = &zip_bytes[data_start..data_end];
             return match method {
                 0 => {
-                    if slice.len() > MAX_UNCOMPRESSED {
+                    if slice.len() > MAX_1PUX_UNCOMPRESSED {
                         return Err(DbError::InvalidBackupFormat(".1pux export.data exceeds size limit.".to_string()));
                     }
                     Ok(slice.to_vec())
                 }
                 8 => {
-                    let mut decoder = DeflateDecoder::new(slice).take((MAX_UNCOMPRESSED + 1) as u64);
+                    let mut decoder = DeflateDecoder::new(slice).take((MAX_1PUX_UNCOMPRESSED + 1) as u64);
                     let mut out = Vec::new();
                     decoder
                         .read_to_end(&mut out)
                         .map_err(|e| DbError::InvalidBackupFormat(format!("Failed to deflate .1pux: {}", e)))?;
-                    if out.len() > MAX_UNCOMPRESSED {
+                    if out.len() > MAX_1PUX_UNCOMPRESSED {
                         return Err(DbError::InvalidBackupFormat(".1pux export.data exceeds size limit.".to_string()));
                     }
                     Ok(out)
@@ -1177,6 +1214,11 @@ pub fn parse_onepassword_1pux(raw_bytes: &[u8]) -> Result<ParsedImportBatch, DbE
     let json_bytes = if raw_bytes.starts_with(b"PK\x03\x04") {
         extract_1pux_export_data(raw_bytes)?
     } else {
+        if raw_bytes.len() > MAX_1PUX_UNCOMPRESSED {
+            return Err(DbError::InvalidBackupFormat(
+                ".1pux payload exceeds size limit.".to_string(),
+            ));
+        }
         raw_bytes.to_vec()
     };
 
@@ -1268,6 +1310,7 @@ pub fn parse_onepassword_1pux(raw_bytes: &[u8]) -> Result<ParsedImportBatch, DbE
                     continue;
                 }
 
+                ensure_entry_capacity(entries.len())?;
                 let mut entry = build_imported_entry(title, category, item.fav_index > 0, fields, notes, now);
                 entry.categories = super::entries::sanitize_entry_categories(&entry.category, &[]);
                 entries.push(entry);
@@ -1336,4 +1379,33 @@ pub fn parse_third_party_import_bytes(
     let text = std::str::from_utf8(raw)
         .map_err(|_| DbError::InvalidBackupFormat("Import file must be valid UTF-8.".to_string()))?;
     parse_third_party_import(text, format)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_importers_reject_excessive_xml_depth_and_oversized_1pux() {
+        // 1. KeePass XML exceeding MAX_XML_DEPTH nested <Group> tags must be rejected
+        let mut deep_xml = String::from("<KeePassFile><Root>");
+        for _ in 0..=MAX_XML_DEPTH {
+            deep_xml.push_str("<Group>");
+        }
+        for _ in 0..=MAX_XML_DEPTH {
+            deep_xml.push_str("</Group>");
+        }
+        deep_xml.push_str("</Root></KeePassFile>");
+        assert!(matches!(
+            parse_keepass_xml(&deep_xml),
+            Err(DbError::InvalidBackupFormat(_))
+        ));
+
+        // 2. Non-ZIP raw 1PUX payload exceeding MAX_1PUX_UNCOMPRESSED must be rejected before JSON parse
+        let oversized = vec![b' '; MAX_1PUX_UNCOMPRESSED + 1];
+        assert!(matches!(
+            parse_onepassword_1pux(&oversized),
+            Err(DbError::InvalidBackupFormat(_))
+        ));
+    }
 }

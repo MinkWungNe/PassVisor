@@ -25,7 +25,8 @@ pub fn init_schema(conn: &Connection) -> Result<(), DbError> {
     // Step 1. Configure SQLite pragmas for integrity and mobile crash resiliency
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
-         PRAGMA journal_mode = WAL;",
+         PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = FULL;",
     )?;
 
     // Step 2. Create durable Schema v2 tables (vault_meta, entries, categories, app_settings, key_slots)

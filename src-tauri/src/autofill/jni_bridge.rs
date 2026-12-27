@@ -254,6 +254,7 @@ pub extern "system" fn Java_com_minkwungne_passvisor_AutofillNativeBridge_isVaul
     let Ok(conn) = rusqlite::Connection::open(&db_path) else {
         return 0;
     };
+    let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
     match crate::db::is_vault_initialized(&conn) {
         Ok(true) => 1,
         _ => 0,

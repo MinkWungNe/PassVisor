@@ -3,6 +3,9 @@
 // Description: Small shared runtime helpers (UTC Unix timestamps and UUID v4).
 // ============================================================================
 
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 // ----------------------------------------------------------------------------
@@ -61,4 +64,280 @@ pub(crate) fn uuid_v4() -> String {
         bytes[8], bytes[9],
         bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
     )
+}
+
+/// Validates that a vault_id is a safe single path segment (`[A-Za-z0-9_-]`, 1..=64 chars).
+pub(crate) fn is_safe_vault_id(vault_id: &str) -> bool {
+    let len = vault_id.len();
+    (1..=64).contains(&len)
+        && vault_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Reads at most `max_bytes` from `reader`, failing with `InvalidData` if the stream exceeds the cap.
+pub(crate) fn read_reader_bounded<R: Read>(reader: R, max_bytes: usize) -> io::Result<Vec<u8>> {
+    let limit = (max_bytes as u64).saturating_add(1);
+    let mut buf = Vec::new();
+    reader.take(limit).read_to_end(&mut buf)?;
+    if buf.len() > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("File exceeds maximum allowed size of {} bytes.", max_bytes),
+        ));
+    }
+    Ok(buf)
+}
+
+/// Opens `path` and reads at most `max_bytes` without TOCTOU or unbounded heap allocation.
+pub(crate) fn read_file_bounded(path: &Path, max_bytes: usize) -> io::Result<Vec<u8>> {
+    let file = File::open(path)?;
+    read_reader_bounded(file, max_bytes)
+}
+
+/// Persists `bytes` to `target` via sibling temp file + `sync_all()` + OS-native atomic replace.
+pub(crate) fn atomic_write_file(
+    target: &Path,
+    bytes: &[u8],
+    allow_overwrite: bool,
+) -> io::Result<()> {
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+
+    let rand_suffix: u64 = rand::random();
+    let file_name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("blob");
+    let tmp_path = target.with_file_name(format!(
+        ".{}.tmp.{}.{:016x}",
+        file_name,
+        std::process::id(),
+        rand_suffix
+    ));
+
+    {
+        let mut f = File::create(&tmp_path)?;
+        if let Err(e) = f.write_all(bytes).and_then(|_| f.sync_all()) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    let replace_res = {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+
+        let src_wide: Vec<u16> = tmp_path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let dst_wide: Vec<u16> = target
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let flags = if allow_overwrite {
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+        } else {
+            MOVEFILE_WRITE_THROUGH
+        };
+        // SAFETY: Both `src_wide` and `dst_wide` are valid null-terminated UTF-16 buffers
+        // that remain alive for the entire duration of the synchronous `MoveFileExW` call.
+        let win_res = unsafe {
+            MoveFileExW(
+                PCWSTR(src_wide.as_ptr()),
+                PCWSTR(dst_wide.as_ptr()),
+                flags,
+            )
+        };
+        match win_res {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                if !allow_overwrite && target.exists() {
+                    Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        format!("Immutable file '{}' already exists", target.display()),
+                    ))
+                } else {
+                    Err(io::Error::other(e.to_string()))
+                }
+            }
+        }
+    };
+
+    #[cfg(not(target_os = "windows"))]
+    let replace_res = if allow_overwrite {
+        fs::rename(&tmp_path, target).map(|()| {
+            if let Some(parent) = target.parent() {
+                if let Ok(dir) = File::open(parent) {
+                    let _ = dir.sync_all();
+                }
+            }
+        })
+    } else {
+        fs::hard_link(&tmp_path, target).map(|()| {
+            let _ = fs::remove_file(&tmp_path);
+            if let Some(parent) = target.parent() {
+                if let Ok(dir) = File::open(parent) {
+                    let _ = dir.sync_all();
+                }
+            }
+        })
+    };
+
+    if let Err(e) = replace_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+
+    Ok(())
+}
+
+/// Normalizes a path by canonicalizing its existing parent directory while keeping the filename.
+fn normalize_path_for_compare(path: &Path) -> std::path::PathBuf {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(canon_parent) = fs::canonicalize(parent) {
+            return canon_parent.join(name);
+        }
+    }
+    path.to_path_buf()
+}
+
+/// Returns `true` if `dest_path` resolves to the active `vault.db` (or its `-wal`/`-shm` sidecars).
+pub(crate) fn is_protected_vault_db_path(db_path: Option<&Path>, dest_path: &str) -> bool {
+    let Some(db) = db_path else {
+        return false;
+    };
+    if dest_path.starts_with("content://") {
+        return false;
+    }
+    let candidate = if dest_path.starts_with("file://") {
+        match tauri::Url::parse(dest_path)
+            .ok()
+            .and_then(|u| u.to_file_path().ok())
+        {
+            Some(p) => p,
+            None => return false,
+        }
+    } else {
+        std::path::PathBuf::from(dest_path)
+    };
+
+    let norm_candidate = normalize_path_for_compare(&candidate);
+    let base_name = db.file_name().and_then(|n| n.to_str()).unwrap_or("vault.db");
+    let protected = [
+        normalize_path_for_compare(db),
+        normalize_path_for_compare(&db.with_file_name(format!("{}-wal", base_name))),
+        normalize_path_for_compare(&db.with_file_name(format!("{}-shm", base_name))),
+    ];
+
+    #[cfg(target_os = "windows")]
+    {
+        let cand_lower = norm_candidate.to_string_lossy().to_ascii_lowercase();
+        protected
+            .iter()
+            .any(|p| p.to_string_lossy().to_ascii_lowercase() == cand_lower)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        protected.iter().any(|p| *p == norm_candidate)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "passvisor_util_{}_{}_{:016x}",
+            label,
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn test_read_file_bounded_rejects_oversized_and_reads_within_limit() {
+        let dir = make_temp_dir("bounded");
+        let file_path = dir.join("sample.bin");
+        fs::write(&file_path, vec![0xABu8; 64]).unwrap();
+
+        let ok = read_file_bounded(&file_path, 64).unwrap();
+        assert_eq!(ok.len(), 64);
+
+        let err = read_file_bounded(&file_path, 63).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_is_safe_vault_id_and_protected_vault_db_path() {
+        assert!(is_safe_vault_id("550e8400-e29b-41d4-a716-446655440000"));
+        assert!(is_safe_vault_id("vault_01"));
+        assert!(!is_safe_vault_id(""));
+        assert!(!is_safe_vault_id("../escape"));
+        assert!(!is_safe_vault_id("a/b"));
+        assert!(!is_safe_vault_id("a\\b"));
+        assert!(!is_safe_vault_id(".."));
+        assert!(!is_safe_vault_id(&"a".repeat(65)));
+
+        let dir = make_temp_dir("dbguard");
+        let db = dir.join("vault.db");
+        fs::write(&db, b"dummy").unwrap();
+
+        assert!(is_protected_vault_db_path(Some(&db), &db.to_string_lossy()));
+        assert!(is_protected_vault_db_path(
+            Some(&db),
+            &dir.join("vault.db-wal").to_string_lossy()
+        ));
+        assert!(is_protected_vault_db_path(
+            Some(&db),
+            &dir.join("vault.db-shm").to_string_lossy()
+        ));
+        assert!(!is_protected_vault_db_path(
+            Some(&db),
+            &dir.join("backup.pvbackup").to_string_lossy()
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_atomic_write_file_overwrite_and_immutable_rejection() {
+        let dir = make_temp_dir("atomic");
+        let target = dir.join("manifest.json");
+
+        atomic_write_file(&target, b"{\"v\":1}", false).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"{\"v\":1}");
+
+        // Immutable write must refuse to overwrite an existing file
+        let err = atomic_write_file(&target, b"{\"v\":2}", false).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&target).unwrap(), b"{\"v\":1}");
+
+        // Overwrite replaces atomically and leaves no leftover temp files
+        atomic_write_file(&target, b"{\"v\":2}", true).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"{\"v\":2}");
+        let entries: Vec<_> = fs::read_dir(&dir).unwrap().flatten().collect();
+        assert_eq!(entries.len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

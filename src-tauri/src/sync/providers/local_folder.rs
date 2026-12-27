@@ -17,6 +17,9 @@ use super::super::{SyncError, SyncStorageProvider};
 // Provider Struct & Filesystem Helpers
 // ============================================================================
 
+const MAX_MANIFEST_BYTES: usize = 1024 * 1024; // 1 MiB
+const MAX_SYNC_BLOB_BYTES: usize = 64 * 1024 * 1024; // 64 MiB
+
 pub struct LocalFolderProvider {
     base_dir: PathBuf,
     vault_id: Option<String>,
@@ -40,6 +43,13 @@ impl LocalFolderProvider {
             return Err(SyncError::InvalidConfig(
                 "Sync folder path cannot be empty".to_string(),
             ));
+        }
+        if let Some(ref vid) = vault_id {
+            if !crate::util::is_safe_vault_id(vid) {
+                return Err(SyncError::InvalidConfig(
+                    "Unsafe vault identifier for local folder sync".to_string(),
+                ));
+            }
         }
         Ok(Self {
             base_dir: PathBuf::from(trimmed),
@@ -111,7 +121,7 @@ impl LocalFolderProvider {
                     let candidate = entry.path();
                     let manifest_path = candidate.join("manifest.json");
                     if manifest_path.is_file() {
-                        if let Ok(bytes) = fs::read(&manifest_path) {
+                        if let Ok(bytes) = crate::util::read_file_bounded(&manifest_path, MAX_MANIFEST_BYTES) {
                             if let Ok(m) = serde_json::from_slice::<RemoteVaultManifest>(&bytes) {
                                 if best.as_ref().map(|b| m.updated_at > b.0).unwrap_or(true) {
                                     best = Some((m.updated_at, candidate));
@@ -135,7 +145,7 @@ impl LocalFolderProvider {
             let candidate = entry.path();
             let manifest_path = candidate.join("manifest.json");
             if manifest_path.is_file() {
-                if let Ok(bytes) = fs::read(&manifest_path) {
+                if let Ok(bytes) = crate::util::read_file_bounded(&manifest_path, MAX_MANIFEST_BYTES) {
                     if let Ok(m) = serde_json::from_slice::<RemoteVaultManifest>(&bytes) {
                         if m.vault_id != expected_vault_id {
                             return Some(m);
@@ -160,69 +170,9 @@ impl LocalFolderProvider {
     //   - Result<(), SyncError>: Ok on atomic commit or Provider error on failure.
     // ----------------------------------------------------------------------------
     fn atomic_write(target: &Path, bytes: &[u8], allow_overwrite: bool) -> Result<(), SyncError> {
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                SyncError::Provider(format!("Failed to create directory '{}': {}", parent.display(), e))
-            })?;
-        }
-
-        let rand_suffix: u64 = rand::random();
-        let file_name = target
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("blob");
-        let tmp_path = target.with_file_name(format!(".{}.tmp.{:016x}", file_name, rand_suffix));
-
-        {
-            let mut f = File::create(&tmp_path).map_err(|e| {
-                SyncError::Provider(format!("Failed to create temp file '{}': {}", tmp_path.display(), e))
-            })?;
-            f.write_all(bytes).map_err(|e| {
-                let _ = fs::remove_file(&tmp_path);
-                SyncError::Provider(format!("Failed to write temp file: {}", e))
-            })?;
-            f.sync_all().map_err(|e| {
-                let _ = fs::remove_file(&tmp_path);
-                SyncError::Provider(format!("Failed to flush temp file: {}", e))
-            })?;
-        }
-
-        if !target.exists() {
-            return fs::rename(&tmp_path, target).map_err(|e| {
-                let _ = fs::remove_file(&tmp_path);
-                SyncError::Provider(format!("Failed to finalize '{}': {}", target.display(), e))
-            });
-        }
-
-        if !allow_overwrite {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(SyncError::Provider(format!(
-                "Immutable blob '{}' already exists",
-                target.display()
-            )));
-        }
-
-        // Windows-safe atomic overwrite using backup swap
-        let bak_path = target.with_file_name(format!(".{}.bak.{:016x}", file_name, rand_suffix));
-        fs::rename(target, &bak_path).map_err(|e| {
-            let _ = fs::remove_file(&tmp_path);
-            SyncError::Provider(format!("Failed to rotate target '{}': {}", target.display(), e))
-        })?;
-        match fs::rename(&tmp_path, target) {
-            Ok(()) => {
-                let _ = fs::remove_file(&bak_path);
-                Ok(())
-            }
-            Err(e) => {
-                let _ = fs::rename(&bak_path, target);
-                let _ = fs::remove_file(&tmp_path);
-                Err(SyncError::Provider(format!(
-                    "Failed to replace '{}': {}",
-                    target.display(),
-                    e
-                )))
-            }
-        }
+        crate::util::atomic_write_file(target, bytes, allow_overwrite).map_err(|e| {
+            SyncError::Provider(format!("Failed to write '{}': {}", target.display(), e))
+        })
     }
 
     fn list_files_in_subdir(&self, subdir: &str, ext: &str) -> Result<Vec<String>, SyncError> {
@@ -307,7 +257,7 @@ impl SyncStorageProvider for LocalFolderProvider {
     fn read_manifest(&self) -> Result<Option<RemoteVaultManifest>, SyncError> {
         let direct = self.base_dir.join("manifest.json");
         if direct.is_file() {
-            let bytes = fs::read(&direct).map_err(|e| {
+            let bytes = crate::util::read_file_bounded(&direct, MAX_MANIFEST_BYTES).map_err(|e| {
                 SyncError::Provider(format!("Failed to read manifest: {}", e))
             })?;
             let manifest: RemoteVaultManifest = serde_json::from_slice(&bytes)
@@ -318,7 +268,7 @@ impl SyncStorageProvider for LocalFolderProvider {
         if let Some(ref vid) = self.vault_id {
             let expected = self.base_dir.join("PassVisorSync").join(vid).join("manifest.json");
             if expected.is_file() {
-                let bytes = fs::read(&expected).map_err(|e| {
+                let bytes = crate::util::read_file_bounded(&expected, MAX_MANIFEST_BYTES).map_err(|e| {
                     SyncError::Provider(format!("Failed to read manifest: {}", e))
                 })?;
                 let manifest: RemoteVaultManifest = serde_json::from_slice(&bytes).map_err(|e| {
@@ -335,7 +285,7 @@ impl SyncStorageProvider for LocalFolderProvider {
         match self.resolve_vault_root() {
             Ok(root) => {
                 let mp = root.join("manifest.json");
-                let bytes = fs::read(&mp).map_err(|e| {
+                let bytes = crate::util::read_file_bounded(&mp, MAX_MANIFEST_BYTES).map_err(|e| {
                     SyncError::Provider(format!("Failed to read manifest: {}", e))
                 })?;
                 let manifest: RemoteVaultManifest = serde_json::from_slice(&bytes).map_err(|e| {
@@ -360,6 +310,11 @@ impl SyncStorageProvider for LocalFolderProvider {
     //   - Result<(), SyncError>: Ok on successful atomic overwrite.
     // ----------------------------------------------------------------------------
     fn write_manifest(&self, manifest: &RemoteVaultManifest) -> Result<(), SyncError> {
+        if !crate::util::is_safe_vault_id(&manifest.vault_id) {
+            return Err(SyncError::InvalidConfig(
+                "Unsafe vault identifier in manifest".to_string(),
+            ));
+        }
         let root = if self.base_dir.join("manifest.json").is_file() {
             self.base_dir.clone()
         } else {
@@ -424,7 +379,7 @@ impl SyncStorageProvider for LocalFolderProvider {
         let rel = Self::validate_relative_path(remote_path)?;
         let root = self.resolve_vault_root()?;
         let full = root.join(rel);
-        let bytes = fs::read(&full).map_err(|e| {
+        let bytes = crate::util::read_file_bounded(&full, MAX_SYNC_BLOB_BYTES).map_err(|e| {
             SyncError::Provider(format!("Failed to read '{}': {}", full.display(), e))
         })?;
         Ok(Zeroizing::new(bytes))
@@ -479,5 +434,46 @@ impl SyncStorageProvider for LocalFolderProvider {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_local_folder_rejects_path_traversal_vault_id() {
+        let dir = std::env::temp_dir().join(format!(
+            "passvisor_lf_test_{}_{:016x}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        assert!(matches!(
+            LocalFolderProvider::new(&dir.to_string_lossy(), Some("../escape".to_string())),
+            Err(SyncError::InvalidConfig(_))
+        ));
+
+        let provider = LocalFolderProvider::new(&dir.to_string_lossy(), None).unwrap();
+        let bad_manifest = RemoteVaultManifest {
+            format_version: 1,
+            vault_id: "../escape".to_string(),
+            key_version: 1,
+            salt_b64: String::new(),
+            kdf_memory: 65536,
+            kdf_iterations: 3,
+            kdf_parallelism: 2,
+            verifier_b64: String::new(),
+            latest_checkpoint_id: None,
+            latest_checkpoint_seq: 0,
+            updated_at: 1_700_000_000,
+        };
+        assert!(matches!(
+            provider.write_manifest(&bad_manifest),
+            Err(SyncError::InvalidConfig(_))
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

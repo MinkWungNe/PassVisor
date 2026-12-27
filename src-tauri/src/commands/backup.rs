@@ -54,16 +54,41 @@ fn validate_backup_password(pwd: &str) -> Result<(), CommandError> {
 // Return:
 //   - Result<Vec<u8>, CommandError>: Raw file bytes read from disk or URI.
 // ----------------------------------------------------------------------------
+const MAX_BACKUP_IMPORT_BYTES: usize = 64 * 1024 * 1024; // 64 MiB
+
 fn read_user_selected_bytes(app: &AppHandle, file_path: &str) -> Result<Vec<u8>, CommandError> {
     if file_path.starts_with("content://") || file_path.starts_with("file://") {
         let url = tauri::Url::parse(file_path)
             .map_err(|e| CommandError::InvalidInput(format!("Invalid file URI: {}", e)))?;
-        app.fs()
-            .read(FilePath::Url(url))
-            .map_err(|e| CommandError::InternalError(format!("Failed to read file URI: {}", e)))
+        let mut opts = OpenOptions::new();
+        opts.read(true);
+        let file = app
+            .fs()
+            .open(FilePath::Url(url), opts)
+            .map_err(|e| CommandError::InternalError(format!("Failed to open file URI: {}", e)))?;
+        crate::util::read_reader_bounded(file, MAX_BACKUP_IMPORT_BYTES).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::InvalidData {
+                CommandError::InvalidInput(format!(
+                    "File exceeds maximum supported size of {} MiB.",
+                    MAX_BACKUP_IMPORT_BYTES / (1024 * 1024)
+                ))
+            } else {
+                CommandError::InternalError(format!("Failed to read file URI: {}", e))
+            }
+        })
     } else {
-        std::fs::read(PathBuf::from(file_path))
-            .map_err(|e| CommandError::InternalError(format!("Failed to read file: {}", e)))
+        crate::util::read_file_bounded(&PathBuf::from(file_path), MAX_BACKUP_IMPORT_BYTES).map_err(
+            |e| {
+                if e.kind() == std::io::ErrorKind::InvalidData {
+                    CommandError::InvalidInput(format!(
+                        "File exceeds maximum supported size of {} MiB.",
+                        MAX_BACKUP_IMPORT_BYTES / (1024 * 1024)
+                    ))
+                } else {
+                    CommandError::InternalError(format!("Failed to read file: {}", e))
+                }
+            },
+        )
     }
 }
 
@@ -73,6 +98,7 @@ fn read_user_selected_bytes(app: &AppHandle, file_path: &str) -> Result<Vec<u8>,
 //
 // Args:
 //   - app: Tauri application handle for URI-based filesystem access.
+//   - db_path: Optional active SQLite vault path protected from accidental overwrite.
 //   - file_path: Destination local path or `content://` / `file://` URI.
 //   - data: Byte slice to write.
 //
@@ -81,9 +107,15 @@ fn read_user_selected_bytes(app: &AppHandle, file_path: &str) -> Result<Vec<u8>,
 // ----------------------------------------------------------------------------
 fn write_user_selected_bytes(
     app: &AppHandle,
+    db_path: Option<&std::path::Path>,
     file_path: &str,
     data: &[u8],
 ) -> Result<(), CommandError> {
+    if crate::util::is_protected_vault_db_path(db_path, file_path) {
+        return Err(CommandError::InvalidInput(
+            "Cannot overwrite the active PassVisor vault database file.".to_string(),
+        ));
+    }
     if file_path.starts_with("content://") || file_path.starts_with("file://") {
         let url = tauri::Url::parse(file_path)
             .map_err(|e| CommandError::InvalidInput(format!("Invalid file URI: {}", e)))?;
@@ -96,7 +128,7 @@ fn write_user_selected_bytes(
         file.write_all(data)
             .map_err(|e| CommandError::InternalError(format!("Failed to write file URI: {}", e)))
     } else {
-        std::fs::write(PathBuf::from(file_path), data)
+        crate::util::atomic_write_file(&PathBuf::from(file_path), data, true)
             .map_err(|e| CommandError::InternalError(format!("Failed to write file: {}", e)))
     }
 }
@@ -270,7 +302,7 @@ pub async fn export_vault_with_reauth(
     )
     .await?;
     let byte_len = bytes.len();
-    write_user_selected_bytes(&app, &file_path, &bytes)?;
+    write_user_selected_bytes(&app, state.db_path.as_deref(), &file_path, &bytes)?;
     Ok(byte_len)
 }
 
@@ -285,7 +317,7 @@ pub async fn export_vault_backup(
     let normalized_pwd = normalize_optional_password(backup_password);
     let bytes = exec_export_vault_backup_bytes(&state, normalized_pwd).await?;
     let byte_len = bytes.len();
-    write_user_selected_bytes(&app, &file_path, &bytes)?;
+    write_user_selected_bytes(&app, state.db_path.as_deref(), &file_path, &bytes)?;
     Ok(byte_len)
 }
 

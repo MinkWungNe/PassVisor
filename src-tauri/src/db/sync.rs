@@ -4,7 +4,7 @@
 //              cursor tracking, dirty-row queries, and revision-safe clearing.
 // ============================================================================
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -395,38 +395,50 @@ pub fn save_sync_config(
         None => true,
     };
 
-    if target_changed {
-        conn.execute(
-            "INSERT INTO sync_state (
-                 id, provider_type, encrypted_config, last_checkpoint_id,
-                 last_checkpoint_seq, last_synced_at, applied_deltas_json,
-                 last_error, local_delta_seq
-             )
-             VALUES (1, ?1, ?2, NULL, 0, NULL, '[]', NULL, 0)
-             ON CONFLICT(id) DO UPDATE SET
-                 provider_type = excluded.provider_type,
-                 encrypted_config = excluded.encrypted_config,
-                 last_checkpoint_id = NULL,
-                 last_checkpoint_seq = 0,
-                 last_synced_at = NULL,
-                 applied_deltas_json = '[]',
-                 last_error = NULL,
-                 local_delta_seq = 0",
-            params![new_type.as_str(), encrypted_blob],
-        )?;
-        // Mark all local rows dirty so the new provider receives the full state if empty
-        conn.execute("UPDATE entries SET sync_dirty = 1", [])?;
-        conn.execute("UPDATE categories SET sync_dirty = 1", [])?;
+    let apply_sql = |c: &Connection| -> Result<(), DbError> {
+        if target_changed {
+            c.execute(
+                "INSERT INTO sync_state (
+                     id, provider_type, encrypted_config, last_checkpoint_id,
+                     last_checkpoint_seq, last_synced_at, applied_deltas_json,
+                     last_error, local_delta_seq
+                 )
+                 VALUES (1, ?1, ?2, NULL, 0, NULL, '[]', NULL, 0)
+                 ON CONFLICT(id) DO UPDATE SET
+                     provider_type = excluded.provider_type,
+                     encrypted_config = excluded.encrypted_config,
+                     last_checkpoint_id = NULL,
+                     last_checkpoint_seq = 0,
+                     last_synced_at = NULL,
+                     applied_deltas_json = '[]',
+                     last_error = NULL,
+                     local_delta_seq = 0",
+                params![new_type.as_str(), encrypted_blob],
+            )?;
+            // Mark all local rows dirty so the new provider receives the full state if empty
+            c.execute("UPDATE entries SET sync_dirty = 1", [])?;
+            c.execute("UPDATE categories SET sync_dirty = 1", [])?;
+            c.execute("UPDATE attachments SET sync_dirty = 1", [])?;
+        } else {
+            c.execute(
+                "INSERT INTO sync_state (id, provider_type, encrypted_config, last_error)
+                 VALUES (1, ?1, ?2, NULL)
+                 ON CONFLICT(id) DO UPDATE SET
+                     provider_type = excluded.provider_type,
+                     encrypted_config = excluded.encrypted_config,
+                     last_error = NULL",
+                params![new_type.as_str(), encrypted_blob],
+            )?;
+        }
+        Ok(())
+    };
+
+    if conn.is_autocommit() {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        apply_sql(&tx)?;
+        tx.commit()?;
     } else {
-        conn.execute(
-            "INSERT INTO sync_state (id, provider_type, encrypted_config, last_error)
-             VALUES (1, ?1, ?2, NULL)
-             ON CONFLICT(id) DO UPDATE SET
-                 provider_type = excluded.provider_type,
-                 encrypted_config = excluded.encrypted_config,
-                 last_error = NULL",
-            params![new_type.as_str(), encrypted_blob],
-        )?;
+        apply_sql(conn)?;
     }
 
     Ok(())
@@ -734,4 +746,45 @@ pub fn mark_synced_revisions(
     }
     tx.commit()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{
+        add_entry_attachment, create_category, create_entry, init_schema, list_dirty_attachments,
+        mark_synced_attachment_revisions,
+    };
+    use crate::models::VaultEntry;
+
+    #[test]
+    fn test_save_sync_config_marks_entries_categories_and_attachments_dirty() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let key = [0x33u8; 32];
+
+        let cat = create_category(&conn, "Work").unwrap();
+        let mut entry = VaultEntry::default();
+        entry.id = "e-sync-1".to_string();
+        entry.title = "Dummy".to_string();
+        entry.category = "login".to_string();
+        entry.created_at = 100;
+        entry.updated_at = 100;
+        create_entry(&conn, &key, &entry).unwrap();
+        let att = add_entry_attachment(&conn, &key, &entry.id, "doc.txt", None, b"hello").unwrap();
+
+        // Clear dirty flags as if previously synced
+        mark_synced_revisions(&conn, &[(entry.id.clone(), 1)], &[(cat.id.clone(), 1)]).unwrap();
+        mark_synced_attachment_revisions(&conn, &[(att.id.clone(), 1)]).unwrap();
+        assert_eq!(count_pending_changes(&conn).unwrap(), 0);
+
+        // Switching sync target must atomically mark entries, categories, AND attachments dirty
+        let cfg = SyncConfig::LocalFolder {
+            folder_path: "/tmp/dummy-sync-target".to_string(),
+        };
+        save_sync_config(&conn, &key, &cfg).unwrap();
+        assert_eq!(list_dirty_entries(&conn).unwrap().len(), 1);
+        assert_eq!(list_dirty_categories(&conn).unwrap().len(), 1);
+        assert_eq!(list_dirty_attachments(&conn).unwrap().len(), 1);
+    }
 }
