@@ -12,10 +12,10 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Android](https://img.shields.io/badge/Android-API_26%2B-3DDC84?logo=android&logoColor=000)](https://developer.android.com/)
-[![Release](https://img.shields.io/badge/Release-v0.7.0-2ea44f)](https://github.com/MinkWungNe/PassVisor/releases/tag/v0.7.0)
+[![Release](https://img.shields.io/badge/Release-v0.8.0-2ea44f)](https://github.com/MinkWungNe/PassVisor/releases/tag/v0.8.0)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
-[Overview](#overview--key-features) · [Architecture](#system-architecture) · [Security](#security-architecture) · [Tech Stack](#tech-stack) · [Structure](#project-structure) · [Getting Started](#getting-started) · [Testing & Builds](#testing--production-builds) · [Contributing](#contributing--community)
+[Overview](#overview--key-features) · [Architecture](#system-architecture) · [Security](#security-architecture) · [Tech Stack](#tech-stack) · [Structure](#project-structure) · [Docs](#documentation) · [Getting Started](#getting-started) · [Testing & Builds](#testing--production-builds) · [Contributing](#contributing--community)
 
 </div>
 
@@ -27,14 +27,15 @@
 
 - **Zero-Knowledge Cryptography:** Derives a 256-bit master key via **Argon2id (RFC 9106)** (`64 MiB`, `3` iterations, `2` lanes) and encrypts each entry payload independently with **XChaCha20-Poly1305** (`0x01` versioned envelopes + random 192-bit CSPRNG nonces).
 - **Strict Memory Hygiene & Atomic Key Rotation:** Master keys and decrypted buffers are wrapped in `zeroize::Zeroizing` / `ZeroizeOnDrop`, backed by single-flight KDF locking (`KdfFlightGuard`), configurable auto-lock timeouts (`1 / 5 / 15 / 30 min`), a 15-second background RAM sweeper, 30-second auto-clearing clipboard, and atomic master password rotation (`rotate_master_key`).
-- **Multi-Device BYOS Cloud Sync:** Synchronize vaults across Windows and Android via **Google Drive (`appDataFolder`)** (Desktop OAuth 2.0 PKCE S256 & native Android Play Services Account Picker), **Synced Folders** (OneDrive/Dropbox/iCloud/NAS), or self-hosted **WebDAV** using encrypted `XChaCha20-Poly1305` delta + checkpoint envelopes (`sync/wire.rs`), conflict-safe LWW/CRDT merges (`sync/merge.rs`), and zero-knowledge setup joining (`JoinSyncModal`).
+- **Multi-Device BYOS Cloud Sync:** Synchronize vaults across Windows and Android via **Google Drive (`appDataFolder`)**, **OneDrive (`App Folder`, OAuth 2.0 PKCE S256)**, **S3-Compatible** storage (Cloudflare R2, MinIO, AWS S3, Backblaze B2 with pure-Rust AWS SigV4), **Synced Folders** (Dropbox/iCloud/Syncthing/NAS), or self-hosted **WebDAV** using encrypted `XChaCha20-Poly1305` delta + checkpoint envelopes (`sync/wire.rs`), conflict-safe LWW/CRDT merges (`sync/merge.rs`), zero-knowledge setup joining (`JoinSyncModal`), explicit empty-remote/account-switch prompts (`SYNC_REMOTE_EMPTY` / `SYNC_VAULT_MISMATCH`), and password-verified **Delete Local Vault**.
+- **Passkeys E2E & Physical Security Key Unlock (FIDO2):** Store and sign **WebAuthn Passkeys** (ES256 / ECDSA P-256 + RFC 8949 CBOR in Rust; private keys never touch WebView) via the **Chromium & Firefox MV3** browser extension (`passkey_bridge.js`) and **Android 14+ Credential Manager** (`PassVisorCredentialProviderService`), plus multi-slot **Physical Security Key** vault unlock on Windows (`webauthn.dll` `hmac-secret` KEK wrapping).
 - **2FA Authenticator Hub & Native QR Scanner:** Built-in **RFC 6238** TOTP generator (`SHA-1`, `SHA-256`, `SHA-512`) and `otpauth://totp/` parser styled after Google Authenticator (`<Service>: <Account>` single-line cards, Desktop 3-column grid with `SpotlightBorder`, 2-option GPU-animated `TotpFabSpeedDial`, and native Android CameraX + MLKit `QrScannerActivity` alongside lazy-loaded `jsQR` webcam/image upload on desktop).
 - **Hardware Biometric Unlock (`Windows Hello` & `Android BiometricPrompt`):** Unlocks your vault in native RAM via **Windows Hello** (TPM 2.0 CNG RSA-OAEP / DPAPI fallback) and **Android `BiometricPrompt` + `AndroidKeyStore`** (AES-256-GCM Class 3), storing only wrapped keys in SQLite `key_slots`, blocking activation in True Portable Mode, and auto-revoking slots on master password rotation or enrollment changes.
 - **Android Native `AutofillService` (API 26+):** Auto-fills and saves credentials (`onSaveRequest`) in Chrome and Android apps (`android_packages`) with strict **eTLD+1** anti-phishing & HTTP anti-downgrade domain matching, **Inline Autofill Suggestions** (API 30+), hardware Biometric / Master Password verification (`AutofillAuthActivity` with `FLAG_SECURE`), manual fallback search, and sensitive TOTP clipboard copy.
 - **Vault Security Health & Opt-In Leak Check:** Offline Rust streaming audit flagging weak passwords, reused passwords (via per-scan CSPRNG HMAC-SHA256), stale logins (`>= 180` days), missing 2FA, and **expired / expiring-soon dates (`<= 30` days)** across `FieldType::Date` and payment cards, paired with a strict user-triggered Rust `k-Anonymity` HaveIBeenPwned range check (`Add-Padding: true`) keeping the WebView CSP 100% offline.
 - **Categories, Colored Labels, 7 Card Templates & Encrypted Attachments:** Clean 2-tier vault organization separating 1-to-1 system **Categories / Templates** (`Login`, `Card`, `Note`, `Identity`, `Wi-Fi`, `SSH / API`, `Bank Account`) from many-to-many user **Labels** (10-color palette + outline/filled icons, single-row `LabelBar` with `+<N>` popover & checklist modal), sorting, card duplication, bulk move/delete/restore, and **AAD-bound Encrypted Attachments** (`<= 5 MiB`/file, synced via `.pvbackup` & BYOS Sync).
 - **30-Day Trash, Password History, Recovery Key & Full Migration:** Soft-delete Trash with automatic 30-day expiry purge (`auto_purge_expired_trash`), automatic 10-item password history per card, one-time 256-bit offline **Recovery Key** (`key_slots` + AAD-bound wrapping), re-authenticated exports (`.pvbackup`, Encrypted JSON, Plaintext CSV with red warning), and importers for Bitwarden, Chrome, Edge, Firefox, 1Password (CSV & `.1pux`), KeePass 2.x XML, Google Passwords CSV, and Apple Passwords CSV.
-- **Windows System Tray & Browser Extension (Chromium + Firefox MV3):** Optional minimize-to-tray background mode with quick Open/Lock/Quit actions, plus a **PassVisor** MV3 extension (`browser-extension/`) connecting strictly over Native Messaging + Windows Named Pipe (`--native-host`, zero open HTTP ports) with `eTLD+1` matching, `Ctrl+Shift+L` quick fill, in-popup Generator & Vault Search, and RAM-only Save/Update prompts.
+- **Custom Windows System Tray & Browser Extension (Chromium + Firefox MV3):** Optional minimize-to-tray background mode featuring a custom frameless React tray popup (live Light/Dark & EN/VI sync, `SpotlightBorder` actions for Open/Lock/Quit), plus a **PassVisor** MV3 extension (`browser-extension/`) connecting strictly over Native Messaging + Windows Named Pipe / Unix domain socket (`--native-host`, zero open HTTP ports) with `eTLD+1` matching, `Ctrl+Shift+L` quick fill, WebAuthn Passkey bridge, in-popup Generator & Vault Search, and RAM-only Save/Update prompts.
 - **Streaming Deep Search & Adaptive UX:** Pre-filters by category/title before single-row decryption inside `spawn_blocking`, zeroizes each payload per iteration, excludes `concealed` and `totp` fields from deep search, and adapts across full-canvas Desktop views (`True Portable` / NSIS / MSI) and 2-tier Android mobile shells (`VaultFabSpeedDial`, `TotpFabSpeedDial`, `AndroidAppPickerModal`) with EN/VI localization and Light/Dark/System themes.
 
 ---
@@ -141,8 +142,10 @@ For vulnerability reporting instructions and release verification steps, see [SE
 ```text
 PassVisor/
 ├── .github/                         # Issue YAML forms, PR template, security advisory redirect
-├── .env.example                     # Optional compile-time Google Drive OAuth Client ID template
+├── .env.example                     # Optional compile-time OAuth Client ID template (Google Drive & OneDrive)
 ├── assets/brand/                    # 6-variant PassVisor logos (Detail + Minimal SVG/PNG)
+├── browser-extension/               # Chromium & Firefox MV3 extension + Passkey bridge (see browser-extension/README.md)
+├── docs/                            # Public user & self-builder guides (Advanced Sync, OAuth Build Setup)
 ├── public/                          # Web favicon
 ├── scripts/
 │   ├── build.ps1                    # Automated interactive/CLI release builder (NSIS, MSI, Portable, APK)
@@ -182,6 +185,20 @@ PassVisor/
         ├── commands/                # vault, entries, categories, biometric, autofill, health, backup, totp, sync, state, error, mod.rs tests
         └── models/                  # VaultEntry, VaultEntryHeader, CustomField, PasswordHistoryItem (ZeroizeOnDrop)
 ```
+
+---
+
+## Documentation
+
+| Document | Audience | What it covers |
+| :--- | :--- | :--- |
+| [docs/PASSKEYS_AND_SECURITY_KEYS.md](docs/PASSKEYS_AND_SECURITY_KEYS.md) | All users | Using E2E encrypted **Passkeys** (Browser Extension & Android 14+) and unlocking your vault with **Physical Security Keys** (YubiKey / FIDO2) |
+| [docs/ADVANCED_SYNC_GUIDE.md](docs/ADVANCED_SYNC_GUIDE.md) | Self-hosters & power users | Step-by-step setup and troubleshooting for **S3-Compatible** (Cloudflare R2, MinIO, AWS S3, Backblaze B2), **WebDAV** (Nextcloud, Synology NAS), and **Synced Folder** (Syncthing, Dropbox, NAS) |
+| [docs/OAUTH_BUILD_SETUP.md](docs/OAUTH_BUILD_SETUP.md) | Developers & self-builders | How to create **Google Drive** and **OneDrive** OAuth 2.0 Client IDs and populate `.env` when compiling PassVisor from source |
+| [docs/PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md) | All users & store reviewers | Zero-Knowledge privacy guarantees, device permission disclosures, opt-in network endpoints, Google API Limited Use statement, and data deletion instructions |
+| [browser-extension/README.md](browser-extension/README.md) | Desktop users | Installing and pairing the **Chromium & Firefox MV3** browser extension (autofill, password generator, and WebAuthn Passkey bridge) |
+| [SECURITY.md](SECURITY.md) | Security researchers & users | Supported versions, cryptographic guarantees, official APK SHA-256 verification, and private vulnerability disclosure |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Contributors | Local dev setup, coding standards, required test checks, and commit message conventions |
 
 ---
 
@@ -230,10 +247,10 @@ Run the full verification suite before opening a PR or cutting a release:
 # 1. Type-check frontend
 npx tsc --noEmit
 
-# 2. Run Vitest frontend test suite (104 tests across 31 files)
+# 2. Run Vitest frontend test suite (137 tests across 43 files)
 npm test
 
-# 3. Run Rust backend crypto, db, sync, health, biometric, autofill, native_host & IPC tests (104 tests)
+# 3. Run Rust backend crypto, db, sync, health, biometric, hardware_key, autofill, native_host & IPC tests (114 tests)
 cargo test --manifest-path src-tauri/Cargo.toml
 
 # 4. Build frontend bundle and verify mockApi is excluded from dist/
