@@ -11,6 +11,10 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use crate::crypto::cipher;
 use super::error::DbError;
 
+// ----------------------------------------------------------------------------
+// Sync Provider Types & Encrypted Configuration Models
+// ----------------------------------------------------------------------------
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncProviderType {
@@ -18,6 +22,8 @@ pub enum SyncProviderType {
     LocalFolder,
     WebDav,
     GDrive,
+    S3Compatible,
+    OneDrive,
 }
 
 impl SyncProviderType {
@@ -27,6 +33,8 @@ impl SyncProviderType {
             Self::LocalFolder => "local_folder",
             Self::WebDav => "web_dav",
             Self::GDrive => "g_drive",
+            Self::S3Compatible => "s3_compatible",
+            Self::OneDrive => "one_drive",
         }
     }
 
@@ -35,6 +43,8 @@ impl SyncProviderType {
             "local_folder" => Self::LocalFolder,
             "webdav" | "web_dav" => Self::WebDav,
             "gdrive" | "g_drive" => Self::GDrive,
+            "s3" | "s3_compatible" => Self::S3Compatible,
+            "onedrive" | "one_drive" => Self::OneDrive,
             _ => Self::None,
         }
     }
@@ -58,6 +68,24 @@ pub enum SyncConfig {
         expires_at: i64,
         client_id: String,
         client_secret: Option<String>,
+        account_email: Option<String>,
+    },
+    S3Compatible {
+        endpoint: String,
+        region: String,
+        bucket: String,
+        #[serde(default)]
+        prefix: Option<String>,
+        access_key_id: String,
+        secret_access_key: String,
+        #[serde(default)]
+        force_path_style: bool,
+    },
+    OneDrive {
+        access_token: String,
+        refresh_token: String,
+        expires_at: i64,
+        client_id: String,
         account_email: Option<String>,
     },
 }
@@ -85,6 +113,32 @@ impl std::fmt::Debug for SyncConfig {
                 .field("account_email", account_email)
                 .field("tokens", &"[REDACTED]")
                 .finish(),
+            Self::S3Compatible {
+                endpoint,
+                region,
+                bucket,
+                prefix,
+                force_path_style,
+                ..
+            } => f
+                .debug_struct("SyncConfig::S3Compatible")
+                .field("endpoint", endpoint)
+                .field("region", region)
+                .field("bucket", bucket)
+                .field("prefix", prefix)
+                .field("force_path_style", force_path_style)
+                .field("credentials", &"[REDACTED]")
+                .finish(),
+            Self::OneDrive {
+                expires_at,
+                account_email,
+                ..
+            } => f
+                .debug_struct("SyncConfig::OneDrive")
+                .field("expires_at", expires_at)
+                .field("account_email", account_email)
+                .field("tokens", &"[REDACTED]")
+                .finish(),
         }
     }
 }
@@ -95,6 +149,8 @@ impl SyncConfig {
             Self::LocalFolder { .. } => SyncProviderType::LocalFolder,
             Self::WebDav { .. } => SyncProviderType::WebDav,
             Self::GDrive { .. } => SyncProviderType::GDrive,
+            Self::S3Compatible { .. } => SyncProviderType::S3Compatible,
+            Self::OneDrive { .. } => SyncProviderType::OneDrive,
         }
     }
 
@@ -107,6 +163,14 @@ impl SyncConfig {
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or("Google Drive")
+                .to_string(),
+            Self::S3Compatible {
+                endpoint, bucket, ..
+            } => format!("{} ({})", bucket.trim(), sanitize_url_for_display(endpoint)),
+            Self::OneDrive { account_email, .. } => account_email
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("OneDrive")
                 .to_string(),
         }
     }
@@ -193,7 +257,20 @@ pub struct RawCategoryRow {
     pub sync_dirty: bool,
 }
 
-/// Reads the current `sync_state` cursor metadata (never exposes encrypted secrets).
+// ----------------------------------------------------------------------------
+// Sync State & Encrypted Configuration Persistence
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// 1. get_sync_state
+// - Reads the current `sync_state` cursor metadata without exposing secrets.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<SyncStateRecord, DbError>: Persisted sync cursor state or default.
+// ----------------------------------------------------------------------------
 pub fn get_sync_state(conn: &Connection) -> Result<SyncStateRecord, DbError> {
     let row_opt = conn
         .query_row(
@@ -242,7 +319,18 @@ pub fn get_sync_state(conn: &Connection) -> Result<SyncStateRecord, DbError> {
     })
 }
 
-/// Decrypts the configured `SyncConfig` from `sync_state.encrypted_config` using `master_key`.
+// ----------------------------------------------------------------------------
+// 2. get_decrypted_sync_config
+// - Decrypts the configured `SyncConfig` from `sync_state.encrypted_config`
+//   into zeroized memory.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//
+// Return:
+//   - Result<Option<Zeroizing<SyncConfig>>, DbError>: Decrypted config or None.
+// ----------------------------------------------------------------------------
 pub fn get_decrypted_sync_config(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -267,7 +355,19 @@ pub fn get_decrypted_sync_config(
     Ok(Some(Zeroizing::new(config)))
 }
 
-/// Encrypts and persists `SyncConfig`, resetting cursors if the sync provider target changes.
+// ----------------------------------------------------------------------------
+// 3. save_sync_config
+// - Encrypts and persists `SyncConfig`, resetting cursors and marking all
+//   local rows dirty if the sync provider target changes.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - config: Provider configuration to encrypt and store.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on success.
+// ----------------------------------------------------------------------------
 pub fn save_sync_config(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -332,7 +432,19 @@ pub fn save_sync_config(
     Ok(())
 }
 
-/// Updates only the encrypted provider config in place (e.g., silent OAuth token refresh).
+// ----------------------------------------------------------------------------
+// 4. update_encrypted_sync_config
+// - Updates only the encrypted provider config in place without resetting
+//   sync cursors (e.g., after silent OAuth token refresh).
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - config: Updated provider configuration to encrypt and persist.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on success.
+// ----------------------------------------------------------------------------
 pub fn update_encrypted_sync_config(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -347,13 +459,37 @@ pub fn update_encrypted_sync_config(
     Ok(())
 }
 
-/// Disconnects BYOS sync locally by removing the `sync_state` configuration row.
+// ----------------------------------------------------------------------------
+// 5. clear_sync_state
+// - Disconnects BYOS sync locally by deleting the `sync_state` row.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on success.
+// ----------------------------------------------------------------------------
 pub fn clear_sync_state(conn: &Connection) -> Result<(), DbError> {
     conn.execute("DELETE FROM sync_state WHERE id = 1", [])?;
     Ok(())
 }
 
-/// Updates `sync_state` cursors and clears `last_error` after a successful sync cycle.
+// ----------------------------------------------------------------------------
+// 6. record_sync_success
+// - Updates `sync_state` cursors and clears `last_error` after a completed
+//   sync cycle.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - last_checkpoint_id: Latest applied or written checkpoint identifier.
+//   - last_checkpoint_seq: Monotonic checkpoint sequence number.
+//   - applied_deltas: List of delta filenames already applied locally.
+//   - local_delta_seq: Next local delta sequence counter.
+//   - synced_at: Unix timestamp in seconds when sync completed.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on success.
+// ----------------------------------------------------------------------------
 pub fn record_sync_success(
     conn: &Connection,
     last_checkpoint_id: Option<&str>,
@@ -383,7 +519,17 @@ pub fn record_sync_success(
     Ok(())
 }
 
-/// Persists a non-secret sync failure summary in `sync_state.last_error`.
+// ----------------------------------------------------------------------------
+// 7. record_sync_error
+// - Persists a non-secret sync failure summary in `sync_state.last_error`.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - error_msg: Redacted human-readable error message.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on success.
+// ----------------------------------------------------------------------------
 pub fn record_sync_error(conn: &Connection, error_msg: &str) -> Result<(), DbError> {
     conn.execute(
         "UPDATE sync_state SET last_error = ?1 WHERE id = 1",
@@ -392,7 +538,21 @@ pub fn record_sync_error(conn: &Connection, error_msg: &str) -> Result<(), DbErr
     Ok(())
 }
 
-/// Counts total local entries and categories still awaiting upload (`sync_dirty = 1`).
+// ----------------------------------------------------------------------------
+// Dirty-Row Queries & Revision-Safe Clearing
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
+// 8. count_pending_changes
+// - Counts total local entries, categories, and attachments still marked
+//   `sync_dirty = 1` awaiting upload.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<usize, DbError>: Total number of pending dirty rows.
+// ----------------------------------------------------------------------------
 pub fn count_pending_changes(conn: &Connection) -> Result<usize, DbError> {
     let dirty_entries: i64 = conn.query_row(
         "SELECT COUNT(*) FROM entries WHERE sync_dirty = 1",
@@ -482,24 +642,75 @@ fn query_categories(conn: &Connection, only_dirty: bool) -> Result<Vec<RawCatego
     Ok(out)
 }
 
+// ----------------------------------------------------------------------------
+// 9. list_dirty_entries
+// - Lists all local entry rows with `sync_dirty = 1` awaiting sync upload.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<Vec<RawEntryRow>, DbError>: Dirty entry rows.
+// ----------------------------------------------------------------------------
 pub fn list_dirty_entries(conn: &Connection) -> Result<Vec<RawEntryRow>, DbError> {
     query_entries(conn, true)
 }
 
+// ----------------------------------------------------------------------------
+// 10. list_all_entries
+// - Lists all local entry rows (including tombstones) for full checkpoints.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<Vec<RawEntryRow>, DbError>: Complete list of local entry rows.
+// ----------------------------------------------------------------------------
 pub fn list_all_entries(conn: &Connection) -> Result<Vec<RawEntryRow>, DbError> {
     query_entries(conn, false)
 }
 
+// ----------------------------------------------------------------------------
+// 11. list_dirty_categories
+// - Lists all local category rows with `sync_dirty = 1` awaiting sync upload.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<Vec<RawCategoryRow>, DbError>: Dirty category rows.
+// ----------------------------------------------------------------------------
 pub fn list_dirty_categories(conn: &Connection) -> Result<Vec<RawCategoryRow>, DbError> {
     query_categories(conn, true)
 }
 
+// ----------------------------------------------------------------------------
+// 12. list_all_categories
+// - Lists all local category rows (including tombstones) for full checkpoints.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<Vec<RawCategoryRow>, DbError>: Complete list of category rows.
+// ----------------------------------------------------------------------------
 pub fn list_all_categories(conn: &Connection) -> Result<Vec<RawCategoryRow>, DbError> {
     query_categories(conn, false)
 }
 
-/// Clears `sync_dirty = 0` ONLY for rows whose `revision` still matches what was uploaded,
-/// preventing concurrent local mutations during network I/O from being silently marked clean.
+// ----------------------------------------------------------------------------
+// 13. mark_synced_revisions
+// - Clears `sync_dirty = 0` only for rows whose `revision` still matches what
+//   was uploaded, preventing concurrent local edits from losing dirty state.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - entry_revs: Slice of `(entry_id, revision)` pairs uploaded to remote.
+//   - cat_revs: Slice of `(category_id, revision)` pairs uploaded to remote.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on commit.
+// ----------------------------------------------------------------------------
 pub fn mark_synced_revisions(
     conn: &Connection,
     entry_revs: &[(String, i64)],

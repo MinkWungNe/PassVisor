@@ -44,8 +44,31 @@ pub enum RemoteProviderInput {
         password: String,
     },
     GDrivePending,
+    S3Compatible {
+        endpoint: String,
+        region: String,
+        bucket: String,
+        #[serde(default)]
+        prefix: Option<String>,
+        access_key_id: String,
+        secret_access_key: String,
+        #[serde(default)]
+        force_path_style: bool,
+    },
+    OneDrivePending,
 }
 
+// ----------------------------------------------------------------------------
+// 1. build_status_for_key
+// - Assembles a non-secret SyncStatus snapshot from SQLite state and flight flags.
+//
+// Args:
+//   - state: Shared application state holding the SQLite connection and sync flag.
+//   - master_key: Optional active master key used to decrypt the public provider label.
+//
+// Return:
+//   - Result<SyncStatus, CommandError>: Sanitized cloud sync status for the UI.
+// ----------------------------------------------------------------------------
 fn build_status_for_key(
     state: &AppState,
     master_key: Option<&[u8; 32]>,
@@ -81,16 +104,40 @@ fn build_status_for_key(
     })
 }
 
+// ----------------------------------------------------------------------------
+// 2. exec_get_sync_status
+// - Returns the current cloud sync configuration and pending change count.
+//
+// Args:
+//   - state: Shared application state requiring an active unlocked session.
+//
+// Return:
+//   - Result<SyncStatus, CommandError>: Current non-secret sync status.
+// ----------------------------------------------------------------------------
 pub async fn exec_get_sync_status(state: &AppState) -> Result<SyncStatus, CommandError> {
     let key = state.get_active_session_key()?;
     build_status_for_key(state, Some(&key))
 }
 
+/// Tauri IPC wrapper returning current cloud sync status.
 #[tauri::command]
 pub async fn get_sync_status(state: State<'_, AppState>) -> Result<SyncStatus, CommandError> {
     exec_get_sync_status(&state).await
 }
 
+// ----------------------------------------------------------------------------
+// 3. check_and_save_sync_config
+// - Verifies provider connectivity, detects remote vault mismatches, and persists config.
+//
+// Args:
+//   - state: Shared application state holding the DB and pending replace slot.
+//   - key: Active 32-byte master key for encrypting the saved sync config.
+//   - vault_id: Local vault UUID used to verify remote manifest ownership.
+//   - cfg: Zeroized candidate SyncConfig to validate and store.
+//
+// Return:
+//   - Result<SyncStatus, CommandError>: Updated sync status or SyncVaultMismatch error.
+// ----------------------------------------------------------------------------
 async fn check_and_save_sync_config(
     state: &AppState,
     key: &[u8; 32],
@@ -99,7 +146,7 @@ async fn check_and_save_sync_config(
 ) -> Result<SyncStatus, CommandError> {
     let cfg_check = cfg.clone();
     let local_vid = vault_id.clone();
-    let (effective_cfg, mismatch_vault_id) = tauri::async_runtime::spawn_blocking(move || {
+    let (effective_cfg, remote_vault_id) = tauri::async_runtime::spawn_blocking(move || {
         let provider = sync::build_provider(&cfg_check, Some(local_vid.clone()))?;
         provider.check_connection()?;
         let manifest = provider.read_manifest()?;
@@ -107,22 +154,30 @@ async fn check_and_save_sync_config(
             .take_updated_config()
             .map(Zeroizing::new)
             .unwrap_or(cfg_check);
-        let mismatch = manifest
-            .filter(|m| m.vault_id != local_vid)
-            .map(|m| m.vault_id);
-        Ok::<_, SyncError>((updated, mismatch))
+        Ok::<_, SyncError>((updated, manifest.map(|m| m.vault_id)))
     })
     .await
     .map_err(|e| CommandError::InternalError(e.to_string()))??;
 
-    if let Some(remote_vid) = mismatch_vault_id {
-        if let Ok(mut pending) = state.pending_replace_sync.lock() {
-            *pending = Some(effective_cfg);
+    match remote_vault_id {
+        Some(remote_vid) if remote_vid != vault_id => {
+            if let Ok(mut pending) = state.pending_replace_sync.lock() {
+                *pending = Some(effective_cfg);
+            }
+            return Err(CommandError::SyncVaultMismatch(format!(
+                "Remote location already hosts another PassVisor vault ({}).",
+                remote_vid
+            )));
         }
-        return Err(CommandError::SyncVaultMismatch(format!(
-            "Remote location already hosts another PassVisor vault ({}).",
-            remote_vid
-        )));
+        None => {
+            if let Ok(mut pending) = state.pending_replace_sync.lock() {
+                *pending = Some(effective_cfg);
+            }
+            return Err(CommandError::SyncRemoteEmpty(
+                "No PassVisor vault exists at this destination yet. Choose whether to sync your current local vault or create a fresh vault.".to_string(),
+            ));
+        }
+        Some(_) => {}
     }
 
     if let Ok(mut pending) = state.pending_replace_sync.lock() {
@@ -140,6 +195,17 @@ async fn check_and_save_sync_config(
     build_status_for_key(state, Some(key))
 }
 
+// ----------------------------------------------------------------------------
+// 4. exec_configure_sync_local_folder
+// - Validates and persists a Local Folder BYOS sync provider configuration.
+//
+// Args:
+//   - state: Shared application state requiring an active unlocked session.
+//   - folder_path: Filesystem directory path used for encrypted sync files.
+//
+// Return:
+//   - Result<SyncStatus, CommandError>: Updated sync status after validation.
+// ----------------------------------------------------------------------------
 pub async fn exec_configure_sync_local_folder(
     state: &AppState,
     folder_path: String,
@@ -167,6 +233,7 @@ pub async fn exec_configure_sync_local_folder(
     check_and_save_sync_config(state, &key, vault_id, cfg).await
 }
 
+/// Tauri IPC wrapper configuring Local Folder cloud sync.
 #[tauri::command]
 pub async fn configure_sync_local_folder(
     state: State<'_, AppState>,
@@ -175,6 +242,19 @@ pub async fn configure_sync_local_folder(
     exec_configure_sync_local_folder(&state, folder_path).await
 }
 
+// ----------------------------------------------------------------------------
+// 5. exec_configure_sync_webdav
+// - Validates and persists a WebDAV BYOS sync provider configuration.
+//
+// Args:
+//   - state: Shared application state requiring an active unlocked session.
+//   - url: Base WebDAV endpoint URL.
+//   - username: WebDAV account username.
+//   - password: Zeroized WebDAV password or app token.
+//
+// Return:
+//   - Result<SyncStatus, CommandError>: Updated sync status after validation.
+// ----------------------------------------------------------------------------
 pub async fn exec_configure_sync_webdav(
     state: &AppState,
     url: String,
@@ -207,6 +287,7 @@ pub async fn exec_configure_sync_webdav(
     check_and_save_sync_config(state, &key, vault_id, cfg).await
 }
 
+/// Tauri IPC wrapper configuring WebDAV cloud sync.
 #[tauri::command]
 pub async fn configure_sync_webdav(
     state: State<'_, AppState>,
@@ -217,6 +298,233 @@ pub async fn configure_sync_webdav(
     exec_configure_sync_webdav(&state, url, username, password).await
 }
 
+// ----------------------------------------------------------------------------
+// 6. exec_configure_sync_s3
+// - Validates and persists an S3-compatible BYOS sync provider configuration.
+//
+// Args:
+//   - state: Shared application state requiring an active unlocked session.
+//   - endpoint: S3 API endpoint URL.
+//   - region: Bucket region name (defaults to `auto` when empty).
+//   - bucket: Target S3 bucket name.
+//   - prefix: Optional object key prefix inside the bucket.
+//   - access_key_id: S3 access key ID.
+//   - secret_access_key: Zeroized S3 secret access key.
+//   - force_path_style: Whether to use path-style bucket URLs.
+//
+// Return:
+//   - Result<SyncStatus, CommandError>: Updated sync status after validation.
+// ----------------------------------------------------------------------------
+#[allow(clippy::too_many_arguments)]
+pub async fn exec_configure_sync_s3(
+    state: &AppState,
+    endpoint: String,
+    region: String,
+    bucket: String,
+    prefix: Option<String>,
+    access_key_id: String,
+    secret_access_key: Zeroizing<String>,
+    force_path_style: bool,
+) -> Result<SyncStatus, CommandError> {
+    let key = state.get_active_session_key()?;
+    let _sync_guard = state.acquire_sync_guard()?;
+    let clean_endpoint = endpoint.trim().to_string();
+    let clean_bucket = bucket.trim().to_string();
+    let clean_ak = access_key_id.trim().to_string();
+    if clean_endpoint.is_empty()
+        || clean_bucket.is_empty()
+        || clean_ak.is_empty()
+        || secret_access_key.trim().is_empty()
+    {
+        return Err(CommandError::InvalidInput(
+            "S3 endpoint, bucket, access key ID, and secret access key are required".to_string(),
+        ));
+    }
+
+    let vault_id = {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        db::get_vault_id(&conn)?
+    };
+
+    let clean_prefix = prefix
+        .map(|p| p.trim().trim_matches('/').to_string())
+        .filter(|p| !p.is_empty());
+
+    let cfg = Zeroizing::new(SyncConfig::S3Compatible {
+        endpoint: clean_endpoint,
+        region: if region.trim().is_empty() {
+            "auto".to_string()
+        } else {
+            region.trim().to_string()
+        },
+        bucket: clean_bucket,
+        prefix: clean_prefix,
+        access_key_id: clean_ak,
+        secret_access_key: secret_access_key.trim().to_string(),
+        force_path_style,
+    });
+    check_and_save_sync_config(state, &key, vault_id, cfg).await
+}
+
+/// Tauri IPC wrapper configuring S3-compatible cloud sync.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn configure_sync_s3(
+    state: State<'_, AppState>,
+    endpoint: String,
+    region: String,
+    bucket: String,
+    prefix: Option<String>,
+    access_key_id: String,
+    secret_access_key: Zeroizing<String>,
+    force_path_style: bool,
+) -> Result<SyncStatus, CommandError> {
+    exec_configure_sync_s3(
+        &state,
+        endpoint,
+        region,
+        bucket,
+        prefix,
+        access_key_id,
+        secret_access_key,
+        force_path_style,
+    )
+    .await
+}
+
+// ----------------------------------------------------------------------------
+// 7. run_onedrive_pkce_on_desktop
+// - Executes the OneDrive OAuth 2.0 PKCE browser sign-in flow and builds a SyncConfig.
+//
+// Args:
+//   - app: Tauri application handle used to open the browser and refocus the window.
+//   - custom_client_id: Optional user-supplied Azure/OneDrive OAuth client ID.
+//
+// Return:
+//   - Result<Zeroizing<SyncConfig>, CommandError>: Authenticated OneDrive sync config.
+// ----------------------------------------------------------------------------
+async fn run_onedrive_pkce_on_desktop(
+    app: &AppHandle,
+    custom_client_id: Option<String>,
+) -> Result<Zeroizing<SyncConfig>, CommandError> {
+    let client_id = oauth::resolve_onedrive_client_id(custom_client_id.as_deref())?;
+    let app_handle = app.clone();
+    let cid = client_id.clone();
+    let flow_res = tauri::async_runtime::spawn_blocking(move || {
+        oauth::run_onedrive_pkce_oauth_flow(&cid, |auth_url| {
+            open_system_browser(&app_handle, auth_url)
+        })
+    })
+    .await;
+    focus_main_window(app);
+    let bundle = flow_res.map_err(|e| CommandError::InternalError(e.to_string()))??;
+
+    Ok(Zeroizing::new(SyncConfig::OneDrive {
+        access_token: bundle.access_token.clone(),
+        refresh_token: bundle.refresh_token.clone(),
+        expires_at: bundle.expires_at,
+        client_id,
+        account_email: bundle.account_email.clone(),
+    }))
+}
+
+// ----------------------------------------------------------------------------
+// 8. start_onedrive_oauth
+// - Runs OneDrive OAuth PKCE sign-in and saves the resulting sync configuration.
+//
+// Args:
+//   - app: Tauri application handle for browser OAuth launch.
+//   - state: Managed application state requiring an active unlocked session.
+//   - custom_client_id: Optional custom OneDrive OAuth client ID.
+//
+// Return:
+//   - Result<SyncStatus, CommandError>: Updated sync status after authorization.
+// ----------------------------------------------------------------------------
+/// Tauri IPC command initiating OneDrive OAuth PKCE sign-in for cloud sync.
+#[tauri::command]
+pub async fn start_onedrive_oauth(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    custom_client_id: Option<String>,
+) -> Result<SyncStatus, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let cfg = run_onedrive_pkce_on_desktop(&app, custom_client_id).await?;
+
+    let active_key = state.get_active_session_key()?;
+    let _sync_guard = state.acquire_sync_guard()?;
+    let vault_id = {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        db::get_vault_id(&conn)?
+    };
+
+    check_and_save_sync_config(&state, &active_key, vault_id, cfg).await
+}
+
+// ----------------------------------------------------------------------------
+// 9. start_onedrive_oauth_for_join
+// - Runs OneDrive OAuth PKCE sign-in on an uninitialized device and inspects the remote vault.
+//
+// Args:
+//   - app: Tauri application handle for browser OAuth launch.
+//   - state: Managed application state holding pending join OAuth config.
+//   - custom_client_id: Optional custom OneDrive OAuth client ID.
+//
+// Return:
+//   - Result<RemoteVaultInspectResult, CommandError>: Metadata of the discovered remote vault.
+// ----------------------------------------------------------------------------
+/// Tauri IPC command authorizing OneDrive to inspect and join an existing remote vault.
+#[tauri::command]
+pub async fn start_onedrive_oauth_for_join(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    custom_client_id: Option<String>,
+) -> Result<RemoteVaultInspectResult, CommandError> {
+    {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        if db::is_vault_initialized(&conn)? {
+            return Err(CommandError::VaultAlreadyInitialized);
+        }
+    }
+
+    let cfg = run_onedrive_pkce_on_desktop(&app, custom_client_id).await?;
+
+    let cfg_inspect = cfg.clone();
+    let inspect_res = tauri::async_runtime::spawn_blocking(move || {
+        let provider = sync::build_provider(&cfg_inspect, None)?;
+        let res = sync::inspect_remote_vault(provider.as_ref())?;
+        Ok::<_, SyncError>((res, provider.take_updated_config()))
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))??;
+
+    let final_cfg = inspect_res.1.map(Zeroizing::new).unwrap_or(cfg);
+    {
+        let mut pending = state
+            .pending_join_oauth
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        *pending = Some(final_cfg);
+    }
+
+    Ok(inspect_res.0)
+}
+
+// ----------------------------------------------------------------------------
+// 10. focus_main_window
+// - Unminimizes and focuses the main desktop window after an external OAuth flow.
+//
+// Args:
+//   - _app: Tauri application handle.
+// ----------------------------------------------------------------------------
 fn focus_main_window(_app: &AppHandle) {
     #[cfg(not(target_os = "android"))]
     {
@@ -228,6 +536,17 @@ fn focus_main_window(_app: &AppHandle) {
     }
 }
 
+// ----------------------------------------------------------------------------
+// 11. open_system_browser
+// - Opens an OAuth authorization URL in the user's default system browser on desktop.
+//
+// Args:
+//   - _app: Tauri application handle with opener plugin access.
+//   - auth_url: OAuth authorization URL to open.
+//
+// Return:
+//   - Result<(), SyncError>: Ok if the browser launch succeeded.
+// ----------------------------------------------------------------------------
 fn open_system_browser(_app: &AppHandle, auth_url: &str) -> Result<(), SyncError> {
     #[cfg(not(target_os = "android"))]
     {
@@ -243,6 +562,18 @@ fn open_system_browser(_app: &AppHandle, auth_url: &str) -> Result<(), SyncError
     Ok(())
 }
 
+// ----------------------------------------------------------------------------
+// 12. run_gdrive_pkce_on_desktop
+// - Executes the Google Drive OAuth 2.0 PKCE browser sign-in flow and builds a SyncConfig.
+//
+// Args:
+//   - app: Tauri application handle used to open the browser and refocus the window.
+//   - custom_client_id: Optional user-supplied Google OAuth client ID.
+//   - custom_client_secret: Optional user-supplied Google OAuth client secret.
+//
+// Return:
+//   - Result<Zeroizing<SyncConfig>, CommandError>: Authenticated Google Drive sync config.
+// ----------------------------------------------------------------------------
 async fn run_gdrive_pkce_on_desktop(
     app: &AppHandle,
     custom_client_id: Option<String>,
@@ -275,6 +606,20 @@ async fn run_gdrive_pkce_on_desktop(
     }))
 }
 
+// ----------------------------------------------------------------------------
+// 13. start_gdrive_oauth
+// - Runs Google Drive OAuth PKCE sign-in and saves the resulting sync configuration.
+//
+// Args:
+//   - app: Tauri application handle for browser OAuth launch.
+//   - state: Managed application state requiring an active unlocked session.
+//   - custom_client_id: Optional custom Google OAuth client ID.
+//   - custom_client_secret: Optional custom Google OAuth client secret.
+//
+// Return:
+//   - Result<SyncStatus, CommandError>: Updated sync status after authorization.
+// ----------------------------------------------------------------------------
+/// Tauri IPC command initiating Google Drive OAuth PKCE sign-in for cloud sync.
 #[tauri::command]
 pub async fn start_gdrive_oauth(
     app: AppHandle,
@@ -299,6 +644,20 @@ pub async fn start_gdrive_oauth(
     check_and_save_sync_config(&state, &active_key, vault_id, cfg).await
 }
 
+// ----------------------------------------------------------------------------
+// 14. start_gdrive_oauth_for_join
+// - Runs Google Drive OAuth PKCE sign-in on an uninitialized device and inspects the remote vault.
+//
+// Args:
+//   - app: Tauri application handle for browser OAuth launch.
+//   - state: Managed application state holding pending join OAuth config.
+//   - custom_client_id: Optional custom Google OAuth client ID.
+//   - custom_client_secret: Optional custom Google OAuth client secret.
+//
+// Return:
+//   - Result<RemoteVaultInspectResult, CommandError>: Metadata of the discovered remote vault.
+// ----------------------------------------------------------------------------
+/// Tauri IPC command authorizing Google Drive to inspect and join an existing remote vault.
 #[tauri::command]
 pub async fn start_gdrive_oauth_for_join(
     app: AppHandle,
@@ -339,6 +698,16 @@ pub async fn start_gdrive_oauth_for_join(
     Ok(inspect_res.0)
 }
 
+// ----------------------------------------------------------------------------
+// 15. exec_disconnect_sync
+// - Clears local sync credentials and state, invalidating cached Android OAuth tokens.
+//
+// Args:
+//   - state: Shared application state requiring an active unlocked session.
+//
+// Return:
+//   - Result<SyncStatus, CommandError>: Reset unconfigured sync status.
+// ----------------------------------------------------------------------------
 pub async fn exec_disconnect_sync(state: &AppState) -> Result<SyncStatus, CommandError> {
     let key = state.get_active_session_key()?;
     let _sync_guard = state.acquire_sync_guard()?;
@@ -375,11 +744,22 @@ pub async fn exec_disconnect_sync(state: &AppState) -> Result<SyncStatus, Comman
     build_status_for_key(state, None)
 }
 
+/// Tauri IPC wrapper disconnecting the active cloud sync provider.
 #[tauri::command]
 pub async fn disconnect_sync(state: State<'_, AppState>) -> Result<SyncStatus, CommandError> {
     exec_disconnect_sync(&state).await
 }
 
+// ----------------------------------------------------------------------------
+// 16. exec_sync_now
+// - Runs a single-flight bidirectional cloud sync cycle on a blocking worker thread.
+//
+// Args:
+//   - state: Shared application state requiring an active unlocked session.
+//
+// Return:
+//   - Result<SyncCycleReport, CommandError>: Summary of pushed, pulled, and compacted changes.
+// ----------------------------------------------------------------------------
 pub async fn exec_sync_now(state: &AppState) -> Result<SyncCycleReport, CommandError> {
     let key = state.get_active_session_key()?;
     let _sync_guard = state.acquire_sync_guard()?;
@@ -408,11 +788,23 @@ pub async fn exec_sync_now(state: &AppState) -> Result<SyncCycleReport, CommandE
     Ok(report)
 }
 
+/// Tauri IPC wrapper triggering an immediate cloud sync cycle.
 #[tauri::command]
 pub async fn sync_now(state: State<'_, AppState>) -> Result<SyncCycleReport, CommandError> {
     exec_sync_now(&state).await
 }
 
+// ----------------------------------------------------------------------------
+// 17. resolve_join_config
+// - Converts frontend RemoteProviderInput into a validated Zeroizing<SyncConfig>.
+//
+// Args:
+//   - state: Shared application state holding any staged pending OAuth config.
+//   - input: Provider parameters supplied by the Device B join flow.
+//
+// Return:
+//   - Result<Zeroizing<SyncConfig>, CommandError>: Validated provider configuration.
+// ----------------------------------------------------------------------------
 fn resolve_join_config(
     state: &AppState,
     input: RemoteProviderInput,
@@ -458,9 +850,67 @@ fn resolve_join_config(
                 )
             })
         }
+        RemoteProviderInput::S3Compatible {
+            endpoint,
+            region,
+            bucket,
+            prefix,
+            access_key_id,
+            secret_access_key,
+            force_path_style,
+        } => {
+            let clean_endpoint = endpoint.trim().to_string();
+            let clean_bucket = bucket.trim().to_string();
+            let clean_ak = access_key_id.trim().to_string();
+            if clean_endpoint.is_empty()
+                || clean_bucket.is_empty()
+                || clean_ak.is_empty()
+                || secret_access_key.trim().is_empty()
+            {
+                return Err(CommandError::InvalidInput(
+                    "S3 endpoint, bucket, access key ID, and secret access key are required"
+                        .to_string(),
+                ));
+            }
+            Ok(Zeroizing::new(SyncConfig::S3Compatible {
+                endpoint: clean_endpoint,
+                region: if region.trim().is_empty() {
+                    "auto".to_string()
+                } else {
+                    region.trim().to_string()
+                },
+                bucket: clean_bucket,
+                prefix: prefix
+                    .map(|p| p.trim().trim_matches('/').to_string())
+                    .filter(|p| !p.is_empty()),
+                access_key_id: clean_ak,
+                secret_access_key: secret_access_key.trim().to_string(),
+                force_path_style,
+            }))
+        }
+        RemoteProviderInput::OneDrivePending => {
+            let pending = state
+                .pending_join_oauth
+                .lock()
+                .map_err(|e| CommandError::InternalError(e.to_string()))?;
+            pending.clone().ok_or_else(|| {
+                CommandError::InvalidInput("Please sign in with OneDrive first".to_string())
+            })
+        }
     }
 }
 
+// ----------------------------------------------------------------------------
+// 18. exec_inspect_remote_sync_vault
+// - Inspects a remote provider for an existing PassVisor sync manifest before joining.
+//
+// Args:
+//   - state: Shared application state (must be uninitialized).
+//   - provider_input: Remote provider connection parameters.
+//
+// Return:
+//   - Result<RemoteVaultInspectResult, CommandError>: Remote manifest metadata.
+// ----------------------------------------------------------------------------
 pub async fn exec_inspect_remote_sync_vault(
     state: &AppState,
     provider_input: RemoteProviderInput,
@@ -486,6 +936,7 @@ pub async fn exec_inspect_remote_sync_vault(
     Ok(res)
 }
 
+/// Tauri IPC wrapper inspecting a remote sync vault prior to Device B join.
 #[tauri::command]
 pub async fn inspect_remote_sync_vault(
     state: State<'_, AppState>,
@@ -494,6 +945,18 @@ pub async fn inspect_remote_sync_vault(
     exec_inspect_remote_sync_vault(&state, provider).await
 }
 
+// ----------------------------------------------------------------------------
+// 19. exec_join_remote_sync_vault
+// - Downloads, decrypts, and initializes a local vault from a remote sync provider.
+//
+// Args:
+//   - state: Shared application state (must be uninitialized).
+//   - provider_input: Remote provider connection parameters.
+//   - master_password: Zeroized remote vault Master Password.
+//
+// Return:
+//   - Result<JoinSyncResult, CommandError>: Imported entry/category counts and unlocked session.
+// ----------------------------------------------------------------------------
 pub async fn exec_join_remote_sync_vault(
     state: &AppState,
     provider_input: RemoteProviderInput,
@@ -534,6 +997,7 @@ pub async fn exec_join_remote_sync_vault(
     Ok(join_res)
 }
 
+/// Tauri IPC wrapper joining an existing remote sync vault on a new device.
 #[tauri::command]
 pub async fn join_remote_sync_vault(
     state: State<'_, AppState>,
@@ -543,6 +1007,17 @@ pub async fn join_remote_sync_vault(
     exec_join_remote_sync_vault(&state, provider, master_password).await
 }
 
+// ----------------------------------------------------------------------------
+// 20. exec_reauth_sync_master_password
+// - Re-authenticates after a remote Master Password rotation, re-keying local data and syncing.
+//
+// Args:
+//   - state: Shared application state requiring an active unlocked session.
+//   - new_master_password: Zeroized rotated Master Password from the remote vault.
+//
+// Return:
+//   - Result<SyncCycleReport, CommandError>: Sync cycle report after local re-keying.
+// ----------------------------------------------------------------------------
 pub async fn exec_reauth_sync_master_password(
     state: &AppState,
     new_master_password: Zeroizing<String>,
@@ -584,6 +1059,7 @@ pub async fn exec_reauth_sync_master_password(
     Ok(report)
 }
 
+/// Tauri IPC wrapper re-authenticating sync after a remote Master Password change.
 #[tauri::command]
 pub async fn reauth_sync_master_password(
     state: State<'_, AppState>,
@@ -592,6 +1068,17 @@ pub async fn reauth_sync_master_password(
     exec_reauth_sync_master_password(&state, new_master_password).await
 }
 
+// ----------------------------------------------------------------------------
+// 21. exec_replace_local_vault_with_pending_sync
+// - Atomically replaces the local vault with the staged mismatched remote sync vault.
+//
+// Args:
+//   - state: Shared application state holding a staged `pending_replace_sync` config.
+//   - master_password: Zeroized Master Password of the remote vault to adopt.
+//
+// Return:
+//   - Result<JoinSyncResult, CommandError>: Imported counts after replacing local data.
+// ----------------------------------------------------------------------------
 pub async fn exec_replace_local_vault_with_pending_sync(
     state: &AppState,
     master_password: Zeroizing<String>,
@@ -640,6 +1127,7 @@ pub async fn exec_replace_local_vault_with_pending_sync(
     Ok(replace_res)
 }
 
+/// Tauri IPC wrapper replacing the local vault with a staged mismatched remote sync vault.
 #[tauri::command]
 pub async fn replace_local_vault_with_pending_sync(
     state: State<'_, AppState>,
@@ -648,6 +1136,16 @@ pub async fn replace_local_vault_with_pending_sync(
     exec_replace_local_vault_with_pending_sync(&state, master_password).await
 }
 
+// ----------------------------------------------------------------------------
+// 22. exec_cancel_pending_replace_sync
+// - Clears any staged `pending_replace_sync` configuration without modifying the local vault.
+//
+// Args:
+//   - state: Shared application state holding the staged sync config.
+//
+// Return:
+//   - Result<(), CommandError>: Ok once the pending replacement is cleared.
+// ----------------------------------------------------------------------------
 pub fn exec_cancel_pending_replace_sync(state: &AppState) -> Result<(), CommandError> {
     let mut pending = state
         .pending_replace_sync
@@ -657,7 +1155,135 @@ pub fn exec_cancel_pending_replace_sync(state: &AppState) -> Result<(), CommandE
     Ok(())
 }
 
+/// Tauri IPC wrapper cancelling a pending remote-vault replacement.
 #[tauri::command]
 pub fn cancel_pending_replace_sync(state: State<'_, AppState>) -> Result<(), CommandError> {
     exec_cancel_pending_replace_sync(&state)
+}
+
+// ----------------------------------------------------------------------------
+// 23. exec_confirm_use_local_vault_for_pending_sync
+// - Commits a staged empty-remote sync provider to the current local vault.
+//
+// Args:
+//   - state: Shared application state holding a staged `pending_replace_sync` config.
+//
+// Return:
+//   - Result<SyncStatus, CommandError>: Updated sync status bound to the local vault.
+// ----------------------------------------------------------------------------
+pub async fn exec_confirm_use_local_vault_for_pending_sync(
+    state: &AppState,
+) -> Result<SyncStatus, CommandError> {
+    let key = state.get_active_session_key()?;
+    let _sync_guard = state.acquire_sync_guard()?;
+
+    let cfg = {
+        let mut pending = state
+            .pending_replace_sync
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        pending.take().ok_or(CommandError::SyncNotConfigured)?
+    };
+
+    {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        db::save_sync_config(&conn, &key, &cfg)?;
+    }
+
+    build_status_for_key(state, Some(&key))
+}
+
+/// Tauri IPC wrapper committing the current local vault to a newly connected empty remote.
+#[tauri::command]
+pub async fn confirm_use_local_vault_for_pending_sync(
+    state: State<'_, AppState>,
+) -> Result<SyncStatus, CommandError> {
+    exec_confirm_use_local_vault_for_pending_sync(&state).await
+}
+
+// ----------------------------------------------------------------------------
+// 24. exec_reset_and_create_vault_for_pending_sync
+// - Atomically erases the local vault, initializes a brand-new vault with a
+//   fresh master password and vault_id, and binds the staged empty remote sync.
+//
+// Args:
+//   - state: Shared application state holding a staged `pending_replace_sync` config.
+//   - new_master_password: Zeroized Master Password for the brand-new vault.
+//
+// Return:
+//   - Result<SyncStatus, CommandError>: Updated sync status for the new vault.
+// ----------------------------------------------------------------------------
+pub async fn exec_reset_and_create_vault_for_pending_sync(
+    state: &AppState,
+    new_master_password: Zeroizing<String>,
+) -> Result<SyncStatus, CommandError> {
+    if new_master_password.chars().count() < super::vault::MIN_MASTER_PASSWORD_LEN {
+        return Err(CommandError::InvalidInput(format!(
+            "Master password must be at least {} characters long",
+            super::vault::MIN_MASTER_PASSWORD_LEN
+        )));
+    }
+
+    let _kdf_guard = state.acquire_kdf_guard()?;
+    let _sync_guard = state.acquire_sync_guard()?;
+    let _active_key = state.get_active_session_key()?;
+
+    let cfg = {
+        let pending = state
+            .pending_replace_sync
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        pending.clone().ok_or(CommandError::SyncNotConfigured)?
+    };
+
+    let bio_backend = biometric::default_backend();
+    let old_bio_cleanup = {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        super::biometric::read_os_bio_cleanup_info(&conn, bio_backend.as_ref())
+    };
+
+    let salt = crate::crypto::kdf::generate_salt();
+    let params = crate::crypto::KdfParams::default();
+    let new_master_key = tauri::async_runtime::spawn_blocking(move || {
+        crate::crypto::kdf::derive_key_with_params(new_master_password, &salt, &params)
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))??;
+
+    {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        db::reset_and_initialize_vault_with_sync(&conn, &new_master_key, &salt, &params, &cfg)?;
+    }
+
+    if let Ok(mut pending) = state.pending_replace_sync.lock() {
+        pending.take();
+    }
+    if let Some((ctx, meta)) = old_bio_cleanup {
+        let _ = bio_backend.delete_os_key(&ctx, &meta);
+    }
+
+    {
+        let mut session = state.write_session()?;
+        session.unlock(new_master_key.clone());
+    }
+
+    build_status_for_key(state, Some(&new_master_key))
+}
+
+/// Tauri IPC wrapper erasing the local vault and creating a fresh vault bound to a staged remote.
+#[tauri::command]
+pub async fn reset_and_create_vault_for_pending_sync(
+    state: State<'_, AppState>,
+    new_master_password: Zeroizing<String>,
+) -> Result<SyncStatus, CommandError> {
+    exec_reset_and_create_vault_for_pending_sync(&state, new_master_password).await
 }

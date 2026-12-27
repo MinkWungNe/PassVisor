@@ -4,6 +4,10 @@
 //              schema migration, dynamic card CRUD, verification, and tests.
 // ============================================================================
 
+// ----------------------------------------------------------------------------
+// Submodules
+// ----------------------------------------------------------------------------
+
 pub mod attachments;
 pub mod backup;
 pub mod categories;
@@ -16,6 +20,10 @@ pub mod schema;
 pub mod settings;
 pub mod sync;
 pub mod vault;
+
+// ----------------------------------------------------------------------------
+// Public Re-exports
+// ----------------------------------------------------------------------------
 
 pub use attachments::{
     add_entry_attachment, attachment_aad, delete_entry_attachment, get_entry_attachment_bytes,
@@ -36,12 +44,13 @@ pub use categories::{
 };
 pub use entries::{
     auto_purge_expired_trash, bulk_move_category, bulk_restore_entries, bulk_soft_delete_entries,
-    create_entry, duplicate_entry, empty_trash, get_entry_by_id, link_totp_to_entry,
-    list_entry_headers, list_entry_headers_with_meta, list_totp_summaries, list_trashed_entries,
-    purge_entry, restore_entry, sanitize_entry_categories, search_entry_headers,
+    create_entry, delete_entry_passkey, duplicate_entry, empty_trash, find_passkeys_for_rp,
+    get_entry_by_id, link_totp_to_entry, list_entry_headers, list_entry_headers_with_meta,
+    list_entry_passkeys, list_totp_summaries, list_trashed_entries, purge_entry, restore_entry,
+    sanitize_entry_categories, save_passkey_to_vault, search_entry_headers,
     search_entry_headers_deep, soft_delete_entry, sync_payload_categories_change, toggle_favorite,
-    update_entry, TotpItemSummary, MAX_CATEGORIES_PER_ENTRY, MAX_PASSWORD_HISTORY_ITEMS,
-    TRASH_RETENTION_SECS,
+    touch_passkey_last_used, update_entry, TotpItemSummary, MAX_CATEGORIES_PER_ENTRY,
+    MAX_PASSWORD_HISTORY_ITEMS, TRASH_RETENTION_SECS,
 };
 pub use error::DbError;
 pub use health::{
@@ -56,8 +65,8 @@ pub use importers::{
     ParsedImportBatch, ThirdPartyFormat, ThirdPartyPreview,
 };
 pub use key_slots::{
-    delete_key_slot_by_type, get_valid_key_slot, has_valid_key_slot,
-    upsert_key_slot, KeySlotRecord,
+    delete_key_slot_by_id, delete_key_slot_by_type, get_valid_key_slot, has_valid_key_slot,
+    insert_key_slot, list_valid_key_slots, upsert_key_slot, KeySlotRecord,
 };
 pub use schema::{init_schema, SCHEMA_VERSION, VERIFIER_TOKEN_V1};
 pub use settings::{
@@ -73,9 +82,13 @@ pub use sync::{
 };
 pub use vault::{
     get_vault_id, get_vault_kdf_params, get_vault_key_version, get_vault_salt, get_vault_verifier,
-    initialize_vault, initialize_vault_from_sync, is_vault_initialized, rotate_master_key,
-    verify_master_key,
+    initialize_vault, initialize_vault_from_sync, is_vault_initialized,
+    reset_and_initialize_vault_with_sync, reset_local_vault, rotate_master_key, verify_master_key,
 };
+
+// ----------------------------------------------------------------------------
+// Unit Tests
+// ----------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -90,6 +103,10 @@ mod tests {
         init_schema(&conn).expect("Failed to initialize database schema");
         conn
     }
+
+    // ------------------------------------------------------------------------
+    // Vault Initialization, Schema & Master Key Verification Tests
+    // ------------------------------------------------------------------------
 
     #[test]
     fn test_init_schema_creates_tables() {
@@ -170,6 +187,10 @@ mod tests {
         // Verify key succeeds
         assert!(verify_master_key(&conn, &derived_key).unwrap());
     }
+
+    // ------------------------------------------------------------------------
+    // Entry CRUD, Favorites & Search Tests
+    // ------------------------------------------------------------------------
 
     #[test]
     fn test_create_and_read_login_entry_with_dynamic_fields() {
@@ -711,6 +732,10 @@ mod tests {
         assert_eq!(res_under[0].id, "esc-2");
     }
 
+    // ------------------------------------------------------------------------
+    // Custom Categories, Deep Search & Settings Tests
+    // ------------------------------------------------------------------------
+
     #[test]
     fn test_custom_category_validation_dedup_and_delete() {
         let conn = setup_test_db();
@@ -919,6 +944,10 @@ mod tests {
         set_auto_lock_timeout_secs(&conn, 900).unwrap();
         assert_eq!(get_auto_lock_timeout_secs(&conn, 300).unwrap(), 900);
     }
+
+    // ------------------------------------------------------------------------
+    // Master Key Rotation, Backups & Third-Party Importer Tests
+    // ------------------------------------------------------------------------
 
     #[test]
     fn test_rotate_master_key_reencrypts_all_entries_and_invalidates_old_key() {
@@ -1294,6 +1323,10 @@ mod tests {
             .unwrap()
             .is_empty());
     }
+
+    // ------------------------------------------------------------------------
+    // TOTP, Sync Metadata & Tombstone Tests
+    // ------------------------------------------------------------------------
 
     #[test]
     fn test_list_totp_summaries_and_atomic_linking() {
@@ -1774,6 +1807,10 @@ mod tests {
         );
     }
 
+    // ------------------------------------------------------------------------
+    // Trash Lifecycle, Password History & Vault Health Tests
+    // ------------------------------------------------------------------------
+
     #[test]
     fn test_trash_lifecycle_soft_delete_restore_empty_and_auto_purge() {
         let conn = setup_test_db();
@@ -2186,6 +2223,10 @@ mod tests {
             Err(DbError::InvalidOperation(msg)) if msg.starts_with("NETWORK_ERROR:")
         ));
     }
+
+    // ------------------------------------------------------------------------
+    // Key Slots, Sync State & Extended v0.7+ Feature Tests
+    // ------------------------------------------------------------------------
 
     #[test]
     fn test_key_slots_upsert_version_validation_and_delete() {

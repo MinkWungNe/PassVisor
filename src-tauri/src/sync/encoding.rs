@@ -46,10 +46,30 @@ fn encode_with_alphabet(input: &[u8], alphabet: &[u8; 64], pad: bool) -> String 
     out
 }
 
+// ----------------------------------------------------------------------------
+// 1. base64_encode
+// - Encodes bytes into standard RFC 4648 Base64 with '=' padding.
+//
+// Args:
+//   - input: Raw byte slice to encode.
+//
+// Return:
+//   - String: Standard padded Base64 string.
+// ----------------------------------------------------------------------------
 pub fn base64_encode(input: &[u8]) -> String {
     encode_with_alphabet(input, B64_ALPHABET, true)
 }
 
+// ----------------------------------------------------------------------------
+// 2. base64url_encode
+// - Encodes bytes into unpadded RFC 4648 Base64url format (for PKCE/OAuth).
+//
+// Args:
+//   - input: Raw byte slice to encode.
+//
+// Return:
+//   - String: URL-safe Base64 string without padding.
+// ----------------------------------------------------------------------------
 pub fn base64url_encode(input: &[u8]) -> String {
     encode_with_alphabet(input, B64URL_ALPHABET, false)
 }
@@ -65,6 +85,16 @@ fn decode_val(b: u8) -> Option<u8> {
     }
 }
 
+// ----------------------------------------------------------------------------
+// 3. base64_decode
+// - Decodes standard Base64 or Base64url strings into raw bytes.
+//
+// Args:
+//   - input: Encoded Base64 or Base64url string (whitespace ignored).
+//
+// Return:
+//   - Result<Vec<u8>, String>: Decoded byte vector or validation error.
+// ----------------------------------------------------------------------------
 pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -118,6 +148,16 @@ pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+// ----------------------------------------------------------------------------
+// 4. url_encode
+// - Percent-encodes a string according to RFC 3986 unreserved characters.
+//
+// Args:
+//   - input: UTF-8 string slice to percent-encode.
+//
+// Return:
+//   - String: Percent-encoded URL component string.
+// ----------------------------------------------------------------------------
 pub fn url_encode(input: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(input.len());
@@ -133,6 +173,16 @@ pub fn url_encode(input: &str) -> String {
     out
 }
 
+// ----------------------------------------------------------------------------
+// 5. url_decode
+// - Decodes percent-encoded URL strings (converting '+' to spaces).
+//
+// Args:
+//   - input: Percent-encoded string slice.
+//
+// Return:
+//   - Result<String, String>: Decoded UTF-8 string or format error.
+// ----------------------------------------------------------------------------
 pub fn url_decode(input: &str) -> Result<String, String> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());

@@ -439,3 +439,85 @@ pub async fn change_master_password(
 ) -> Result<(), CommandError> {
     exec_change_master_password(&state, current_password, new_password).await
 }
+
+// ----------------------------------------------------------------------------
+// 11. exec_delete_local_vault
+// - Verifies the current Master Password, cleans up OS biometric key material,
+//   atomically wipes all local vault tables (preserving app_settings), and
+//   locks the in-memory session so the app returns to SetupScreen.
+//
+// Args:
+//   - state: Shared AppState reference requiring an active unlocked session.
+//   - master_password: Current Master Password in zeroizing memory wrapper.
+//
+// Return:
+//   - Result<(), CommandError>: Ok once the local vault is erased and locked.
+// ----------------------------------------------------------------------------
+pub async fn exec_delete_local_vault(
+    state: &AppState,
+    master_password: Zeroizing<String>,
+) -> Result<(), CommandError> {
+    if master_password.is_empty() {
+        return Err(CommandError::InvalidMasterPassword);
+    }
+
+    let _kdf_guard = state.acquire_kdf_guard()?;
+    let _sync_guard = state.acquire_sync_guard()?;
+    let _active_key = state.get_active_session_key()?;
+
+    let bio_backend = crate::biometric::default_backend();
+    let (salt, kdf_params, old_bio_cleanup) = {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        if !db::is_vault_initialized(&conn)? {
+            return Err(CommandError::VaultUninitialized);
+        }
+        (
+            db::get_vault_salt(&conn)?,
+            db::get_vault_kdf_params(&conn)?,
+            super::biometric::read_os_bio_cleanup_info(&conn, bio_backend.as_ref()),
+        )
+    };
+
+    let candidate_key = tauri::async_runtime::spawn_blocking(move || {
+        kdf::derive_key_with_params(master_password, &salt, &kdf_params)
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))??;
+
+    {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        if !db::verify_master_key(&conn, &candidate_key)? {
+            return Err(CommandError::InvalidMasterPassword);
+        }
+        db::reset_local_vault(&conn)?;
+    }
+
+    if let Some((ctx, meta)) = old_bio_cleanup {
+        let _ = bio_backend.delete_os_key(&ctx, &meta);
+    }
+    if let Ok(mut pending) = state.pending_replace_sync.lock() {
+        pending.take();
+    }
+    if let Ok(mut pending) = state.pending_join_oauth.lock() {
+        pending.take();
+    }
+
+    let mut session = state.write_session()?;
+    session.lock();
+    Ok(())
+}
+
+/// Tauri IPC wrapper deleting the local vault after Master Password confirmation.
+#[tauri::command]
+pub async fn delete_local_vault(
+    state: State<'_, AppState>,
+    master_password: Zeroizing<String>,
+) -> Result<(), CommandError> {
+    exec_delete_local_vault(&state, master_password).await
+}

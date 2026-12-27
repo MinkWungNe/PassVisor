@@ -172,3 +172,93 @@ pub fn delete_key_slot_by_type(conn: &Connection, slot_type: &str) -> Result<boo
     )?;
     Ok(affected > 0)
 }
+
+/// Inserts an additional key slot without deleting sibling slots of the same `slot_type`
+/// (used for multi-key hardware FIDO2 slots).
+pub fn insert_key_slot(
+    conn: &Connection,
+    id: &str,
+    slot_type: &str,
+    wrapped_key: &[u8],
+    metadata: &str,
+    key_version: i64,
+) -> Result<KeySlotRecord, DbError> {
+    if id.trim().is_empty() || slot_type.trim().is_empty() {
+        return Err(DbError::InvalidOperation(
+            "Key slot id and type cannot be empty".to_string(),
+        ));
+    }
+    if wrapped_key.is_empty() {
+        return Err(DbError::InvalidOperation(
+            "Wrapped key payload cannot be empty".to_string(),
+        ));
+    }
+
+    let now = unix_now_secs();
+    conn.execute(
+        "INSERT INTO key_slots (
+             id, slot_type, wrapped_key, metadata, key_version, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+        params![id, slot_type, wrapped_key, metadata, key_version, now],
+    )?;
+
+    Ok(KeySlotRecord {
+        id: id.to_string(),
+        slot_type: slot_type.to_string(),
+        wrapped_key: wrapped_key.to_vec(),
+        metadata: metadata.to_string(),
+        key_version,
+        created_at: now,
+        updated_at: now,
+    })
+}
+
+/// Lists all valid slots for `slot_type` matching the vault's current `key_version`,
+/// automatically purging any stale slots left over from previous key versions.
+pub fn list_valid_key_slots(
+    conn: &Connection,
+    slot_type: &str,
+) -> Result<Vec<KeySlotRecord>, DbError> {
+    let current_key_version = get_vault_key_version(conn)?;
+    conn.execute(
+        "DELETE FROM key_slots WHERE slot_type = ?1 AND key_version != ?2",
+        params![slot_type, current_key_version],
+    )?;
+
+    let mut stmt = conn.prepare(
+        "SELECT id, slot_type, wrapped_key, metadata, key_version, created_at, updated_at
+         FROM key_slots
+         WHERE slot_type = ?1 AND key_version = ?2
+         ORDER BY created_at ASC",
+    )?;
+    let rows = stmt.query_map(params![slot_type, current_key_version], |row| {
+        Ok(KeySlotRecord {
+            id: row.get(0)?,
+            slot_type: row.get(1)?,
+            wrapped_key: row.get(2)?,
+            metadata: row.get(3)?,
+            key_version: row.get(4)?,
+            created_at: row.get(5)?,
+            updated_at: row.get(6)?,
+        })
+    })?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Deletes a single key slot identified by `id` and `slot_type`.
+pub fn delete_key_slot_by_id(
+    conn: &Connection,
+    id: &str,
+    slot_type: &str,
+) -> Result<bool, DbError> {
+    let affected = conn.execute(
+        "DELETE FROM key_slots WHERE id = ?1 AND slot_type = ?2",
+        params![id, slot_type],
+    )?;
+    Ok(affected > 0)
+}

@@ -20,6 +20,10 @@ use crate::util::unix_now_secs as current_unix_timestamp;
 use super::wire::{SyncAttachmentRecord, SyncCategoryRecord, SyncEntryRecord};
 use super::SyncError;
 
+// ============================================================================
+// Merge Statistics & Category Helpers
+// ============================================================================
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MergeStats {
     pub applied_entries: usize,
@@ -34,7 +38,21 @@ fn is_builtin_category(cat: &str) -> bool {
     )
 }
 
-/// Merges remote encrypted attachment rows using deterministic LWW ordering.
+// ============================================================================
+// Attachment LWW Merge
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 1. merge_sync_attachments
+// - Merges remote encrypted attachment rows using deterministic LWW ordering.
+//
+// Args:
+//   - tx: Active SQLite write transaction.
+//   - incoming: Slice of remote SyncAttachmentRecord items to merge.
+//
+// Return:
+//   - Result<usize, SyncError>: Number of attachment rows inserted or updated.
+// ----------------------------------------------------------------------------
 pub fn merge_sync_attachments(
     tx: &Transaction<'_>,
     incoming: &[SyncAttachmentRecord],
@@ -124,6 +142,25 @@ pub fn merge_sync_attachments(
     Ok(applied)
 }
 
+// ============================================================================
+// Deterministic LWW Ordering & Batch Merge
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 2. remote_beats_local
+// - Compares (updated_at, revision, updated_by) tuples for deterministic LWW resolution.
+//
+// Args:
+//   - remote_ts: Remote Unix timestamp.
+//   - remote_rev: Remote monotonic revision counter.
+//   - remote_by: Remote device identifier tie-breaker.
+//   - local_ts: Local Unix timestamp.
+//   - local_rev: Local monotonic revision counter.
+//   - local_by: Local device identifier tie-breaker.
+//
+// Return:
+//   - std::cmp::Ordering: Total ordering between remote and local versions.
+// ----------------------------------------------------------------------------
 fn remote_beats_local(
     remote_ts: i64,
     remote_rev: i64,
@@ -144,7 +181,21 @@ fn is_canonical_category_a_winner(
     (a_created, a_id) <= (b_created, b_id)
 }
 
-/// Merges a batch of remote categories and entries inside an active SQLite transaction.
+// ----------------------------------------------------------------------------
+// 3. merge_sync_batch
+// - Merges remote categories and entries inside an active SQLite transaction
+//   with Unicode category deduplication, purge dominance, and conflict preservation.
+//
+// Args:
+//   - tx: Active SQLite write transaction.
+//   - master_key: 32-byte vault master key (used transiently on offline conflicts).
+//   - local_device_id: Local device identifier for conflict/canonical rewrites.
+//   - incoming_categories: Remote category records to merge.
+//   - incoming_entries: Remote entry records to merge.
+//
+// Return:
+//   - Result<MergeStats, SyncError>: Counts of applied records and preserved conflicts.
+// ----------------------------------------------------------------------------
 pub fn merge_sync_batch(
     tx: &Transaction<'_>,
     master_key: &[u8; 32],
@@ -659,8 +710,25 @@ pub fn merge_sync_batch(
     Ok(stats)
 }
 
-/// Decrypts winner & loser payloads transiently and inserts any differing concealed values from the
-/// losing branch into `winner.password_history` (capped at `MAX_PASSWORD_HISTORY_ITEMS = 10`).
+// ============================================================================
+// Conflict Password Preservation Helper
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 4. preserve_conflicting_passwords
+// - Decrypts winner and loser payloads transiently and appends differing concealed
+//   values from the losing branch into `winner.password_history`.
+//
+// Args:
+//   - master_key: 32-byte vault master key.
+//   - winner_blob: AEAD ciphertext of the winning entry version.
+//   - loser_blob: AEAD ciphertext of the losing entry version.
+//   - loser_updated_at: Timestamp recorded for preserved password history entries.
+//
+// Return:
+//   - Result<Option<(Vec<u8>, usize)>, SyncError>: Re-encrypted winner blob and preserved count,
+//     or None if no new concealed values differed.
+// ----------------------------------------------------------------------------
 fn preserve_conflicting_passwords(
     master_key: &[u8; 32],
     winner_blob: &[u8],

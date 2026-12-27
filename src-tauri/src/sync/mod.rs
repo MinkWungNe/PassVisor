@@ -19,6 +19,14 @@ use crate::crypto::CryptoError;
 use crate::db::{DbError, SyncConfig};
 use wire::{RemoteDeltaMeta, RemoteVaultManifest};
 
+// ============================================================================
+// Error Types & Sync Transfer Models
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 1. SyncError
+// - Unified typed error enum covering DB, crypto, auth, network, and provider failures.
+// ----------------------------------------------------------------------------
 #[derive(Debug, Error)]
 pub enum SyncError {
     #[error("Database error: {0}")]
@@ -99,7 +107,14 @@ pub struct JoinSyncResult {
     pub synced_at: i64,
 }
 
-/// Abstract remote storage backend implemented strictly in Rust (Local Folder / WebDAV / Google Drive).
+// ============================================================================
+// Storage Provider Trait
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 2. SyncStorageProvider
+// - Abstract remote storage backend implemented in Rust (Local, WebDAV, GDrive, S3, OneDrive).
+// ----------------------------------------------------------------------------
 pub trait SyncStorageProvider: Send + Sync {
     fn check_connection(&self) -> Result<(), SyncError>;
     fn read_manifest(&self) -> Result<Option<RemoteVaultManifest>, SyncError>;
@@ -114,11 +129,19 @@ pub trait SyncStorageProvider: Send + Sync {
     }
 }
 
+// ============================================================================
+// Public Re-exports
+// ============================================================================
+
 pub use engine::{
     inspect_remote_vault, join_remote_vault, reauth_remote_key_rotation,
     replace_local_vault_with_remote, run_sync_cycle, COMPACTION_DELTA_THRESHOLD,
 };
 pub use providers::build_provider;
+
+// ============================================================================
+// Unit & Integration Tests
+// ============================================================================
 
 #[cfg(test)]
 mod tests {

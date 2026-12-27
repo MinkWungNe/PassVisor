@@ -16,6 +16,10 @@ use super::super::encoding::{base64_encode, url_decode};
 use super::super::wire::{RemoteDeltaMeta, RemoteVaultManifest};
 use super::super::{SyncError, SyncStorageProvider};
 
+// ============================================================================
+// Constants & Provider Struct
+// ============================================================================
+
 const WEBDAV_TIMEOUT_SECS: u64 = 30;
 const MAX_BLOB_BYTES: usize = 64 * 1024 * 1024;
 
@@ -33,6 +37,19 @@ pub struct WebDavProvider {
 }
 
 impl WebDavProvider {
+    // ----------------------------------------------------------------------------
+    // 1. new
+    // - Constructs a WebDavProvider with HTTP Basic authentication in zeroized memory.
+    //
+    // Args:
+    //   - url: Base WebDAV collection URL (https:// or http://).
+    //   - username: WebDAV account username.
+    //   - password: WebDAV password in zeroized memory.
+    //   - vault_id: Optional vault ID (None enables remote discovery mode).
+    //
+    // Return:
+    //   - Result<Self, SyncError>: Validated WebDavProvider instance.
+    // ----------------------------------------------------------------------------
     pub fn new(
         url: &str,
         username: &str,
@@ -183,6 +200,16 @@ impl WebDavProvider {
         }
     }
 
+    // ----------------------------------------------------------------------------
+    // 2. resolve_vault_rel_prefix
+    // - Resolves and caches the vault's relative WebDAV prefix or discovers the newest vault.
+    //
+    // Args:
+    //   - self: Reference to the WebDavProvider.
+    //
+    // Return:
+    //   - Result<String, SyncError>: Relative collection prefix (empty if manifest is at root).
+    // ----------------------------------------------------------------------------
     fn resolve_vault_rel_prefix(&self) -> Result<String, SyncError> {
         if let Ok(cache) = self.prefix_cache.lock() {
             if let Some(ref prefix) = *cache {
@@ -247,7 +274,20 @@ impl WebDavProvider {
     }
 }
 
-/// Extracts `<href>` / `<D:href>` / `<d:href>` values cleanly regardless of XML namespace prefix.
+// ============================================================================
+// WebDAV XML Parsing Helper
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 3. parse_propfind_hrefs
+// - Extracts URL-decoded `<href>` values from WebDAV PROPFIND XML regardless of namespace prefix.
+//
+// Args:
+//   - xml: Raw WebDAV 207 Multi-Status XML response string.
+//
+// Return:
+//   - Vec<String>: Decoded href paths found in the response.
+// ----------------------------------------------------------------------------
 pub fn parse_propfind_hrefs(xml: &str) -> Vec<String> {
     let mut out = Vec::new();
     let lower = xml.to_ascii_lowercase();
@@ -302,7 +342,21 @@ pub fn parse_propfind_hrefs(xml: &str) -> Vec<String> {
     out
 }
 
+// ============================================================================
+// SyncStorageProvider Implementation
+// ============================================================================
+
 impl SyncStorageProvider for WebDavProvider {
+    // ----------------------------------------------------------------------------
+    // 4. check_connection
+    // - Verifies WebDAV reachability and credentials via Depth:0 PROPFIND (with HEAD fallback).
+    //
+    // Args:
+    //   - self: Reference to the WebDavProvider.
+    //
+    // Return:
+    //   - Result<(), SyncError>: Ok if server accepts authenticated probe.
+    // ----------------------------------------------------------------------------
     fn check_connection(&self) -> Result<(), SyncError> {
         let body = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"#;
         let res = self
@@ -328,6 +382,16 @@ impl SyncStorageProvider for WebDavProvider {
         }
     }
 
+    // ----------------------------------------------------------------------------
+    // 5. read_manifest
+    // - Downloads and parses `manifest.json` from root, active vault dir, or foreign vault dir.
+    //
+    // Args:
+    //   - self: Reference to the WebDavProvider.
+    //
+    // Return:
+    //   - Result<Option<RemoteVaultManifest>, SyncError>: Parsed manifest or None if empty.
+    // ----------------------------------------------------------------------------
     fn read_manifest(&self) -> Result<Option<RemoteVaultManifest>, SyncError> {
         if let Some(bytes) = self.get_bytes_optional(&self.join_url("manifest.json"))? {
             let manifest: RemoteVaultManifest = serde_json::from_slice(&bytes)
@@ -376,6 +440,17 @@ impl SyncStorageProvider for WebDavProvider {
         }
     }
 
+    // ----------------------------------------------------------------------------
+    // 6. write_manifest
+    // - Ensures target collections exist and uploads `manifest.json` via HTTP PUT.
+    //
+    // Args:
+    //   - self: Reference to the WebDavProvider.
+    //   - manifest: RemoteVaultManifest to serialize and upload.
+    //
+    // Return:
+    //   - Result<(), SyncError>: Ok on successful PUT.
+    // ----------------------------------------------------------------------------
     fn write_manifest(&self, manifest: &RemoteVaultManifest) -> Result<(), SyncError> {
         let prefix = if self
             .get_bytes_optional(&self.join_url("manifest.json"))?
@@ -396,6 +471,16 @@ impl SyncStorageProvider for WebDavProvider {
         Ok(())
     }
 
+    // ----------------------------------------------------------------------------
+    // 7. list_deltas
+    // - Lists all `.pvdelta` files inside the vault's `deltas/` WebDAV collection.
+    //
+    // Args:
+    //   - self: Reference to the WebDavProvider.
+    //
+    // Return:
+    //   - Result<Vec<RemoteDeltaMeta>, SyncError>: Sorted list of remote delta descriptors.
+    // ----------------------------------------------------------------------------
     fn list_deltas(&self) -> Result<Vec<RemoteDeltaMeta>, SyncError> {
         let prefix = match self.resolve_vault_rel_prefix() {
             Ok(p) => p,
@@ -419,6 +504,16 @@ impl SyncStorageProvider for WebDavProvider {
         Ok(out)
     }
 
+    // ----------------------------------------------------------------------------
+    // 8. list_checkpoints
+    // - Lists all `.pvsync` files inside the vault's `checkpoints/` WebDAV collection.
+    //
+    // Args:
+    //   - self: Reference to the WebDavProvider.
+    //
+    // Return:
+    //   - Result<Vec<String>, SyncError>: Sorted list of relative checkpoint paths.
+    // ----------------------------------------------------------------------------
     fn list_checkpoints(&self) -> Result<Vec<String>, SyncError> {
         let prefix = match self.resolve_vault_rel_prefix() {
             Ok(p) => p,
@@ -439,6 +534,17 @@ impl SyncStorageProvider for WebDavProvider {
         Ok(out)
     }
 
+    // ----------------------------------------------------------------------------
+    // 9. download_blob
+    // - Downloads a remote WebDAV sync blob into a zeroized byte buffer.
+    //
+    // Args:
+    //   - self: Reference to the WebDavProvider.
+    //   - remote_path: Relative blob path inside the vault collection.
+    //
+    // Return:
+    //   - Result<Zeroizing<Vec<u8>>, SyncError>: Raw blob contents in zeroized memory.
+    // ----------------------------------------------------------------------------
     fn download_blob(&self, remote_path: &str) -> Result<Zeroizing<Vec<u8>>, SyncError> {
         let prefix = self.resolve_vault_rel_prefix()?;
         let url = self.blob_url_for_prefix(&prefix, remote_path);
@@ -446,6 +552,18 @@ impl SyncStorageProvider for WebDavProvider {
             .ok_or_else(|| SyncError::Provider(format!("Remote blob '{}' not found", remote_path)))
     }
 
+    // ----------------------------------------------------------------------------
+    // 10. upload_blob_immutable
+    // - Creates parent collections via MKCOL and uploads an immutable sync blob via PUT.
+    //
+    // Args:
+    //   - self: Reference to the WebDavProvider.
+    //   - remote_path: Relative destination path inside the vault collection.
+    //   - bytes: Encrypted blob payload bytes.
+    //
+    // Return:
+    //   - Result<(), SyncError>: Ok on successful upload.
+    // ----------------------------------------------------------------------------
     fn upload_blob_immutable(&self, remote_path: &str, bytes: &[u8]) -> Result<(), SyncError> {
         let prefix = match self.resolve_vault_rel_prefix() {
             Ok(p) => p,
@@ -473,6 +591,17 @@ impl SyncStorageProvider for WebDavProvider {
         self.put_bytes(&url, bytes, "application/octet-stream")
     }
 
+    // ----------------------------------------------------------------------------
+    // 11. delete_old_blobs
+    // - Best-effort HTTP DELETE of superseded delta and checkpoint blobs.
+    //
+    // Args:
+    //   - self: Reference to the WebDavProvider.
+    //   - paths: Slice of relative blob paths to remove.
+    //
+    // Return:
+    //   - Result<(), SyncError>: Ok after processing all paths.
+    // ----------------------------------------------------------------------------
     fn delete_old_blobs(&self, paths: &[String]) -> Result<(), SyncError> {
         let prefix = self.resolve_vault_rel_prefix()?;
         for p in paths {

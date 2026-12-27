@@ -13,12 +13,27 @@ use zeroize::Zeroizing;
 use super::super::wire::{RemoteDeltaMeta, RemoteVaultManifest};
 use super::super::{SyncError, SyncStorageProvider};
 
+// ============================================================================
+// Provider Struct & Filesystem Helpers
+// ============================================================================
+
 pub struct LocalFolderProvider {
     base_dir: PathBuf,
     vault_id: Option<String>,
 }
 
 impl LocalFolderProvider {
+    // ----------------------------------------------------------------------------
+    // 1. new
+    // - Creates a LocalFolderProvider targeting the given sync directory path.
+    //
+    // Args:
+    //   - folder_path: Base directory path for sync storage.
+    //   - vault_id: Optional vault ID (None enables remote discovery mode).
+    //
+    // Return:
+    //   - Result<Self, SyncError>: Validated LocalFolderProvider instance.
+    // ----------------------------------------------------------------------------
     pub fn new(folder_path: &str, vault_id: Option<String>) -> Result<Self, SyncError> {
         let trimmed = folder_path.trim();
         if trimmed.is_empty() {
@@ -32,6 +47,16 @@ impl LocalFolderProvider {
         })
     }
 
+    // ----------------------------------------------------------------------------
+    // 2. validate_relative_path
+    // - Ensures a remote blob path is strictly relative without traversal segments.
+    //
+    // Args:
+    //   - remote_path: Relative blob path (e.g. "deltas/0001.pvdelta").
+    //
+    // Return:
+    //   - Result<PathBuf, SyncError>: Sanitized relative PathBuf.
+    // ----------------------------------------------------------------------------
     fn validate_relative_path(remote_path: &str) -> Result<PathBuf, SyncError> {
         let p = Path::new(remote_path);
         if p.is_absolute() {
@@ -59,6 +84,16 @@ impl LocalFolderProvider {
         Ok(clean)
     }
 
+    // ----------------------------------------------------------------------------
+    // 3. resolve_vault_root
+    // - Resolves the active vault folder or discovers the newest remote vault.
+    //
+    // Args:
+    //   - self: Reference to the LocalFolderProvider.
+    //
+    // Return:
+    //   - Result<PathBuf, SyncError>: Vault root directory containing manifest.json.
+    // ----------------------------------------------------------------------------
     fn resolve_vault_root(&self) -> Result<PathBuf, SyncError> {
         // Support selecting either the base sync folder or directly the <vault_id> folder containing manifest.json
         if self.base_dir.join("manifest.json").is_file() {
@@ -112,6 +147,18 @@ impl LocalFolderProvider {
         None
     }
 
+    // ----------------------------------------------------------------------------
+    // 4. atomic_write
+    // - Persists bytes via temp file + fsync + Windows-safe atomic rename.
+    //
+    // Args:
+    //   - target: Destination file path.
+    //   - bytes: File payload bytes to write.
+    //   - allow_overwrite: Whether replacing an existing target file is permitted.
+    //
+    // Return:
+    //   - Result<(), SyncError>: Ok on atomic commit or Provider error on failure.
+    // ----------------------------------------------------------------------------
     fn atomic_write(target: &Path, bytes: &[u8], allow_overwrite: bool) -> Result<(), SyncError> {
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| {
@@ -206,7 +253,21 @@ impl LocalFolderProvider {
     }
 }
 
+// ============================================================================
+// SyncStorageProvider Implementation
+// ============================================================================
+
 impl SyncStorageProvider for LocalFolderProvider {
+    // ----------------------------------------------------------------------------
+    // 5. check_connection
+    // - Verifies the base directory exists and is writable via a temp probe file.
+    //
+    // Args:
+    //   - self: Reference to the LocalFolderProvider.
+    //
+    // Return:
+    //   - Result<(), SyncError>: Ok if directory is accessible and writable.
+    // ----------------------------------------------------------------------------
     fn check_connection(&self) -> Result<(), SyncError> {
         fs::create_dir_all(&self.base_dir).map_err(|e| {
             SyncError::Provider(format!(
@@ -233,6 +294,16 @@ impl SyncStorageProvider for LocalFolderProvider {
         Ok(())
     }
 
+    // ----------------------------------------------------------------------------
+    // 6. read_manifest
+    // - Reads and parses `manifest.json` from the vault root or foreign vault dir.
+    //
+    // Args:
+    //   - self: Reference to the LocalFolderProvider.
+    //
+    // Return:
+    //   - Result<Option<RemoteVaultManifest>, SyncError>: Parsed manifest or None if empty.
+    // ----------------------------------------------------------------------------
     fn read_manifest(&self) -> Result<Option<RemoteVaultManifest>, SyncError> {
         let direct = self.base_dir.join("manifest.json");
         if direct.is_file() {
@@ -277,6 +348,17 @@ impl SyncStorageProvider for LocalFolderProvider {
         }
     }
 
+    // ----------------------------------------------------------------------------
+    // 7. write_manifest
+    // - Atomically writes pretty-printed `manifest.json` to the vault directory.
+    //
+    // Args:
+    //   - self: Reference to the LocalFolderProvider.
+    //   - manifest: RemoteVaultManifest to serialize and persist.
+    //
+    // Return:
+    //   - Result<(), SyncError>: Ok on successful atomic overwrite.
+    // ----------------------------------------------------------------------------
     fn write_manifest(&self, manifest: &RemoteVaultManifest) -> Result<(), SyncError> {
         let root = if self.base_dir.join("manifest.json").is_file() {
             self.base_dir.clone()
@@ -288,6 +370,16 @@ impl SyncStorageProvider for LocalFolderProvider {
         Self::atomic_write(&root.join("manifest.json"), &bytes, true)
     }
 
+    // ----------------------------------------------------------------------------
+    // 8. list_deltas
+    // - Lists all `.pvdelta` files under the vault's `deltas/` subdirectory.
+    //
+    // Args:
+    //   - self: Reference to the LocalFolderProvider.
+    //
+    // Return:
+    //   - Result<Vec<RemoteDeltaMeta>, SyncError>: Sorted list of delta descriptors.
+    // ----------------------------------------------------------------------------
     fn list_deltas(&self) -> Result<Vec<RemoteDeltaMeta>, SyncError> {
         let names = self.list_files_in_subdir("deltas", ".pvdelta")?;
         Ok(names
@@ -299,6 +391,16 @@ impl SyncStorageProvider for LocalFolderProvider {
             .collect())
     }
 
+    // ----------------------------------------------------------------------------
+    // 9. list_checkpoints
+    // - Lists all `.pvsync` files under the vault's `checkpoints/` subdirectory.
+    //
+    // Args:
+    //   - self: Reference to the LocalFolderProvider.
+    //
+    // Return:
+    //   - Result<Vec<String>, SyncError>: Sorted relative checkpoint paths.
+    // ----------------------------------------------------------------------------
     fn list_checkpoints(&self) -> Result<Vec<String>, SyncError> {
         let names = self.list_files_in_subdir("checkpoints", ".pvsync")?;
         Ok(names
@@ -307,6 +409,17 @@ impl SyncStorageProvider for LocalFolderProvider {
             .collect())
     }
 
+    // ----------------------------------------------------------------------------
+    // 10. download_blob
+    // - Reads a sync blob file into a zeroized byte buffer.
+    //
+    // Args:
+    //   - self: Reference to the LocalFolderProvider.
+    //   - remote_path: Relative blob path inside the vault directory.
+    //
+    // Return:
+    //   - Result<Zeroizing<Vec<u8>>, SyncError>: Raw blob contents in zeroized memory.
+    // ----------------------------------------------------------------------------
     fn download_blob(&self, remote_path: &str) -> Result<Zeroizing<Vec<u8>>, SyncError> {
         let rel = Self::validate_relative_path(remote_path)?;
         let root = self.resolve_vault_root()?;
@@ -317,6 +430,18 @@ impl SyncStorageProvider for LocalFolderProvider {
         Ok(Zeroizing::new(bytes))
     }
 
+    // ----------------------------------------------------------------------------
+    // 11. upload_blob_immutable
+    // - Atomically writes a new immutable sync blob without overwriting existing files.
+    //
+    // Args:
+    //   - self: Reference to the LocalFolderProvider.
+    //   - remote_path: Relative destination path inside the vault directory.
+    //   - bytes: Encrypted blob payload bytes.
+    //
+    // Return:
+    //   - Result<(), SyncError>: Ok on successful write.
+    // ----------------------------------------------------------------------------
     fn upload_blob_immutable(&self, remote_path: &str, bytes: &[u8]) -> Result<(), SyncError> {
         let rel = Self::validate_relative_path(remote_path)?;
         let root = self.resolve_vault_root().or_else(|e| match e {
@@ -333,6 +458,17 @@ impl SyncStorageProvider for LocalFolderProvider {
         Self::atomic_write(&full, bytes, false)
     }
 
+    // ----------------------------------------------------------------------------
+    // 12. delete_old_blobs
+    // - Best-effort removal of superseded delta and checkpoint files.
+    //
+    // Args:
+    //   - self: Reference to the LocalFolderProvider.
+    //   - paths: Slice of relative blob paths to delete.
+    //
+    // Return:
+    //   - Result<(), SyncError>: Ok after processing all paths.
+    // ----------------------------------------------------------------------------
     fn delete_old_blobs(&self, paths: &[String]) -> Result<(), SyncError> {
         let root = self.resolve_vault_root()?;
         for p in paths {

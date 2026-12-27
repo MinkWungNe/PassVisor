@@ -58,6 +58,9 @@ pub enum CommandError {
     SyncVaultMismatch(String),
 
     #[error("{0}")]
+    SyncRemoteEmpty(String),
+
+    #[error("{0}")]
     KeyVersionRotatedRemotely(String),
 
     #[error("No PassVisor sync vault found at that location")]
@@ -82,6 +85,16 @@ pub enum CommandError {
     InternalError(String),
 }
 
+// ----------------------------------------------------------------------------
+// 1. CommandError::code
+// - Maps each CommandError variant to its uppercase machine-readable error code.
+//
+// Args:
+//   - &self: CommandError variant reference.
+//
+// Return:
+//   - &'static str: Uppercase snake_case error code for frontend branching.
+// ----------------------------------------------------------------------------
 impl CommandError {
     /// Returns the uppercase machine-readable error code string.
     pub fn code(&self) -> &'static str {
@@ -100,6 +113,7 @@ impl CommandError {
             Self::BiometricInvalidated(_) => "BIOMETRIC_INVALIDATED",
             Self::SyncNotConfigured => "SYNC_NOT_CONFIGURED",
             Self::SyncVaultMismatch(_) => "SYNC_VAULT_MISMATCH",
+            Self::SyncRemoteEmpty(_) => "SYNC_REMOTE_EMPTY",
             Self::KeyVersionRotatedRemotely(_) => "KEY_VERSION_ROTATED_REMOTELY",
             Self::SyncRemoteNotFound => "SYNC_REMOTE_NOT_FOUND",
             Self::SyncAuthExpired(_) => "SYNC_AUTH_EXPIRED",
@@ -112,6 +126,10 @@ impl CommandError {
     }
 }
 
+// ----------------------------------------------------------------------------
+// 2. Serialize for CommandError
+// - Serializes CommandError as a `{ code, message }` JSON object for Tauri IPC.
+// ----------------------------------------------------------------------------
 impl Serialize for CommandError {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -124,6 +142,10 @@ impl Serialize for CommandError {
     }
 }
 
+// ----------------------------------------------------------------------------
+// 3. From<DbError> for CommandError
+// - Converts database-layer errors into typed IPC CommandError variants.
+// ----------------------------------------------------------------------------
 impl From<DbError> for CommandError {
     fn from(err: DbError) -> Self {
         match err {
@@ -143,6 +165,10 @@ impl From<DbError> for CommandError {
     }
 }
 
+// ----------------------------------------------------------------------------
+// 4. From<CryptoError> for CommandError
+// - Converts cryptographic-layer errors into typed IPC CommandError variants.
+// ----------------------------------------------------------------------------
 impl From<CryptoError> for CommandError {
     fn from(err: CryptoError) -> Self {
         match err {
@@ -154,6 +180,10 @@ impl From<CryptoError> for CommandError {
     }
 }
 
+// ----------------------------------------------------------------------------
+// 5. From<SyncError> for CommandError
+// - Converts cloud sync errors into typed IPC CommandError variants.
+// ----------------------------------------------------------------------------
 impl From<SyncError> for CommandError {
     fn from(err: SyncError) -> Self {
         match err {

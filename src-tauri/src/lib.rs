@@ -11,6 +11,7 @@ pub mod biometric;
 pub mod commands;
 pub mod crypto;
 pub mod db;
+pub mod hardware_key;
 pub mod models;
 #[cfg(not(mobile))]
 pub mod native_host;
@@ -105,56 +106,105 @@ pub fn run() {
             app_state.set_minimize_to_tray_flag(saved_minimize_to_tray);
             app.manage(app_state);
 
-            // Step 5. Configure desktop System Tray & Native Messaging Named Pipe server
+            // Step 5. Configure desktop System Tray (with custom React popup) & Native Host server
             #[cfg(not(mobile))]
             {
-                use tauri::menu::{Menu, MenuItem};
                 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+                use tauri::{Emitter, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
-                if let Ok(open_item) = MenuItem::with_id(app, "open", "Open PassVisor", true, None::<&str>) {
-                    if let (Ok(lock_item), Ok(quit_item)) = (
-                        MenuItem::with_id(app, "lock", "Lock Vault Now", true, None::<&str>),
-                        MenuItem::with_id(app, "quit", "Quit PassVisor", true, None::<&str>),
-                    ) {
-                        if let Ok(menu) = Menu::with_items(app, &[&open_item, &lock_item, &quit_item]) {
-                            let mut tray_builder = TrayIconBuilder::with_id("passvisor-tray")
-                                .tooltip("PassVisor")
-                                .menu(&menu)
-                                .show_menu_on_left_click(false)
-                                .on_menu_event(|app_handle, event| match event.id().as_ref() {
-                                    "open" => show_main_window(app_handle),
-                                    "lock" => {
-                                        let state = app_handle.state::<commands::AppState>();
-                                        if let Ok(mut session) = state.write_session() {
-                                            session.lock();
-                                        };
-                                    }
-                                    "quit" => {
-                                        let state = app_handle.state::<commands::AppState>();
-                                        if let Ok(mut session) = state.write_session() {
-                                            session.lock();
-                                        };
-                                        app_handle.exit(0);
-                                    }
-                                    _ => {}
-                                })
-                                .on_tray_icon_event(|tray, event| {
-                                    if let TrayIconEvent::Click {
-                                        button: MouseButton::Left,
-                                        button_state: MouseButtonState::Up,
-                                        ..
-                                    } = event
-                                    {
-                                        show_main_window(tray.app_handle());
-                                    }
-                                });
-                            if let Some(icon) = app.default_window_icon() {
-                                tray_builder = tray_builder.icon(icon.clone());
+                // Pre-create hidden custom tray popup window for zero-latency right-click opening
+                let _ = WebviewWindowBuilder::new(
+                    app,
+                    "tray-menu",
+                    WebviewUrl::App("index.html?view=tray-menu".into()),
+                )
+                .title("PassVisor Menu")
+                .inner_size(174.0, 168.0)
+                .decorations(false)
+                .transparent(true)
+                .background_color(tauri::window::Color(0, 0, 0, 0))
+                .shadow(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .resizable(false)
+                .visible(false)
+                .build();
+
+                let mut tray_builder = TrayIconBuilder::with_id("passvisor-tray")
+                    .tooltip("PassVisor")
+                    .show_menu_on_left_click(false)
+                    .on_tray_icon_event(|tray, event| {
+                        let TrayIconEvent::Click {
+                            button,
+                            button_state: MouseButtonState::Up,
+                            position,
+                            ..
+                        } = event
+                        else {
+                            return;
+                        };
+
+                        let app_handle = tray.app_handle();
+                        match button {
+                            MouseButton::Left => {
+                                if let Some(menu_win) = app_handle.get_webview_window("tray-menu") {
+                                    let _ = menu_win.hide();
+                                }
+                                show_main_window(app_handle);
                             }
-                            let _ = tray_builder.build(app);
+                            MouseButton::Right => {
+                                let Some(menu_win) = app_handle.get_webview_window("tray-menu") else {
+                                    return;
+                                };
+                                if menu_win.is_visible().unwrap_or(false) {
+                                    let _ = menu_win.hide();
+                                    return;
+                                }
+
+                                let win_size = menu_win
+                                    .outer_size()
+                                    .unwrap_or(tauri::PhysicalSize::new(174, 168));
+                                let win_w = win_size.width as i32;
+                                let win_h = win_size.height as i32;
+                                let click_x = position.x as i32;
+                                let click_y = position.y as i32;
+
+                                // Clamp inside active monitor work area so popup stays above taskbar
+                                let (pos_x, pos_y) = if let Ok(Some(monitor)) =
+                                    menu_win.current_monitor().or_else(|_| menu_win.primary_monitor())
+                                {
+                                    let wa = monitor.work_area();
+                                    let min_x = wa.position.x;
+                                    let min_y = wa.position.y;
+                                    let max_x = wa.position.x + wa.size.width as i32 - win_w;
+                                    let max_y = wa.position.y + wa.size.height as i32 - win_h;
+
+                                    let desired_x = click_x - win_w + 24;
+                                    let desired_y = if click_y > wa.position.y + (wa.size.height as i32 / 2) {
+                                        click_y - win_h + 8
+                                    } else {
+                                        click_y - 8
+                                    };
+                                    (
+                                        desired_x.clamp(min_x, max_x.max(min_x)),
+                                        desired_y.clamp(min_y, max_y.max(min_y)),
+                                    )
+                                } else {
+                                    ((click_x - win_w).max(0), (click_y - win_h).max(0))
+                                };
+
+                                let _ = menu_win.set_position(PhysicalPosition::new(pos_x, pos_y));
+                                let _ = menu_win.emit("tray-menu-opened", ());
+                                let _ = menu_win.show();
+                                let _ = menu_win.set_focus();
+                            }
+                            _ => {}
                         }
-                    }
+                    });
+                if let Some(icon) = app.default_window_icon() {
+                    tray_builder = tray_builder.icon(icon.clone());
                 }
+                let _ = tray_builder.build(app);
 
                 native_host::spawn_named_pipe_server(app.handle().clone());
             }
@@ -171,14 +221,22 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             #[cfg(not(mobile))]
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.state::<commands::AppState>();
-                if state.minimize_to_tray() {
-                    api.prevent_close();
-                    let _ = window.hide();
-                } else if let Ok(mut session) = state.write_session() {
-                    session.lock();
-                };
+            {
+                if window.label() == "tray-menu" {
+                    if let tauri::WindowEvent::Focused(false) = event {
+                        let _ = window.hide();
+                    }
+                    return;
+                }
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    let state = window.state::<commands::AppState>();
+                    if state.minimize_to_tray() {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    } else if let Ok(mut session) = state.write_session() {
+                        session.lock();
+                    };
+                }
             }
             #[cfg(mobile)]
             let _ = (window, event);
@@ -192,6 +250,7 @@ pub fn run() {
             commands::vault::get_auto_lock_timeout,
             commands::vault::set_auto_lock_timeout,
             commands::vault::change_master_password,
+            commands::vault::delete_local_vault,
             commands::entries::list_entry_headers,
             commands::entries::get_entry,
             commands::entries::create_entry,
@@ -211,6 +270,8 @@ pub fn run() {
             commands::attachments::add_entry_attachment,
             commands::attachments::export_entry_attachment,
             commands::attachments::delete_entry_attachment,
+            commands::passkey::list_entry_passkeys,
+            commands::passkey::delete_entry_passkey,
             commands::categories::list_categories,
             commands::categories::create_category,
             commands::categories::rename_category,
@@ -237,18 +298,29 @@ pub fn run() {
             commands::desktop::get_browser_extension_status,
             commands::desktop::register_browser_host,
             commands::desktop::unregister_browser_host,
+            commands::desktop::tray_open_main_window,
+            commands::desktop::tray_lock_vault,
+            commands::desktop::tray_quit_app,
             commands::biometric::get_biometric_status,
             commands::biometric::enable_biometric_unlock,
             commands::biometric::disable_biometric_unlock,
             commands::biometric::unlock_vault_with_biometric,
+            commands::hardware_key::get_hardware_key_status,
+            commands::hardware_key::list_hardware_keys,
+            commands::hardware_key::register_hardware_key,
+            commands::hardware_key::remove_hardware_key,
+            commands::hardware_key::unlock_vault_with_hardware_key,
             commands::autofill::get_android_autofill_status,
             commands::autofill::open_android_autofill_settings,
             commands::autofill::list_installed_android_apps,
             commands::sync::get_sync_status,
             commands::sync::configure_sync_local_folder,
             commands::sync::configure_sync_webdav,
+            commands::sync::configure_sync_s3,
             commands::sync::start_gdrive_oauth,
             commands::sync::start_gdrive_oauth_for_join,
+            commands::sync::start_onedrive_oauth,
+            commands::sync::start_onedrive_oauth_for_join,
             commands::sync::disconnect_sync,
             commands::sync::sync_now,
             commands::sync::inspect_remote_sync_vault,
@@ -256,6 +328,8 @@ pub fn run() {
             commands::sync::reauth_sync_master_password,
             commands::sync::replace_local_vault_with_pending_sync,
             commands::sync::cancel_pending_replace_sync,
+            commands::sync::confirm_use_local_vault_for_pending_sync,
+            commands::sync::reset_and_create_vault_for_pending_sync,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

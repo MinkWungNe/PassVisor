@@ -16,10 +16,19 @@ use crate::util::unix_now_secs as current_unix_secs;
 use super::encoding::{base64url_encode, url_decode, url_encode};
 use super::SyncError;
 
+// ============================================================================
+// Constants & OAuth Token/Profile Models
+// ============================================================================
+
 pub const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 pub const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 pub const GOOGLE_DRIVE_ABOUT_URL: &str = "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)";
 pub const GOOGLE_DRIVE_APPDATA_SCOPE: &str = "https://www.googleapis.com/auth/drive.appdata";
+
+pub const ONEDRIVE_AUTH_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
+pub const ONEDRIVE_TOKEN_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
+pub const ONEDRIVE_ME_URL: &str = "https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName";
+pub const ONEDRIVE_SCOPES: &str = "Files.ReadWrite.AppFolder offline_access User.Read";
 
 pub const ANDROID_PLAY_SERVICES_REFRESH_SENTINEL: &str = "__android_play_services__";
 
@@ -36,6 +45,11 @@ pub const DEFAULT_GDRIVE_CLIENT_SECRET: &str = match option_env!("PASSVISOR_GDRI
 };
 
 pub const DEFAULT_GDRIVE_WEB_CLIENT_ID: &str = match option_env!("PASSVISOR_GDRIVE_WEB_CLIENT_ID") {
+    Some(v) => v,
+    None => "",
+};
+
+pub const DEFAULT_ONEDRIVE_CLIENT_ID: &str = match option_env!("PASSVISOR_ONEDRIVE_CLIENT_ID") {
     Some(v) => v,
     None => "",
 };
@@ -74,6 +88,287 @@ struct DriveUser {
     email_address: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct GraphMeResponse {
+    mail: Option<String>,
+    #[serde(rename = "userPrincipalName")]
+    user_principal_name: Option<String>,
+}
+
+// ============================================================================
+// OneDrive OAuth 2.0 PKCE Flow
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 1. resolve_onedrive_client_id
+// - Resolves the active OneDrive OAuth Client ID from user override or build env.
+//
+// Args:
+//   - custom_client_id: Optional user-supplied Client ID.
+//
+// Return:
+//   - Result<String, SyncError>: Resolved non-empty Client ID or InvalidConfig error.
+// ----------------------------------------------------------------------------
+pub fn resolve_onedrive_client_id(custom_client_id: Option<&str>) -> Result<String, SyncError> {
+    if let Some(id) = custom_client_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(id.to_string());
+    }
+    if !DEFAULT_ONEDRIVE_CLIENT_ID.trim().is_empty() {
+        return Ok(DEFAULT_ONEDRIVE_CLIENT_ID.trim().to_string());
+    }
+    Err(SyncError::InvalidConfig(
+        "OneDrive OAuth Client ID is not configured. Set PASSVISOR_ONEDRIVE_CLIENT_ID or enter a custom Client ID.".to_string(),
+    ))
+}
+
+// ----------------------------------------------------------------------------
+// 2. build_onedrive_authorize_url
+// - Constructs the Microsoft identity platform OAuth 2.0 PKCE authorization URL.
+//
+// Args:
+//   - client_id: OneDrive OAuth application Client ID.
+//   - redirect_uri: Loopback redirect URI.
+//   - code_challenge: Base64url-encoded S256 PKCE challenge.
+//   - state: Random anti-CSRF state token.
+//
+// Return:
+//   - String: Full authorization URL to open in the system browser.
+// ----------------------------------------------------------------------------
+pub fn build_onedrive_authorize_url(
+    client_id: &str,
+    redirect_uri: &str,
+    code_challenge: &str,
+    state: &str,
+) -> String {
+    format!(
+        "{}?client_id={}&redirect_uri={}&response_type=code&scope={}&code_challenge={}&code_challenge_method=S256&state={}&response_mode=query",
+        ONEDRIVE_AUTH_URL,
+        url_encode(client_id),
+        url_encode(redirect_uri),
+        url_encode(ONEDRIVE_SCOPES),
+        url_encode(code_challenge),
+        url_encode(state),
+    )
+}
+
+// ----------------------------------------------------------------------------
+// 3. refresh_onedrive_access_token_with_endpoint
+// - Exchanges a OneDrive refresh token for a fresh access token (and optional rotated refresh token).
+//
+// Args:
+//   - token_url: Microsoft token endpoint URL.
+//   - client_id: OneDrive OAuth application Client ID.
+//   - refresh_token: Stored refresh token string.
+//
+// Return:
+//   - Result<(Zeroizing<String>, Option<Zeroizing<String>>, i64), SyncError>:
+//     New access token, optional rotated refresh token, and expiry Unix timestamp.
+// ----------------------------------------------------------------------------
+pub fn refresh_onedrive_access_token_with_endpoint(
+    token_url: &str,
+    client_id: &str,
+    refresh_token: &str,
+) -> Result<(Zeroizing<String>, Option<Zeroizing<String>>, i64), SyncError> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(30))
+        .build();
+
+    let form_body = Zeroizing::new(format!(
+        "client_id={}&refresh_token={}&scope={}&grant_type=refresh_token",
+        url_encode(client_id),
+        url_encode(refresh_token),
+        url_encode(ONEDRIVE_SCOPES),
+    ));
+
+    let resp = agent
+        .post(token_url)
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .send_string(form_body.as_str())
+        .map_err(|e| match e {
+            ureq::Error::Status(400 | 401 | 403, _) => SyncError::AuthExpired(
+                "OneDrive session expired or was revoked. Please sign in again.".to_string(),
+            ),
+            ureq::Error::Status(code, _) => {
+                SyncError::Provider(format!("OneDrive token refresh failed (HTTP {})", code))
+            }
+            ureq::Error::Transport(t) => {
+                SyncError::Network(format!("OneDrive token refresh network error: {}", t))
+            }
+        })?;
+
+    let raw_body = Zeroizing::new(
+        resp.into_string()
+            .map_err(|e| SyncError::Network(format!("Failed reading OneDrive refresh response: {}", e)))?,
+    );
+    let token_json: TokenResponseJson = serde_json::from_str(&raw_body)
+        .map_err(|e| SyncError::InvalidFormat(format!("Invalid OneDrive token JSON: {}", e)))?;
+
+    let expires_at = current_unix_secs() + token_json.expires_in.max(60);
+    let new_refresh = token_json
+        .refresh_token
+        .filter(|s| !s.is_empty())
+        .map(Zeroizing::new);
+    Ok((Zeroizing::new(token_json.access_token), new_refresh, expires_at))
+}
+
+fn fetch_onedrive_account_email(agent: &ureq::Agent, access_token: &str) -> Option<String> {
+    let auth = Zeroizing::new(format!("Bearer {}", access_token));
+    let resp = agent
+        .get(ONEDRIVE_ME_URL)
+        .set("Authorization", auth.as_str())
+        .call()
+        .ok()?;
+    let raw_body = resp.into_string().ok()?;
+    let parsed: GraphMeResponse = serde_json::from_str(&raw_body).ok()?;
+    parsed
+        .mail
+        .filter(|s| !s.trim().is_empty())
+        .or(parsed.user_principal_name)
+}
+
+// ----------------------------------------------------------------------------
+// 4. run_onedrive_pkce_oauth_flow
+// - Runs interactive Desktop OneDrive OAuth 2.0 PKCE flow via a loopback TCP listener.
+//
+// Args:
+//   - client_id: OneDrive OAuth application Client ID.
+//   - open_browser: Callback that launches the authorization URL in the system browser.
+//
+// Return:
+//   - Result<OAuthTokenBundle, SyncError>: Authorized token bundle with account email.
+// ----------------------------------------------------------------------------
+#[cfg(not(target_os = "android"))]
+pub fn run_onedrive_pkce_oauth_flow<F>(
+    client_id: &str,
+    open_browser: F,
+) -> Result<OAuthTokenBundle, SyncError>
+where
+    F: FnOnce(&str) -> Result<(), SyncError>,
+{
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| SyncError::Provider(format!("Failed to bind OAuth loopback listener: {}", e)))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| SyncError::Provider(format!("Failed to read OAuth listener port: {}", e)))?
+        .port();
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| SyncError::Provider(format!("Failed configuring OAuth listener: {}", e)))?;
+
+    let redirect_uri = format!("http://localhost:{}", port);
+    let (code_verifier, code_challenge) = generate_pkce_pair();
+    let expected_state = generate_oauth_state();
+    let auth_url = build_onedrive_authorize_url(client_id, &redirect_uri, &code_challenge, &expected_state);
+
+    open_browser(&auth_url)?;
+
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let callback_target = loop {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut reader = BufReader::new(&stream);
+                let mut request_line = String::new();
+                if reader.read_line(&mut request_line).is_ok() {
+                    let target = request_line
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("")
+                        .to_string();
+                    if target.starts_with("/?") || target.starts_with("/callback") {
+                        let mut headers = Vec::new();
+                        for _ in 0..32 {
+                            let mut hline = String::new();
+                            match reader.read_line(&mut hline) {
+                                Ok(0) | Err(_) => break,
+                                Ok(_) => {
+                                    let trimmed = hline.trim_end_matches(&['\r', '\n'][..]);
+                                    if trimmed.is_empty() {
+                                        break;
+                                    }
+                                    headers.push(trimmed.to_string());
+                                }
+                            }
+                        }
+                        let is_success = callback_query_is_success(&target);
+                        let is_vi = request_prefers_vietnamese(&headers);
+                        let html = render_oauth_callback_html(is_success, is_vi);
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            html.len(),
+                            html
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                        let _ = stream.flush();
+                        break target;
+                    }
+                }
+                let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(SyncError::AuthCancelled);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) => {
+                return Err(SyncError::Provider(format!(
+                    "OAuth callback listener error: {}",
+                    e
+                )))
+            }
+        }
+    };
+
+    let code = parse_oauth_callback_query(&callback_target, &expected_state)?;
+    let mut bundle = exchange_auth_code_with_endpoint(
+        ONEDRIVE_TOKEN_URL,
+        None,
+        client_id,
+        None,
+        &code,
+        &code_verifier,
+        &redirect_uri,
+    )?;
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(15))
+        .build();
+    bundle.account_email = fetch_onedrive_account_email(&agent, &bundle.access_token);
+    Ok(bundle)
+}
+
+#[cfg(target_os = "android")]
+pub fn run_onedrive_pkce_oauth_flow<F>(
+    _client_id: &str,
+    _open_browser: F,
+) -> Result<OAuthTokenBundle, SyncError>
+where
+    F: FnOnce(&str) -> Result<(), SyncError>,
+{
+    Err(SyncError::Provider(
+        "OneDrive interactive OAuth is currently available on Desktop; use S3, WebDAV, or Google Drive on Android.".to_string(),
+    ))
+}
+
+// ============================================================================
+// Google Drive OAuth 2.0 PKCE & Token Exchange
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 5. resolve_client_credentials
+// - Resolves Google Drive OAuth Client ID and optional Client Secret.
+//
+// Args:
+//   - custom_client_id: Optional BYO Google OAuth Client ID.
+//   - custom_client_secret: Optional BYO Google OAuth Client Secret.
+//
+// Return:
+//   - Result<(String, Option<String>), SyncError>: Resolved client ID and optional secret.
+// ----------------------------------------------------------------------------
 pub fn resolve_client_credentials(
     custom_client_id: Option<&str>,
     custom_client_secret: Option<&str>,
@@ -107,7 +402,13 @@ pub fn resolve_client_credentials(
     }
 }
 
-/// Generates a high-entropy PKCE verifier + S256 challenge pair.
+// ----------------------------------------------------------------------------
+// 6. generate_pkce_pair
+// - Generates a high-entropy PKCE verifier and SHA-256 (S256) challenge pair.
+//
+// Return:
+//   - (Zeroizing<String>, String): Zeroized code_verifier and Base64url code_challenge.
+// ----------------------------------------------------------------------------
 pub fn generate_pkce_pair() -> (Zeroizing<String>, String) {
     let mut verifier_bytes = [0u8; 48];
     rand::thread_rng().fill_bytes(&mut verifier_bytes);
@@ -117,12 +418,32 @@ pub fn generate_pkce_pair() -> (Zeroizing<String>, String) {
     (verifier, challenge)
 }
 
+// ----------------------------------------------------------------------------
+// 7. generate_oauth_state
+// - Generates a random 192-bit Base64url anti-CSRF OAuth state token.
+//
+// Return:
+//   - String: Random URL-safe state string.
+// ----------------------------------------------------------------------------
 pub fn generate_oauth_state() -> String {
     let mut bytes = [0u8; 24];
     rand::thread_rng().fill_bytes(&mut bytes);
     base64url_encode(&bytes)
 }
 
+// ----------------------------------------------------------------------------
+// 8. build_google_authorize_url
+// - Constructs the Google OAuth 2.0 PKCE authorization URL scoped to `drive.appdata`.
+//
+// Args:
+//   - client_id: Google OAuth Client ID.
+//   - redirect_uri: Loopback redirect URI.
+//   - code_challenge: Base64url-encoded S256 PKCE challenge.
+//   - state: Random anti-CSRF state token.
+//
+// Return:
+//   - String: Full Google authorization URL.
+// ----------------------------------------------------------------------------
 pub fn build_google_authorize_url(
     client_id: &str,
     redirect_uri: &str,
@@ -140,6 +461,17 @@ pub fn build_google_authorize_url(
     )
 }
 
+// ----------------------------------------------------------------------------
+// 9. parse_oauth_callback_query
+// - Extracts and validates the OAuth authorization code and state from callback URI.
+//
+// Args:
+//   - query_or_uri: Raw callback request target or query string.
+//   - expected_state: Previously generated anti-CSRF state token.
+//
+// Return:
+//   - Result<String, SyncError>: Verified authorization code or AuthCancelled/AuthExpired error.
+// ----------------------------------------------------------------------------
 pub fn parse_oauth_callback_query(
     query_or_uri: &str,
     expected_state: &str,
@@ -187,6 +519,22 @@ pub fn parse_oauth_callback_query(
         .ok_or_else(|| SyncError::AuthExpired("Missing OAuth authorization code".to_string()))
 }
 
+// ----------------------------------------------------------------------------
+// 10. exchange_auth_code_with_endpoint
+// - Exchanges an OAuth 2.0 authorization code + PKCE verifier for access/refresh tokens.
+//
+// Args:
+//   - token_url: OAuth token endpoint URL.
+//   - about_url: Optional profile endpoint URL to fetch the account email.
+//   - client_id: OAuth Client ID.
+//   - client_secret: Optional OAuth Client Secret.
+//   - code: Authorization code from the callback.
+//   - code_verifier: Original PKCE code_verifier secret.
+//   - redirect_uri: Exact redirect URI used in the authorization request.
+//
+// Return:
+//   - Result<OAuthTokenBundle, SyncError>: Token bundle containing access/refresh tokens and expiry.
+// ----------------------------------------------------------------------------
 pub fn exchange_auth_code_with_endpoint(
     token_url: &str,
     about_url: Option<&str>,
@@ -256,6 +604,19 @@ pub fn exchange_auth_code_with_endpoint(
     })
 }
 
+// ----------------------------------------------------------------------------
+// 11. refresh_access_token_with_endpoint
+// - Exchanges a Google refresh token for a fresh short-lived access token.
+//
+// Args:
+//   - token_url: Google OAuth token endpoint URL.
+//   - client_id: Google OAuth Client ID.
+//   - client_secret: Optional Google OAuth Client Secret.
+//   - refresh_token: Stored refresh token string.
+//
+// Return:
+//   - Result<(Zeroizing<String>, i64), SyncError>: New access token and expiry Unix timestamp.
+// ----------------------------------------------------------------------------
 pub fn refresh_access_token_with_endpoint(
     token_url: &str,
     client_id: &str,
@@ -319,6 +680,10 @@ fn fetch_drive_account_email(
     parsed.user.and_then(|u| u.email_address)
 }
 
+// ============================================================================
+// Loopback Callback UI & Desktop Authorization Flow
+// ============================================================================
+
 #[cfg(not(target_os = "android"))]
 fn callback_query_is_success(target: &str) -> bool {
     let query = match target.split_once('?') {
@@ -362,6 +727,17 @@ fn request_prefers_vietnamese(headers: &[String]) -> bool {
     false
 }
 
+// ----------------------------------------------------------------------------
+// 12. render_oauth_callback_html
+// - Renders a localized (EN/VI) HTML confirmation page for the loopback OAuth callback.
+//
+// Args:
+//   - is_success: Whether authorization succeeded.
+//   - is_vietnamese: Whether the browser prefers Vietnamese (`Accept-Language: vi`).
+//
+// Return:
+//   - String: Complete HTML document served to the user's browser tab.
+// ----------------------------------------------------------------------------
 #[cfg(not(target_os = "android"))]
 pub fn render_oauth_callback_html(is_success: bool, is_vietnamese: bool) -> String {
     let (page_title, heading, body, clean_path) = match (is_success, is_vietnamese) {
@@ -546,6 +922,18 @@ pub fn render_oauth_callback_html(is_success: bool, is_vietnamese: bool) -> Stri
     )
 }
 
+// ----------------------------------------------------------------------------
+// 13. run_pkce_oauth_flow
+// - Runs interactive Desktop Google Drive OAuth 2.0 PKCE flow via loopback HTTP server.
+//
+// Args:
+//   - client_id: Google OAuth Client ID.
+//   - client_secret: Optional Google OAuth Client Secret.
+//   - open_browser: Callback that opens the Google authorization URL in the system browser.
+//
+// Return:
+//   - Result<OAuthTokenBundle, SyncError>: Authorized token bundle with Drive account email.
+// ----------------------------------------------------------------------------
 #[cfg(not(target_os = "android"))]
 pub fn run_pkce_oauth_flow<F>(
     client_id: &str,
@@ -646,6 +1034,10 @@ where
     )
 }
 
+// ============================================================================
+// Android Play Services Authorization (JNI)
+// ============================================================================
+
 #[cfg(target_os = "android")]
 fn call_android_drive_auth(
     interactive: bool,
@@ -717,6 +1109,13 @@ fn call_android_drive_auth(
     }
 }
 
+// ----------------------------------------------------------------------------
+// 14. clear_android_cached_token
+// - Invalidates a cached Google Play Services OAuth token on Android via JNI.
+//
+// Args:
+//   - token: Previously issued access token to clear.
+// ----------------------------------------------------------------------------
 #[cfg(target_os = "android")]
 pub fn clear_android_cached_token(token: &str) {
     use jni::objects::{JObject, JValue};
@@ -741,6 +1140,17 @@ pub fn clear_android_cached_token(token: &str) {
     );
 }
 
+// ----------------------------------------------------------------------------
+// 15. refresh_android_play_services_token
+// - Silently obtains a fresh Google Drive access token via Android Play Services.
+//
+// Args:
+//   - clear_old_token: Optional expired token to clear before refreshing.
+//   - account_email: Optional Google account email hint.
+//
+// Return:
+//   - Result<(Zeroizing<String>, i64), SyncError>: Fresh access token and expiry timestamp.
+// ----------------------------------------------------------------------------
 #[cfg(target_os = "android")]
 pub fn refresh_android_play_services_token(
     clear_old_token: Option<&str>,
@@ -775,6 +1185,10 @@ where
         account_email,
     })
 }
+
+// ============================================================================
+// Unit Tests
+// ============================================================================
 
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {

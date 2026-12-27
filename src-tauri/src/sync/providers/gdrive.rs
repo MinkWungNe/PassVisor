@@ -21,6 +21,10 @@ use super::super::oauth::{
 use super::super::wire::{RemoteDeltaMeta, RemoteVaultManifest};
 use super::super::{SyncError, SyncStorageProvider};
 
+// ============================================================================
+// Constants & Drive API Models
+// ============================================================================
+
 pub const GOOGLE_DRIVE_API_BASE: &str = "https://www.googleapis.com/drive/v3";
 pub const GOOGLE_DRIVE_UPLOAD_BASE: &str = "https://www.googleapis.com/upload/drive/v3";
 const MAX_BLOB_BYTES: usize = 64 * 1024 * 1024;
@@ -52,6 +56,10 @@ struct GDriveAuthState {
     account_email: Option<String>,
 }
 
+// ============================================================================
+// Provider Struct & Auth/HTTP Helpers
+// ============================================================================
+
 pub struct GDriveProvider {
     auth: Mutex<GDriveAuthState>,
     updated_config: Mutex<Option<SyncConfig>>,
@@ -63,6 +71,16 @@ pub struct GDriveProvider {
 }
 
 impl GDriveProvider {
+    // ----------------------------------------------------------------------------
+    // 1. from_config
+    // - Builds a GDriveProvider from a decrypted SyncConfig::GDrive variant.
+    //
+    // Args:
+    //   - config: SyncConfig expected to be SyncConfig::GDrive.
+    //
+    // Return:
+    //   - Result<Self, SyncError>: Configured Google Drive storage provider.
+    // ----------------------------------------------------------------------------
     pub fn from_config(config: &SyncConfig) -> Result<Self, SyncError> {
         match config {
             SyncConfig::GDrive {
@@ -89,6 +107,24 @@ impl GDriveProvider {
         }
     }
 
+    // ----------------------------------------------------------------------------
+    // 2. with_endpoints
+    // - Constructs a GDriveProvider with explicit API, upload, and token endpoints.
+    //
+    // Args:
+    //   - access_token: Current OAuth access token.
+    //   - refresh_token: OAuth refresh token (or Android Play Services sentinel).
+    //   - expires_at: Access token expiry Unix timestamp.
+    //   - client_id: Google OAuth Client ID.
+    //   - client_secret: Optional Google OAuth Client Secret.
+    //   - account_email: Optional connected Google account email.
+    //   - api_base_url: Drive v3 REST API base URL.
+    //   - upload_base_url: Drive v3 upload API base URL.
+    //   - token_url: OAuth token refresh endpoint URL.
+    //
+    // Return:
+    //   - Result<Self, SyncError>: Initialized GDriveProvider instance.
+    // ----------------------------------------------------------------------------
     #[allow(clippy::too_many_arguments)]
     pub fn with_endpoints(
         access_token: &str,
@@ -130,6 +166,17 @@ impl GDriveProvider {
         })
     }
 
+    // ----------------------------------------------------------------------------
+    // 3. ensure_valid_token
+    // - Returns a valid Bearer token, silently refreshing and staging updated config if expired.
+    //
+    // Args:
+    //   - self: Reference to the GDriveProvider.
+    //   - force_refresh: Forces a token refresh regardless of local expiry timestamp.
+    //
+    // Return:
+    //   - Result<Zeroizing<String>, SyncError>: Valid access token in zeroized memory.
+    // ----------------------------------------------------------------------------
     fn ensure_valid_token(&self, force_refresh: bool) -> Result<Zeroizing<String>, SyncError> {
         let mut guard = self
             .auth
@@ -224,6 +271,16 @@ impl GDriveProvider {
         }
     }
 
+    // ----------------------------------------------------------------------------
+    // 4. list_appdata_files
+    // - Lists and caches filename-to-file_id mappings in Google Drive `appDataFolder`.
+    //
+    // Args:
+    //   - self: Reference to the GDriveProvider.
+    //
+    // Return:
+    //   - Result<HashMap<String, String>, SyncError>: Map of remote path names to Drive file IDs.
+    // ----------------------------------------------------------------------------
     fn list_appdata_files(&self) -> Result<HashMap<String, String>, SyncError> {
         if let Ok(cache) = self.files_cache.lock() {
             if let Some(ref map) = *cache {
@@ -362,7 +419,21 @@ impl GDriveProvider {
     }
 }
 
+// ============================================================================
+// SyncStorageProvider Implementation
+// ============================================================================
+
 impl SyncStorageProvider for GDriveProvider {
+    // ----------------------------------------------------------------------------
+    // 5. check_connection
+    // - Verifies Drive `appDataFolder` access with a minimal 1-item files list probe.
+    //
+    // Args:
+    //   - self: Reference to the GDriveProvider.
+    //
+    // Return:
+    //   - Result<(), SyncError>: Ok if credentials and Drive API access succeed.
+    // ----------------------------------------------------------------------------
     fn check_connection(&self) -> Result<(), SyncError> {
         let url = format!(
             "{}/files?spaces=appDataFolder&fields=files(id)&pageSize=1",
@@ -379,6 +450,16 @@ impl SyncStorageProvider for GDriveProvider {
         })
     }
 
+    // ----------------------------------------------------------------------------
+    // 6. read_manifest
+    // - Downloads and parses `manifest.json` from `appDataFolder` if present.
+    //
+    // Args:
+    //   - self: Reference to the GDriveProvider.
+    //
+    // Return:
+    //   - Result<Option<RemoteVaultManifest>, SyncError>: Parsed manifest or None if absent.
+    // ----------------------------------------------------------------------------
     fn read_manifest(&self) -> Result<Option<RemoteVaultManifest>, SyncError> {
         let files = self.list_appdata_files()?;
         let Some(file_id) = files.get("manifest.json") else {
@@ -390,6 +471,17 @@ impl SyncStorageProvider for GDriveProvider {
         Ok(Some(manifest))
     }
 
+    // ----------------------------------------------------------------------------
+    // 7. write_manifest
+    // - Creates or patches `manifest.json` inside `appDataFolder`.
+    //
+    // Args:
+    //   - self: Reference to the GDriveProvider.
+    //   - manifest: RemoteVaultManifest to serialize and upload.
+    //
+    // Return:
+    //   - Result<(), SyncError>: Ok on successful upload.
+    // ----------------------------------------------------------------------------
     fn write_manifest(&self, manifest: &RemoteVaultManifest) -> Result<(), SyncError> {
         let bytes = serde_json::to_vec_pretty(manifest)
             .map_err(|e| SyncError::Provider(format!("Failed serializing manifest: {}", e)))?;
@@ -403,6 +495,16 @@ impl SyncStorageProvider for GDriveProvider {
         }
     }
 
+    // ----------------------------------------------------------------------------
+    // 8. list_deltas
+    // - Lists all `deltas/*.pvdelta` files stored in `appDataFolder`.
+    //
+    // Args:
+    //   - self: Reference to the GDriveProvider.
+    //
+    // Return:
+    //   - Result<Vec<RemoteDeltaMeta>, SyncError>: Sorted list of remote delta descriptors.
+    // ----------------------------------------------------------------------------
     fn list_deltas(&self) -> Result<Vec<RemoteDeltaMeta>, SyncError> {
         let files = self.list_appdata_files()?;
         let mut out: Vec<RemoteDeltaMeta> = files
@@ -424,6 +526,16 @@ impl SyncStorageProvider for GDriveProvider {
         Ok(out)
     }
 
+    // ----------------------------------------------------------------------------
+    // 9. list_checkpoints
+    // - Lists all `checkpoints/*.pvsync` files stored in `appDataFolder`.
+    //
+    // Args:
+    //   - self: Reference to the GDriveProvider.
+    //
+    // Return:
+    //   - Result<Vec<String>, SyncError>: Sorted list of checkpoint paths.
+    // ----------------------------------------------------------------------------
     fn list_checkpoints(&self) -> Result<Vec<String>, SyncError> {
         let files = self.list_appdata_files()?;
         let mut out: Vec<String> = files
@@ -434,6 +546,17 @@ impl SyncStorageProvider for GDriveProvider {
         Ok(out)
     }
 
+    // ----------------------------------------------------------------------------
+    // 10. download_blob
+    // - Downloads a Drive `appDataFolder` blob by logical remote path into zeroized memory.
+    //
+    // Args:
+    //   - self: Reference to the GDriveProvider.
+    //   - remote_path: Logical sync path (e.g. "deltas/0001.pvdelta").
+    //
+    // Return:
+    //   - Result<Zeroizing<Vec<u8>>, SyncError>: Raw blob bytes in zeroized memory.
+    // ----------------------------------------------------------------------------
     fn download_blob(&self, remote_path: &str) -> Result<Zeroizing<Vec<u8>>, SyncError> {
         let files = self.list_appdata_files()?;
         let file_id = files.get(remote_path).ok_or_else(|| {
@@ -442,12 +565,35 @@ impl SyncStorageProvider for GDriveProvider {
         self.download_by_file_id(file_id)
     }
 
+    // ----------------------------------------------------------------------------
+    // 11. upload_blob_immutable
+    // - Uploads a new immutable sync blob into `appDataFolder` via multipart POST.
+    //
+    // Args:
+    //   - self: Reference to the GDriveProvider.
+    //   - remote_path: Logical filename stored in `appDataFolder`.
+    //   - bytes: Encrypted blob payload bytes.
+    //
+    // Return:
+    //   - Result<(), SyncError>: Ok on successful creation.
+    // ----------------------------------------------------------------------------
     fn upload_blob_immutable(&self, remote_path: &str, bytes: &[u8]) -> Result<(), SyncError> {
         self.upload_multipart_create(remote_path, bytes, "application/octet-stream")?;
         self.invalidate_files_cache();
         Ok(())
     }
 
+    // ----------------------------------------------------------------------------
+    // 12. delete_old_blobs
+    // - Best-effort deletion of superseded sync files from `appDataFolder`.
+    //
+    // Args:
+    //   - self: Reference to the GDriveProvider.
+    //   - paths: Slice of logical file paths to delete.
+    //
+    // Return:
+    //   - Result<(), SyncError>: Ok after processing all paths and invalidating cache.
+    // ----------------------------------------------------------------------------
     fn delete_old_blobs(&self, paths: &[String]) -> Result<(), SyncError> {
         if paths.is_empty() {
             return Ok(());
@@ -474,6 +620,16 @@ impl SyncStorageProvider for GDriveProvider {
         Ok(())
     }
 
+    // ----------------------------------------------------------------------------
+    // 13. take_updated_config
+    // - Returns and clears any refreshed OAuth token config for SQLite persistence.
+    //
+    // Args:
+    //   - self: Reference to the GDriveProvider.
+    //
+    // Return:
+    //   - Option<SyncConfig>: Updated SyncConfig::GDrive if tokens were refreshed.
+    // ----------------------------------------------------------------------------
     fn take_updated_config(&self) -> Option<SyncConfig> {
         self.updated_config
             .lock()

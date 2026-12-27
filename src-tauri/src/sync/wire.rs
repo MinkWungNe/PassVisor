@@ -14,6 +14,10 @@ use crate::db::{RawAttachmentRow, RawCategoryRow, RawEntryRow};
 use super::encoding::{base64_decode, base64_encode};
 use super::SyncError;
 
+// ============================================================================
+// Constants & Remote Manifest Schema
+// ============================================================================
+
 pub const SYNC_FORMAT_VERSION: u32 = 1;
 pub const PVSYNC_FORMAT_ID: &str = "passvisor-pvsync";
 pub const PVDELTA_FORMAT_ID: &str = "passvisor-pvdelta";
@@ -35,7 +39,16 @@ pub struct RemoteVaultManifest {
 }
 
 impl RemoteVaultManifest {
-    /// Validates manifest format, KDF safety bounds, and decodes salt + verifier bytes.
+    // ----------------------------------------------------------------------------
+    // 1. validate_and_decode
+    // - Validates manifest version, KDF safety bounds, and decodes salt/verifier.
+    //
+    // Args:
+    //   - self: Reference to the parsed RemoteVaultManifest.
+    //
+    // Return:
+    //   - Result<([u8; 16], Vec<u8>, KdfParams), SyncError>: Decoded salt, verifier, and KDF parameters.
+    // ----------------------------------------------------------------------------
     pub fn validate_and_decode(&self) -> Result<([u8; 16], Vec<u8>, KdfParams), SyncError> {
         if self.format_version != SYNC_FORMAT_VERSION {
             return Err(SyncError::InvalidFormat(format!(
@@ -90,6 +103,10 @@ impl RemoteVaultManifest {
     }
 }
 
+// ============================================================================
+// Wire Record Types
+// ============================================================================
+
 /// Remote delta descriptor returned by provider listing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteDeltaMeta {
@@ -123,6 +140,16 @@ pub struct SyncEntryRecord {
 }
 
 impl SyncEntryRecord {
+    // ----------------------------------------------------------------------------
+    // 2. from_raw
+    // - Converts a database RawEntryRow into a serializable SyncEntryRecord.
+    //
+    // Args:
+    //   - row: Reference to the raw SQLite entry row.
+    //
+    // Return:
+    //   - Self: Wire-formatted entry record with Base64-encoded ciphertext.
+    // ----------------------------------------------------------------------------
     pub fn from_raw(row: &RawEntryRow) -> Self {
         Self {
             id: row.id.clone(),
@@ -139,6 +166,16 @@ impl SyncEntryRecord {
         }
     }
 
+    // ----------------------------------------------------------------------------
+    // 3. decode_encrypted_data
+    // - Decodes the Base64-encoded AEAD ciphertext back into raw bytes.
+    //
+    // Args:
+    //   - self: Reference to the SyncEntryRecord.
+    //
+    // Return:
+    //   - Result<Vec<u8>, SyncError>: Decoded ciphertext bytes (empty if purged).
+    // ----------------------------------------------------------------------------
     pub fn decode_encrypted_data(&self) -> Result<Vec<u8>, SyncError> {
         if self.encrypted_data_b64.is_empty() {
             return Ok(Vec::new());
@@ -201,6 +238,16 @@ pub struct SyncAttachmentRecord {
 }
 
 impl SyncAttachmentRecord {
+    // ----------------------------------------------------------------------------
+    // 4. from_raw
+    // - Converts a database RawAttachmentRow into a serializable SyncAttachmentRecord.
+    //
+    // Args:
+    //   - row: Reference to the raw SQLite attachment row.
+    //
+    // Return:
+    //   - Self: Wire-formatted attachment record with Base64-encoded blob.
+    // ----------------------------------------------------------------------------
     pub fn from_raw(row: &RawAttachmentRow) -> Self {
         Self {
             id: row.id.clone(),
@@ -217,6 +264,16 @@ impl SyncAttachmentRecord {
         }
     }
 
+    // ----------------------------------------------------------------------------
+    // 5. decode_encrypted_blob
+    // - Decodes the Base64-encoded attachment ciphertext into raw bytes.
+    //
+    // Args:
+    //   - self: Reference to the SyncAttachmentRecord.
+    //
+    // Return:
+    //   - Result<Vec<u8>, SyncError>: Decoded ciphertext bytes (empty if deleted).
+    // ----------------------------------------------------------------------------
     pub fn decode_encrypted_blob(&self) -> Result<Vec<u8>, SyncError> {
         if self.encrypted_blob_b64.is_empty() {
             return Ok(Vec::new());
@@ -225,6 +282,10 @@ impl SyncAttachmentRecord {
             .map_err(|e| SyncError::InvalidFormat(format!("Invalid attachment blob base64: {}", e)))
     }
 }
+
+// ============================================================================
+// Sync Payloads & AEAD Envelope Sealing
+// ============================================================================
 
 /// Full checkpoint payload encrypted inside `.pvsync`.
 #[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -278,6 +339,16 @@ fn build_envelope_aad(format: &str, version: u32, vault_id: &str, key_version: i
     format!("{}|v{}|{}|kv{}", format, version, vault_id, key_version).into_bytes()
 }
 
+// ----------------------------------------------------------------------------
+// 6. peek_envelope_header
+// - Parses and version-checks the unencrypted outer sync envelope header.
+//
+// Args:
+//   - raw_bytes: Raw JSON-encoded envelope bytes.
+//
+// Return:
+//   - Result<SyncBlobEnvelope, SyncError>: Parsed envelope header metadata.
+// ----------------------------------------------------------------------------
 pub fn peek_envelope_header(raw_bytes: &[u8]) -> Result<SyncBlobEnvelope, SyncError> {
     let env: SyncBlobEnvelope = serde_json::from_slice(raw_bytes)
         .map_err(|e| SyncError::InvalidFormat(format!("Malformed sync envelope: {}", e)))?;
@@ -367,6 +438,17 @@ fn open_envelope<T: for<'de> Deserialize<'de>>(
     Ok(decoded)
 }
 
+// ----------------------------------------------------------------------------
+// 7. seal_checkpoint
+// - Encrypts and authenticates a SyncCheckpointPayload into a `.pvsync` envelope.
+//
+// Args:
+//   - master_key: 32-byte vault master key.
+//   - payload: Full checkpoint payload to seal.
+//
+// Return:
+//   - Result<Vec<u8>, SyncError>: JSON-serialized AEAD envelope bytes.
+// ----------------------------------------------------------------------------
 pub fn seal_checkpoint(
     master_key: &[u8; 32],
     payload: &SyncCheckpointPayload,
@@ -380,6 +462,19 @@ pub fn seal_checkpoint(
     )
 }
 
+// ----------------------------------------------------------------------------
+// 8. open_checkpoint
+// - Authenticates, decrypts, and validates a `.pvsync` checkpoint envelope.
+//
+// Args:
+//   - master_key: 32-byte vault master key.
+//   - expected_vault_id: Expected vault identifier bound in AAD.
+//   - expected_key_version: Expected key version bound in AAD.
+//   - raw_bytes: Raw `.pvsync` envelope bytes.
+//
+// Return:
+//   - Result<SyncCheckpointPayload, SyncError>: Verified checkpoint payload.
+// ----------------------------------------------------------------------------
 pub fn open_checkpoint(
     master_key: &[u8; 32],
     expected_vault_id: &str,
@@ -401,6 +496,17 @@ pub fn open_checkpoint(
     Ok(payload)
 }
 
+// ----------------------------------------------------------------------------
+// 9. seal_delta
+// - Encrypts and authenticates a SyncDeltaPayload into a `.pvdelta` envelope.
+//
+// Args:
+//   - master_key: 32-byte vault master key.
+//   - payload: Incremental delta payload to seal.
+//
+// Return:
+//   - Result<Vec<u8>, SyncError>: JSON-serialized AEAD envelope bytes.
+// ----------------------------------------------------------------------------
 pub fn seal_delta(master_key: &[u8; 32], payload: &SyncDeltaPayload) -> Result<Vec<u8>, SyncError> {
     seal_envelope(
         PVDELTA_FORMAT_ID,
@@ -411,6 +517,19 @@ pub fn seal_delta(master_key: &[u8; 32], payload: &SyncDeltaPayload) -> Result<V
     )
 }
 
+// ----------------------------------------------------------------------------
+// 10. open_delta
+// - Authenticates, decrypts, and validates a `.pvdelta` incremental envelope.
+//
+// Args:
+//   - master_key: 32-byte vault master key.
+//   - expected_vault_id: Expected vault identifier bound in AAD.
+//   - expected_key_version: Expected key version bound in AAD.
+//   - raw_bytes: Raw `.pvdelta` envelope bytes.
+//
+// Return:
+//   - Result<SyncDeltaPayload, SyncError>: Verified incremental delta payload.
+// ----------------------------------------------------------------------------
 pub fn open_delta(
     master_key: &[u8; 32],
     expected_vault_id: &str,

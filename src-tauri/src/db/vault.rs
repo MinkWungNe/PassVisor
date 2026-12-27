@@ -12,14 +12,36 @@ use crate::util::{unix_now_secs as current_unix_timestamp, uuid_v4};
 use super::error::DbError;
 use super::schema::{SCHEMA_VERSION, VERIFIER_TOKEN_V1};
 
-/// Checks whether a Master Password has already been set up in the database.
+// ----------------------------------------------------------------------------
+// 1. is_vault_initialized
+// - Checks whether a Master Password has already been set up in `vault_meta`.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<bool, DbError>: True if `vault_meta` row exists, else false.
+// ----------------------------------------------------------------------------
 pub fn is_vault_initialized(conn: &Connection) -> Result<bool, DbError> {
     let mut stmt = conn.prepare("SELECT COUNT(*) FROM vault_meta WHERE id = 1")?;
     let count: i64 = stmt.query_row([], |row| row.get(0))?;
     Ok(count > 0)
 }
 
-/// Stores initial vault metadata (vault_id, salt, verifier token, KDF params, schema).
+// ----------------------------------------------------------------------------
+// 2. initialize_vault
+// - Persists initial vault metadata (vault_id, salt, verifier token, KDF
+//   parameters, and schema version) for a brand-new vault.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: 32-byte derived master key used to encrypt the verifier token.
+//   - salt: 16-byte random Argon2id salt.
+//   - params: Argon2id KDF cost parameters.
+//
+// Return:
+//   - Result<(), DbError>: Unit result, or VaultAlreadyInitialized if present.
+// ----------------------------------------------------------------------------
 pub fn initialize_vault(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -54,8 +76,22 @@ pub fn initialize_vault(
     Ok(())
 }
 
-/// Initializes vault metadata on a joining device using the exact remote vault_id, salt, verifier,
-/// KDF parameters, and key_version from the synced manifest.
+// ----------------------------------------------------------------------------
+// 3. initialize_vault_from_sync
+// - Initializes vault metadata on a joining device using the exact remote
+//   vault_id, salt, verifier, KDF parameters, and key_version from sync.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - vault_id: Remote vault UUID v4 identifier.
+//   - salt: Remote 16-byte Argon2id salt.
+//   - verifier: Remote encrypted verifier envelope bytes.
+//   - params: Remote Argon2id KDF cost parameters.
+//   - key_version: Remote monotonic master key version.
+//
+// Return:
+//   - Result<(), DbError>: Unit result, or VaultAlreadyInitialized if present.
+// ----------------------------------------------------------------------------
 pub fn initialize_vault_from_sync(
     conn: &Connection,
     vault_id: &str,
@@ -91,21 +127,48 @@ pub fn initialize_vault_from_sync(
     Ok(())
 }
 
-/// Retrieves the persistent UUID v4 identifier for this vault.
+// ----------------------------------------------------------------------------
+// 4. get_vault_id
+// - Retrieves the persistent UUID v4 identifier for this vault.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<String, DbError>: Vault UUID string, or VaultUninitialized.
+// ----------------------------------------------------------------------------
 pub fn get_vault_id(conn: &Connection) -> Result<String, DbError> {
     conn.query_row("SELECT vault_id FROM vault_meta WHERE id = 1", [], |row| row.get(0))
         .optional()?
         .ok_or(DbError::VaultUninitialized)
 }
 
-/// Retrieves the raw encrypted verifier envelope from vault metadata.
+// ----------------------------------------------------------------------------
+// 5. get_vault_verifier
+// - Retrieves the raw encrypted verifier envelope from `vault_meta`.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<Vec<u8>, DbError>: Encrypted verifier blob, or VaultUninitialized.
+// ----------------------------------------------------------------------------
 pub fn get_vault_verifier(conn: &Connection) -> Result<Vec<u8>, DbError> {
     conn.query_row("SELECT verifier FROM vault_meta WHERE id = 1", [], |row| row.get(0))
         .optional()?
         .ok_or(DbError::VaultUninitialized)
 }
 
-/// Retrieves the monotonic master key version stored in vault metadata.
+// ----------------------------------------------------------------------------
+// 6. get_vault_key_version
+// - Retrieves the monotonic master key version stored in `vault_meta`.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<i64, DbError>: Current key version, or VaultUninitialized.
+// ----------------------------------------------------------------------------
 pub fn get_vault_key_version(conn: &Connection) -> Result<i64, DbError> {
     conn.query_row(
         "SELECT key_version FROM vault_meta WHERE id = 1",
@@ -116,7 +179,16 @@ pub fn get_vault_key_version(conn: &Connection) -> Result<i64, DbError> {
     .ok_or(DbError::VaultUninitialized)
 }
 
-/// Retrieves the 16-byte KDF salt from vault metadata.
+// ----------------------------------------------------------------------------
+// 7. get_vault_salt
+// - Retrieves the 16-byte Argon2id KDF salt from `vault_meta`.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<[u8; 16], DbError>: 16-byte salt array, or error if missing/corrupt.
+// ----------------------------------------------------------------------------
 pub fn get_vault_salt(conn: &Connection) -> Result<[u8; 16], DbError> {
     let salt_vec: Option<Vec<u8>> = conn
         .query_row("SELECT salt FROM vault_meta WHERE id = 1", [], |row| row.get(0))
@@ -133,7 +205,16 @@ pub fn get_vault_salt(conn: &Connection) -> Result<[u8; 16], DbError> {
     }
 }
 
-/// Retrieves the Argon2id KDF parameters stored with this vault.
+// ----------------------------------------------------------------------------
+// 8. get_vault_kdf_params
+// - Retrieves the Argon2id KDF parameters stored with this vault.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<KdfParams, DbError>: Stored KDF cost parameters, or VaultUninitialized.
+// ----------------------------------------------------------------------------
 pub fn get_vault_kdf_params(conn: &Connection) -> Result<KdfParams, DbError> {
     let params_opt = conn
         .query_row(
@@ -155,7 +236,18 @@ pub fn get_vault_kdf_params(conn: &Connection) -> Result<KdfParams, DbError> {
     }
 }
 
-/// Validates a candidate master key by decrypting the stored verifier envelope.
+// ----------------------------------------------------------------------------
+// 9. verify_master_key
+// - Validates a candidate master key by decrypting and comparing the stored
+//   AEAD verifier token.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - candidate_key: Candidate 32-byte symmetric master key.
+//
+// Return:
+//   - Result<bool, DbError>: True if key authenticates the verifier, else false.
+// ----------------------------------------------------------------------------
 pub fn verify_master_key(conn: &Connection, candidate_key: &[u8; 32]) -> Result<bool, DbError> {
     let verifier_opt: Option<Vec<u8>> = conn
         .query_row("SELECT verifier FROM vault_meta WHERE id = 1", [], |row| row.get(0))
@@ -173,9 +265,21 @@ pub fn verify_master_key(conn: &Connection, candidate_key: &[u8; 32]) -> Result<
     }
 }
 
-/// Atomically re-encrypts vault_meta verifier and every non-purged entry under a new key,
-/// bumps vault key_version, and revokes any outdated key_slots within the same transaction.
-/// Rolls back automatically if any entry fails decryption, encryption, or update.
+// ----------------------------------------------------------------------------
+// 10. rotate_master_key
+// - Atomically re-encrypts the verifier, all non-purged entries, attachments,
+//   and sync config under a new key, bumps key_version, and revokes old slots.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - old_key: Current 32-byte master key used to decrypt existing data.
+//   - new_key: New 32-byte master key used to re-encrypt all vault data.
+//   - new_salt: Fresh 16-byte Argon2id salt for the new key.
+//   - new_params: Argon2id KDF parameters for the new key.
+//
+// Return:
+//   - Result<(), DbError>: Unit result; rolls back atomically on any failure.
+// ----------------------------------------------------------------------------
 pub fn rotate_master_key(
     conn: &Connection,
     old_key: &[u8; 32],
@@ -245,7 +349,19 @@ pub fn rotate_master_key(
     Ok(())
 }
 
-/// Re-encrypts `sync_state.encrypted_config` from `old_key` to `new_key` inside an active transaction.
+// ----------------------------------------------------------------------------
+// 11. reencrypt_sync_config_in_tx
+// - Re-encrypts `sync_state.encrypted_config` from `old_key` to `new_key`
+//   inside an active SQLite transaction.
+//
+// Args:
+//   - tx: Active SQLite transaction.
+//   - old_key: Previous 32-byte master key.
+//   - new_key: New 32-byte master key.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on success.
+// ----------------------------------------------------------------------------
 pub(crate) fn reencrypt_sync_config_in_tx(
     tx: &Transaction<'_>,
     old_key: &[u8; 32],
@@ -268,5 +384,67 @@ pub(crate) fn reencrypt_sync_config_in_tx(
             )?;
         }
     }
+    Ok(())
+}
+
+// ----------------------------------------------------------------------------
+// 12. reset_local_vault
+// - Atomically wipes all local vault data (entries, categories, attachments,
+//   key_slots, sync_state, vault_meta) while preserving `app_settings`.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//
+// Return:
+//   - Result<(), DbError>: Unit result once all local vault rows are removed.
+// ----------------------------------------------------------------------------
+pub fn reset_local_vault(conn: &Connection) -> Result<(), DbError> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    tx.execute("DELETE FROM attachments", [])?;
+    tx.execute("DELETE FROM entries", [])?;
+    tx.execute("DELETE FROM categories", [])?;
+    tx.execute("DELETE FROM key_slots", [])?;
+    tx.execute("DELETE FROM sync_state", [])?;
+    tx.execute("DELETE FROM vault_meta", [])?;
+    tx.commit()?;
+    let _ = conn.execute_batch("VACUUM;");
+    Ok(())
+}
+
+// ----------------------------------------------------------------------------
+// 13. reset_and_initialize_vault_with_sync
+// - Atomically wipes the existing local vault, initializes a brand-new vault
+//   with a fresh UUID and master key, and attaches the staged sync config.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: 32-byte derived master key for the new vault.
+//   - salt: 16-byte random Argon2id salt for the new vault.
+//   - params: Argon2id KDF cost parameters.
+//   - sync_cfg: Staged BYOS SyncConfig to bind to the fresh vault.
+//
+// Return:
+//   - Result<(), DbError>: Unit result on atomic commit.
+// ----------------------------------------------------------------------------
+pub fn reset_and_initialize_vault_with_sync(
+    conn: &Connection,
+    master_key: &[u8; 32],
+    salt: &[u8; 16],
+    params: &KdfParams,
+    sync_cfg: &super::sync::SyncConfig,
+) -> Result<(), DbError> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    tx.execute("DELETE FROM attachments", [])?;
+    tx.execute("DELETE FROM entries", [])?;
+    tx.execute("DELETE FROM categories", [])?;
+    tx.execute("DELETE FROM key_slots", [])?;
+    tx.execute("DELETE FROM sync_state", [])?;
+    tx.execute("DELETE FROM vault_meta", [])?;
+
+    initialize_vault(&tx, master_key, salt, params)?;
+    super::sync::save_sync_config(&tx, master_key, sync_cfg)?;
+
+    tx.commit()?;
+    let _ = conn.execute_batch("VACUUM;");
     Ok(())
 }

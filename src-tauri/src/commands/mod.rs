@@ -4,6 +4,9 @@
 //              management, lifecycle commands, and automated integration tests.
 // ============================================================================
 
+// ----------------------------------------------------------------------------
+// 1. Submodule Declarations
+// ----------------------------------------------------------------------------
 pub mod attachments;
 pub mod autofill;
 pub mod backup;
@@ -12,13 +15,18 @@ pub mod categories;
 pub mod desktop;
 pub mod entries;
 pub mod error;
+pub mod hardware_key;
 pub mod health;
+pub mod passkey;
 pub mod recovery;
 pub mod state;
 pub mod sync;
 pub mod totp;
 pub mod vault;
 
+// ----------------------------------------------------------------------------
+// 2. Public Command & Type Re-exports
+// ----------------------------------------------------------------------------
 pub use attachments::{
     add_entry_attachment, delete_entry_attachment, exec_delete_entry_attachment,
     exec_list_entry_attachments, export_entry_attachment, list_entry_attachments,
@@ -46,7 +54,8 @@ pub use categories::{
 };
 pub use desktop::{
     get_browser_extension_status, get_minimize_to_tray, register_browser_host,
-    set_minimize_to_tray, unregister_browser_host, BrowserExtensionStatus,
+    set_minimize_to_tray, tray_lock_vault, tray_open_main_window, tray_quit_app,
+    unregister_browser_host, BrowserExtensionStatus,
 };
 pub use entries::{
     bulk_move_category, bulk_restore_entries, bulk_soft_delete_entries, create_entry,
@@ -58,10 +67,15 @@ pub use entries::{
     restore_entry, search_entry_headers, soft_delete_entry, toggle_favorite, update_entry,
 };
 pub use error::CommandError;
+pub use hardware_key::{
+    get_hardware_key_status, list_hardware_keys, register_hardware_key, remove_hardware_key,
+    unlock_vault_with_hardware_key, HardwareKeyStatus,
+};
 pub use health::{
     analyze_vault_health, check_vault_breaches, exec_analyze_vault_health,
     exec_check_vault_breaches,
 };
+pub use passkey::{delete_entry_passkey, list_entry_passkeys};
 pub use recovery::{
     exec_generate_recovery_key, exec_get_recovery_key_status, exec_recover_vault_with_key,
     exec_revoke_recovery_key, generate_recovery_key, get_recovery_key_status,
@@ -72,25 +86,31 @@ pub use state::{
 };
 pub use sync::{
     cancel_pending_replace_sync, configure_sync_local_folder, configure_sync_webdav,
-    disconnect_sync, exec_cancel_pending_replace_sync, exec_configure_sync_local_folder,
-    exec_configure_sync_webdav, exec_disconnect_sync, exec_get_sync_status,
+    confirm_use_local_vault_for_pending_sync, disconnect_sync, exec_cancel_pending_replace_sync,
+    exec_configure_sync_local_folder, exec_configure_sync_webdav,
+    exec_confirm_use_local_vault_for_pending_sync, exec_disconnect_sync, exec_get_sync_status,
     exec_inspect_remote_sync_vault, exec_join_remote_sync_vault,
-    exec_reauth_sync_master_password, exec_replace_local_vault_with_pending_sync, exec_sync_now,
-    get_sync_status, inspect_remote_sync_vault, join_remote_sync_vault,
-    reauth_sync_master_password, replace_local_vault_with_pending_sync, start_gdrive_oauth,
-    start_gdrive_oauth_for_join, sync_now, RemoteProviderInput, SyncStatus,
+    exec_reauth_sync_master_password, exec_replace_local_vault_with_pending_sync,
+    exec_reset_and_create_vault_for_pending_sync, exec_sync_now, get_sync_status,
+    inspect_remote_sync_vault, join_remote_sync_vault, reauth_sync_master_password,
+    replace_local_vault_with_pending_sync, reset_and_create_vault_for_pending_sync,
+    start_gdrive_oauth, start_gdrive_oauth_for_join, sync_now, RemoteProviderInput, SyncStatus,
 };
 pub use totp::{
     exec_generate_totp_code, exec_link_totp_to_entry, exec_list_totp_codes, exec_parse_totp_uri,
     generate_totp_code, link_totp_to_entry, list_totp_codes, parse_totp_uri,
 };
 pub use vault::{
-    change_master_password, exec_change_master_password, exec_get_auto_lock_timeout,
-    exec_get_vault_status, exec_init_vault, exec_lock_vault, exec_reset_activity,
-    exec_set_auto_lock_timeout, exec_unlock_vault, get_auto_lock_timeout, get_vault_status,
-    init_vault, lock_vault, reset_activity, set_auto_lock_timeout, unlock_vault,
+    change_master_password, delete_local_vault, exec_change_master_password,
+    exec_delete_local_vault, exec_get_auto_lock_timeout, exec_get_vault_status, exec_init_vault,
+    exec_lock_vault, exec_reset_activity, exec_set_auto_lock_timeout, exec_unlock_vault,
+    get_auto_lock_timeout, get_vault_status, init_vault, lock_vault, reset_activity,
+    set_auto_lock_timeout, unlock_vault,
 };
 
+// ----------------------------------------------------------------------------
+// 3. Automated Integration Tests
+// ----------------------------------------------------------------------------
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +126,9 @@ mod tests {
         AppState::with_timeout(conn, timeout_secs)
     }
 
+    // ------------------------------------------------------------------------
+    // Vault Lifecycle, Auto-Lock & KDF Guard Tests
+    // ------------------------------------------------------------------------
     #[test]
     fn test_vault_lifecycle_uninitialized_to_init_to_lock_to_unlock() {
         tauri::async_runtime::block_on(async {
@@ -375,6 +398,9 @@ mod tests {
         });
     }
 
+    // ------------------------------------------------------------------------
+    // Custom Categories, Deep Search, Timeout & Password Rotation Tests
+    // ------------------------------------------------------------------------
     #[test]
     fn test_custom_category_commands_session_and_crud() {
         tauri::async_runtime::block_on(async {
@@ -576,6 +602,9 @@ mod tests {
         });
     }
 
+    // ------------------------------------------------------------------------
+    // Backup Export/Import, TOTP, Trash & Vault Health Tests
+    // ------------------------------------------------------------------------
     #[test]
     fn test_cross_vault_pvbackup_export_preview_and_import() {
         tauri::async_runtime::block_on(async {
@@ -916,6 +945,9 @@ mod tests {
         });
     }
 
+    // ------------------------------------------------------------------------
+    // Biometric Unlock Lifecycle & Portable Mode Tests
+    // ------------------------------------------------------------------------
     struct MockBiometricBackend {
         available: bool,
         behavior: std::sync::Mutex<MockBioBehavior>,
@@ -1203,6 +1235,9 @@ mod tests {
         });
     }
 
+    // ------------------------------------------------------------------------
+    // Cloud Sync & Remote Vault Replacement Tests
+    // ------------------------------------------------------------------------
     #[test]
     fn test_sync_commands_guard_status_redaction_and_disconnect() {
         tauri::async_runtime::block_on(async {
@@ -1233,8 +1268,12 @@ mod tests {
                 Err(CommandError::SyncNotConfigured)
             ));
 
-            // Configure LocalFolder & sync an entry
-            let configured = exec_configure_sync_local_folder(&state, folder_str.clone())
+            // Configure LocalFolder against an empty destination -> returns SyncRemoteEmpty and stages config
+            let empty_err = exec_configure_sync_local_folder(&state, folder_str.clone())
+                .await
+                .unwrap_err();
+            assert!(matches!(empty_err, CommandError::SyncRemoteEmpty(_)));
+            let configured = exec_confirm_use_local_vault_for_pending_sync(&state)
                 .await
                 .unwrap();
             assert!(configured.configured);
@@ -1307,7 +1346,11 @@ mod tests {
             )
             .await
             .unwrap();
-            exec_configure_sync_local_folder(&state_b, dir_b_str.clone())
+            let empty_err_b = exec_configure_sync_local_folder(&state_b, dir_b_str.clone())
+                .await
+                .unwrap_err();
+            assert!(matches!(empty_err_b, CommandError::SyncRemoteEmpty(_)));
+            exec_confirm_use_local_vault_for_pending_sync(&state_b)
                 .await
                 .unwrap();
             exec_sync_now(&state_b).await.unwrap();
@@ -1385,6 +1428,9 @@ mod tests {
         });
     }
 
+    // ------------------------------------------------------------------------
+    // Recovery Key Lifecycle Tests
+    // ------------------------------------------------------------------------
     #[test]
     fn test_recovery_key_lifecycle_and_one_time_revocation() {
         tauri::async_runtime::block_on(async {
@@ -1464,6 +1510,134 @@ mod tests {
             exec_unlock_vault(&state, Zeroizing::new("NewMaster!456".to_string()))
                 .await
                 .unwrap();
+        });
+    }
+
+    // ------------------------------------------------------------------------
+    // Delete Local Vault & Empty-Remote Fresh Vault Isolation Tests
+    // ------------------------------------------------------------------------
+    #[test]
+    fn test_delete_local_vault_verifies_password_wipes_vault_and_preserves_settings() {
+        tauri::async_runtime::block_on(async {
+            let state = setup_test_app_state(300);
+            exec_init_vault(&state, Zeroizing::new("DeleteMePass!1".to_string()))
+                .await
+                .unwrap();
+            exec_set_auto_lock_timeout(&state, 900).await.unwrap();
+            exec_create_entry(
+                &state,
+                VaultEntry {
+                    id: "del-1".to_string(),
+                    title: "Private Secret".to_string(),
+                    category: "login".to_string(),
+                    is_favorite: false,
+                    fields: vec![],
+                    notes: None,
+                    password_history: vec![],
+                    password_updated_at: None,
+                    android_packages: vec![],
+                    categories: vec![],
+                    template: None,
+                    created_at: 1000,
+                    updated_at: 1000,
+                },
+            )
+            .await
+            .unwrap();
+
+            // Wrong password must fail and leave vault intact
+            let wrong = exec_delete_local_vault(&state, Zeroizing::new("WrongPass!9".to_string())).await;
+            assert!(matches!(wrong, Err(CommandError::InvalidMasterPassword)));
+            assert!(exec_get_vault_status(&state).await.unwrap().is_initialized);
+
+            // Correct password wipes vault, locks session, preserves app_settings
+            exec_delete_local_vault(&state, Zeroizing::new("DeleteMePass!1".to_string()))
+                .await
+                .unwrap();
+            let status = exec_get_vault_status(&state).await.unwrap();
+            assert!(!status.is_initialized);
+            assert!(!status.is_unlocked);
+            let saved_timeout = {
+                let conn = state.db.lock().unwrap();
+                crate::db::get_auto_lock_timeout_secs(&conn, 300).unwrap()
+            };
+            assert_eq!(saved_timeout, 900);
+        });
+    }
+
+    #[test]
+    fn test_sync_remote_empty_reset_and_create_fresh_vault_isolates_old_data() {
+        tauri::async_runtime::block_on(async {
+            let dir_b = std::env::temp_dir().join(format!(
+                "passvisor_cmd_fresh_b_{:016x}",
+                rand::random::<u64>()
+            ));
+            std::fs::create_dir_all(&dir_b).unwrap();
+            let dir_b_str = dir_b.to_string_lossy().to_string();
+
+            let state = setup_test_app_state(300);
+            exec_init_vault(&state, Zeroizing::new("VaultAPass!11".to_string()))
+                .await
+                .unwrap();
+            let old_vault_id = {
+                let conn = state.db.lock().unwrap();
+                crate::db::get_vault_id(&conn).unwrap()
+            };
+            exec_create_entry(
+                &state,
+                VaultEntry {
+                    id: "old-a-1".to_string(),
+                    title: "Account A Secret".to_string(),
+                    category: "login".to_string(),
+                    is_favorite: false,
+                    fields: vec![],
+                    notes: None,
+                    password_history: vec![],
+                    password_updated_at: None,
+                    android_packages: vec![],
+                    categories: vec![],
+                    template: None,
+                    created_at: 1000,
+                    updated_at: 1000,
+                },
+            )
+            .await
+            .unwrap();
+
+            // Connecting to empty Account B returns SyncRemoteEmpty without attaching sync
+            let err = exec_configure_sync_local_folder(&state, dir_b_str.clone())
+                .await
+                .unwrap_err();
+            assert!(matches!(err, CommandError::SyncRemoteEmpty(_)));
+            assert!(!exec_get_sync_status(&state).await.unwrap().configured);
+
+            // Choosing "Erase local & create fresh vault" creates a new vault_id with 0 old entries
+            let synced_status = exec_reset_and_create_vault_for_pending_sync(
+                &state,
+                Zeroizing::new("VaultBFresh!22".to_string()),
+            )
+            .await
+            .unwrap();
+            assert!(synced_status.configured);
+
+            let new_vault_id = {
+                let conn = state.db.lock().unwrap();
+                crate::db::get_vault_id(&conn).unwrap()
+            };
+            assert_ne!(old_vault_id, new_vault_id);
+            assert!(exec_list_entry_headers(&state).await.unwrap().is_empty());
+
+            // Syncing to Account B writes only the fresh vault (old password no longer unlocks)
+            exec_sync_now(&state).await.unwrap();
+            exec_lock_vault(&state).await.unwrap();
+            assert!(exec_unlock_vault(&state, Zeroizing::new("VaultAPass!11".to_string()))
+                .await
+                .is_err());
+            exec_unlock_vault(&state, Zeroizing::new("VaultBFresh!22".to_string()))
+                .await
+                .unwrap();
+
+            let _ = std::fs::remove_dir_all(&dir_b);
         });
     }
 }

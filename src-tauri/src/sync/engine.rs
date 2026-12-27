@@ -35,8 +35,22 @@ use super::{
     JoinSyncResult, RemoteVaultInspectResult, SyncCycleReport, SyncError, SyncStorageProvider,
 };
 
+// ============================================================================
+// Constants & Internal Snapshot Helpers
+// ============================================================================
+
 pub const COMPACTION_DELTA_THRESHOLD: usize = 20;
 
+// ----------------------------------------------------------------------------
+// 1. prune_after_checkpoint
+// - Best-effort deletion of superseded deltas and older checkpoints after compaction.
+//
+// Args:
+//   - provider: Active remote storage provider.
+//   - new_ckpt_id: Filename of the newly uploaded checkpoint to retain.
+//   - old_deltas: Superseded delta descriptors to delete.
+//   - old_checkpoints: Previous checkpoint paths to prune.
+// ----------------------------------------------------------------------------
 fn prune_after_checkpoint(
     provider: &dyn SyncStorageProvider,
     new_ckpt_id: &str,
@@ -55,6 +69,19 @@ fn prune_after_checkpoint(
     }
 }
 
+// ----------------------------------------------------------------------------
+// 2. download_matching_remote_state
+// - Downloads and decrypts the latest remote checkpoint and matching deltas.
+//
+// Args:
+//   - provider: Active remote storage provider.
+//   - manifest: Validated remote vault manifest.
+//   - key: 32-byte master key matching the manifest key_version.
+//
+// Return:
+//   - Result<(Option<SyncCheckpointPayload>, Vec<(String, SyncDeltaPayload)>, Vec<String>), SyncError>:
+//     Decrypted checkpoint, ordered delta payloads, and applied delta names.
+// ----------------------------------------------------------------------------
 fn download_matching_remote_state(
     provider: &dyn SyncStorageProvider,
     manifest: &RemoteVaultManifest,
@@ -167,6 +194,22 @@ fn record_db_error(db: &Arc<Mutex<Connection>>, msg: &str) {
     }
 }
 
+// ----------------------------------------------------------------------------
+// 3. upload_full_checkpoint
+// - Seals all local entries, categories, and attachments into a `.pvsync` checkpoint
+//   and updates the remote `manifest.json`.
+//
+// Args:
+//   - db: Shared SQLite connection mutex.
+//   - master_key: 32-byte vault master key.
+//   - provider: Active remote storage provider.
+//   - meta: Local vault metadata snapshot.
+//   - checkpoint_seq: Monotonic checkpoint sequence number.
+//
+// Return:
+//   - Result<(String, Vec<(String, i64)>, Vec<(String, i64)>, Vec<(String, i64)>, usize), SyncError>:
+//     Checkpoint ID, synced revision tuples for entries/categories/attachments, and item count.
+// ----------------------------------------------------------------------------
 fn upload_full_checkpoint(
     db: &Arc<Mutex<Connection>>,
     master_key: &[u8; 32],
@@ -223,8 +266,23 @@ fn sort_deltas_deterministically(deltas: &mut Vec<RemoteDeltaMeta>) {
     deltas.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.path.cmp(&b.path)));
 }
 
-/// Runs a full single-flight BYOS sync cycle (pull checkpoint/deltas, merge, push dirty delta, compact).
-/// Never holds the SQLite mutex across disk or network provider I/O.
+// ============================================================================
+// Core Sync Cycle Orchestration
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 4. run_sync_cycle
+// - Runs a full single-flight BYOS sync cycle (pull, merge, push delta, compact).
+//   Never holds the SQLite mutex across disk or network provider I/O.
+//
+// Args:
+//   - db: Shared SQLite connection mutex.
+//   - master_key: 32-byte unlocked vault master key.
+//   - provider: Active remote storage provider.
+//
+// Return:
+//   - Result<SyncCycleReport, SyncError>: Summary of applied deltas, pushed items, and compaction.
+// ----------------------------------------------------------------------------
 pub fn run_sync_cycle(
     db: &Arc<Mutex<Connection>>,
     master_key: &[u8; 32],
@@ -545,7 +603,20 @@ fn run_sync_cycle_inner(
     })
 }
 
-/// Inspects an existing remote sync vault manifest without mutating local state.
+// ============================================================================
+// Remote Vault Inspection & Device Joining
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 5. inspect_remote_vault
+// - Inspects an existing remote sync vault manifest without mutating local state.
+//
+// Args:
+//   - provider: Remote storage provider configured in discovery mode.
+//
+// Return:
+//   - Result<RemoteVaultInspectResult, SyncError>: Non-secret metadata of the remote vault.
+// ----------------------------------------------------------------------------
 pub fn inspect_remote_vault(
     provider: &dyn SyncStorageProvider,
 ) -> Result<RemoteVaultInspectResult, SyncError> {
@@ -674,8 +745,20 @@ fn join_or_replace_remote_vault(
     ))
 }
 
-/// Joins an existing remote synced vault onto an uninitialized local device.
-/// Verifies Master Password against remote `verifier` BEFORE writing any local SQLite state.
+// ----------------------------------------------------------------------------
+// 6. join_remote_vault
+// - Joins an existing remote synced vault onto an uninitialized local device.
+//   Verifies Master Password against remote verifier before writing SQLite state.
+//
+// Args:
+//   - db: Shared SQLite connection mutex.
+//   - provider: Remote storage provider.
+//   - sync_config: Sync configuration to persist upon successful join.
+//   - master_password: User-entered Master Password in zeroized memory.
+//
+// Return:
+//   - Result<(Zeroizing<[u8; 32]>, JoinSyncResult), SyncError>: Derived master key and import summary.
+// ----------------------------------------------------------------------------
 pub fn join_remote_vault(
     db: &Arc<Mutex<Connection>>,
     provider: &dyn SyncStorageProvider,
@@ -685,8 +768,20 @@ pub fn join_remote_vault(
     join_or_replace_remote_vault(db, provider, sync_config, master_password, false)
 }
 
-/// Atomically replaces an existing local vault with a remote synced vault after
-/// verifying the remote vault's Master Password and downloading/decrypting all blobs.
+// ----------------------------------------------------------------------------
+// 7. replace_local_vault_with_remote
+// - Atomically replaces an existing local vault with a remote synced vault after
+//   verifying the remote Master Password and downloading/decrypting all blobs.
+//
+// Args:
+//   - db: Shared SQLite connection mutex.
+//   - provider: Remote storage provider.
+//   - sync_config: Sync configuration to persist after replacement.
+//   - master_password: Remote vault Master Password in zeroized memory.
+//
+// Return:
+//   - Result<(Zeroizing<[u8; 32]>, JoinSyncResult), SyncError>: Derived master key and import summary.
+// ----------------------------------------------------------------------------
 pub fn replace_local_vault_with_remote(
     db: &Arc<Mutex<Connection>>,
     provider: &dyn SyncStorageProvider,
@@ -696,9 +791,24 @@ pub fn replace_local_vault_with_remote(
     join_or_replace_remote_vault(db, provider, sync_config, master_password, true)
 }
 
-/// Handles `MasterPasswordChangedRemotely` on an unlocked secondary device without losing
-/// local offline `sync_dirty = 1` edits. Re-encrypts local entries + sync config from `old_key`
-/// to `new_key`, merges remote state, and uploads any pending local edits under `new_key`.
+// ============================================================================
+// Cross-Device Master Key Rotation Recovery
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 8. reauth_remote_key_rotation
+// - Handles remote Master Password rotation without losing local offline dirty edits.
+//   Re-encrypts local data from old_key to new_key, merges remote state, and pushes.
+//
+// Args:
+//   - db: Shared SQLite connection mutex.
+//   - provider: Active remote storage provider.
+//   - old_key: Current local 32-byte master key before rotation.
+//   - new_master_password: New Master Password set on the remote vault.
+//
+// Return:
+//   - Result<(Zeroizing<[u8; 32]>, SyncCycleReport), SyncError>: New master key and sync report.
+// ----------------------------------------------------------------------------
 pub fn reauth_remote_key_rotation(
     db: &Arc<Mutex<Connection>>,
     provider: &dyn SyncStorageProvider,
