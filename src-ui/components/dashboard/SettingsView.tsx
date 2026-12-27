@@ -26,6 +26,7 @@ import {
   Monitor,
   Shield,
   AlertTriangle,
+  Trash2,
 } from "lucide-react";
 import { ThemeMode } from "../../hooks/useTheme";
 import { useRubberBand } from "../../hooks/useRubberBand";
@@ -39,11 +40,15 @@ import {
   getAutoLockTimeout,
   getBiometricStatus,
   getBrowserExtensionStatus,
+  getHardwareKeyStatus,
   getMinimizeToTray,
   getRecoveryKeyStatus,
   getSyncStatus,
+  listHardwareKeys,
   openAndroidAutofillSettings,
   registerBrowserHost,
+  registerHardwareKey,
+  removeHardwareKey,
   revokeRecoveryKey,
   setAutoLockTimeout,
   setMinimizeToTray,
@@ -53,6 +58,8 @@ import {
   AndroidAutofillStatus,
   BiometricStatus,
   BrowserExtensionStatus,
+  HardwareKeyStatus,
+  HardwareKeySummary,
   RecoveryKeyStatus,
   SyncStatus,
 } from "../../types";
@@ -60,10 +67,12 @@ import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { Button } from "../common/Button";
 import { Input } from "../common/Input";
 import { Modal } from "../common/Modal";
+import { getErrorMessage } from "../../utils/error";
 import { saveTextFile } from "../../services/fileTransfer";
 import { ChangePasswordModal } from "./ChangePasswordModal";
 import { BackupImportModal } from "./BackupImportModal";
 import { SyncSettingsModal } from "./SyncSettingsModal";
+import { DeleteLocalVaultModal } from "./DeleteLocalVaultModal";
 import logoBlack from "../../../assets/brand/PassVisor_Logo-Detail-Black.svg";
 import logoWhite from "../../../assets/brand/PassVisor_Logo-Detail-White.svg";
 
@@ -89,6 +98,7 @@ export interface SettingsViewProps {
   onCopy?: (text: string, fieldId?: string, isSensitive?: boolean) => Promise<boolean> | void;
   onNotify?: (message: string, type?: "info" | "error") => void;
   onVaultChanged?: () => Promise<void> | void;
+  onVaultDeleted?: () => Promise<void> | void;
   onOpenSecurityAudit?: () => void;
   syncStatus?: SyncStatus | null;
   isSyncing?: boolean;
@@ -99,12 +109,36 @@ export interface SettingsViewProps {
   onMobileSectionChange?: (section: MobileSettingsSection | null) => void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. SettingsView
+// - Adaptive settings workspace managing theme, language, security, sync, backup, and desktop options.
+//
+// Args:
+//   - theme: Active ThemeMode selection.
+//   - onThemeChange: Updates the active application theme.
+//   - onClose: Callback to dismiss settings when applicable.
+//   - onCopy: Optional clipboard helper for copying generated recovery keys.
+//   - onNotify: Displays status or error toast notifications.
+//   - onVaultChanged: Refreshes vault data after backup imports or sync replacement.
+//   - onOpenSecurityAudit: Opens the Security Audit view from mobile settings.
+//   - syncStatus: Current BYOS sync status snapshot from parent state.
+//   - isSyncing: Indicates whether a sync operation is currently in flight.
+//   - onSyncNow: Triggers an immediate vault sync cycle.
+//   - onRefreshSyncStatus: Refreshes sync status metadata from the backend.
+//   - isMobile: Switches between full desktop scroll view and 2-level mobile menu.
+//   - mobileSection: Controlled active section in mobile master-detail mode.
+//   - onMobileSectionChange: Callback updating the active mobile settings section.
+//
+// Return:
+//   - React.ReactElement: Rendered settings view and its nested configuration modals.
+// ----------------------------------------------------------------------------
 export const SettingsView: React.FC<SettingsViewProps> = ({
   theme,
   onThemeChange,
   onCopy,
   onNotify,
   onVaultChanged,
+  onVaultDeleted,
   onOpenSecurityAudit,
   syncStatus: propSyncStatus,
   isSyncing = false,
@@ -125,6 +159,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [isSyncActionBusy, setIsSyncActionBusy] = useState(false);
   const [isChangePwdOpen, setIsChangePwdOpen] = useState(false);
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
+  const [isDeleteVaultOpen, setIsDeleteVaultOpen] = useState(false);
   const [recoveryStatus, setRecoveryStatus] = useState<RecoveryKeyStatus | null>(null);
   const [isRecoveryBusy, setIsRecoveryBusy] = useState(false);
   const [generatedKey, setGeneratedKey] = useState<string | null>(null);
@@ -134,6 +169,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [extStatus, setExtStatus] = useState<BrowserExtensionStatus | null>(null);
   const [extIdInput, setExtIdInput] = useState("");
   const [isExtBusy, setIsExtBusy] = useState(false);
+  const [hwKeyStatus, setHwKeyStatus] = useState<HardwareKeyStatus | null>(null);
+  const [hwKeys, setHwKeys] = useState<HardwareKeySummary[]>([]);
+  const [isHwKeyModalOpen, setIsHwKeyModalOpen] = useState(false);
+  const [hwKeyLabel, setHwKeyLabel] = useState("");
+  const [hwKeyMasterPwd, setHwKeyMasterPwd] = useState("");
+  const [isHwKeyBusy, setIsHwKeyBusy] = useState(false);
   const [internalMobileSection, setInternalMobileSection] =
     useState<MobileSettingsSection | null>(null);
 
@@ -188,6 +229,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         if (active) setRecoveryStatus(rk);
       })
       .catch(() => {});
+    getHardwareKeyStatus()
+      .then((st) => {
+        if (active) setHwKeyStatus(st);
+      })
+      .catch(() => {});
+    listHardwareKeys()
+      .then((list) => {
+        if (active) setHwKeys(list);
+      })
+      .catch(() => {});
     if (!isMobile) {
       getMinimizeToTray()
         .then((enabled) => {
@@ -226,10 +277,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const effectiveSyncing = isSyncing || isSyncActionBusy || Boolean(effectiveSyncStatus?.is_syncing);
 
   const syncProviderName = (type?: SyncStatus["provider_type"]) => {
-    if (type === "local_folder") return t("sync.providerLocal");
-    if (type === "web_dav") return t("sync.providerWebdav");
-    if (type === "g_drive") return t("sync.providerGdrive");
-    return t("sync.providerNone");
+    switch (type) {
+      case "local_folder":
+        return t("sync.providerLocal");
+
+      case "web_dav":
+        return t("sync.providerWebdav");
+
+      case "g_drive":
+        return t("sync.providerGdrive");
+
+      case "s3_compatible":
+        return t("sync.providerS3");
+
+      case "one_drive":
+        return t("sync.providerOnedrive");
+
+      default:
+        return t("sync.providerNone");
+    }
   };
 
   const handleRefreshSync = async () => {
@@ -257,6 +323,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleConfirmDisconnect
+  // - Disconnects the configured BYOS sync provider and refreshes sync status.
+  // --------------------------------------------------------------------------
   const handleConfirmDisconnect = async () => {
     setIsSyncActionBusy(true);
     try {
@@ -283,6 +353,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleToggleBiometric
+  // - Enables or disables OS biometric unlock with user verification prompt handling.
+  // --------------------------------------------------------------------------
   const handleToggleBiometric = async () => {
     if (!biometricStatus || !biometricStatus.available || isBioBusy) return;
     setIsBioBusy(true);
@@ -317,6 +391,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleGenerateRecoveryKey
+  // - Generates a new recovery key and displays it once for user backup acknowledgment.
+  // --------------------------------------------------------------------------
   const handleGenerateRecoveryKey = async () => {
     setIsRecoveryBusy(true);
     try {
@@ -391,6 +469,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleRegisterExtension
+  // - Validates a Chrome extension ID and registers the native messaging host manifest.
+  // --------------------------------------------------------------------------
   const handleRegisterExtension = async () => {
     const cleaned = extIdInput.trim().toLowerCase();
     if (!/^[a-p]{32}$/.test(cleaned)) {
@@ -422,6 +504,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleSelectTimeout
+  // - Persists the selected auto-lock inactivity timeout in seconds.
+  // --------------------------------------------------------------------------
   const handleSelectTimeout = async (secs: number) => {
     setTimeoutSecs(secs);
     try {
@@ -719,6 +805,86 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Physical Security Keys (Desktop Windows 10/11) */}
+      {(!isMobile || hwKeyStatus?.available) && (
+        <div
+          className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${
+            isMobile
+              ? "flex flex-col gap-3"
+              : "flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          }`}
+        >
+          <div className="flex-1 min-w-0 flex flex-col gap-2">
+            <div className="flex flex-col gap-0.5 min-w-0">
+              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {t("hwkey.title")}
+              </span>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                {hwKeyStatus?.available ? t("hwkey.desc") : t("hwkey.unavailable")}
+              </p>
+            </div>
+
+            {hwKeyStatus?.available &&
+              (hwKeys.length === 0 ? (
+                <p className="text-xs text-zinc-400 dark:text-zinc-500">{t("hwkey.empty")}</p>
+              ) : (
+                <div className="flex flex-col divide-y divide-zinc-200/80 dark:divide-zinc-800/80 border-t border-zinc-200/80 dark:border-zinc-800/80 pt-1">
+                  {hwKeys.map((k) => (
+                    <div key={k.id} className="py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                          {k.label}
+                        </div>
+                        <div className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                          {new Date(k.created_at * 1000).toLocaleDateString()}
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={isHwKeyBusy}
+                        onClick={async () => {
+                          setIsHwKeyBusy(true);
+                          try {
+                            await removeHardwareKey(k.id);
+                            setHwKeys((prev) => prev.filter((item) => item.id !== k.id));
+                            onNotify?.(t("hwkey.removedToast"), "info");
+                          } catch (err) {
+                            onNotify?.(getErrorMessage(err, t("lock.hardwareKeyFailed")), "error");
+                          } finally {
+                            setIsHwKeyBusy(false);
+                          }
+                        }}
+                        className="text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 shrink-0"
+                      >
+                        {t("hwkey.removeBtn")}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ))}
+          </div>
+
+          {hwKeyStatus?.available && (
+            <Button
+              type="button"
+              variant="secondary"
+              size={isMobile ? "md" : "sm"}
+              onClick={() => {
+                setHwKeyLabel("");
+                setHwKeyMasterPwd("");
+                setIsHwKeyModalOpen(true);
+              }}
+              icon={<KeyRound size={14} />}
+              className={isMobile ? "w-full shrink-0" : "shrink-0"}
+            >
+              <span>{t("hwkey.addBtn")}</span>
+            </Button>
+          )}
+        </div>
+      )}
 
       {includeInlineDesktopExtras && autofillStatus?.supported && renderAutofillCard()}
       {includeInlineDesktopExtras && onOpenSecurityAudit && renderHealthCard()}
@@ -1056,6 +1222,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </Button>
       </div>
 
+      <div
+        className={`p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex shadow-xs ${
+          isMobile
+            ? "flex-col items-stretch gap-4"
+            : "items-center justify-between gap-4"
+        }`}
+      >
+        <div className="min-w-0">
+          <h4 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            {t("settings.deleteVaultTitle")}
+          </h4>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
+            {t("settings.deleteVaultDesc")}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="danger"
+          size={isMobile ? "md" : "sm"}
+          onClick={() => setIsDeleteVaultOpen(true)}
+          className={isMobile ? "w-full" : "shrink-0"}
+        >
+          <Trash2 size={14} />
+          <span>{t("settings.deleteVaultBtn")}</span>
+        </Button>
+      </div>
+
       {includeHealthOnMobile && onOpenSecurityAudit && renderHealthCard()}
     </div>
   );
@@ -1195,10 +1388,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   ];
 
   const badgeToneClass = (tone: "emerald" | "rose" | "sky" | "neutral") => {
-    if (tone === "emerald") return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
-    if (tone === "rose") return "bg-rose-500/15 text-rose-700 dark:text-rose-300";
-    if (tone === "sky") return "bg-sky-500/15 text-sky-700 dark:text-sky-300";
-    return "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400";
+    switch (tone) {
+      case "emerald":
+        return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
+
+      case "rose":
+        return "bg-rose-500/15 text-rose-700 dark:text-rose-300";
+
+      case "sky":
+        return "bg-sky-500/15 text-sky-700 dark:text-sky-300";
+
+      case "neutral":
+        return "bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400";
+    }
   };
 
   return (
@@ -1317,6 +1519,80 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       />
 
       <Modal
+        isOpen={isHwKeyModalOpen}
+        onClose={() => {
+          if (!isHwKeyBusy) {
+            setIsHwKeyModalOpen(false);
+            setHwKeyMasterPwd("");
+          }
+        }}
+        title={t("hwkey.modalTitle")}
+        maxWidth="sm"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!hwKeyLabel.trim() || !hwKeyMasterPwd) return;
+            setIsHwKeyBusy(true);
+            const pwd = hwKeyMasterPwd;
+            setHwKeyMasterPwd("");
+            try {
+              const created = await registerHardwareKey(pwd, hwKeyLabel.trim());
+              setHwKeys((prev) => [...prev, created]);
+              setIsHwKeyModalOpen(false);
+              onNotify?.(t("hwkey.registeredToast"), "info");
+            } catch (err) {
+              onNotify?.(getErrorMessage(err, t("lock.hardwareKeyFailed")), "error");
+            } finally {
+              setIsHwKeyBusy(false);
+            }
+          }}
+          className="flex flex-col gap-3.5 text-left"
+        >
+          <Input
+            label={t("hwkey.labelInput")}
+            value={hwKeyLabel}
+            onChange={(e) => setHwKeyLabel(e.target.value)}
+            placeholder={t("hwkey.labelPlaceholder")}
+            disabled={isHwKeyBusy}
+            autoFocus
+          />
+          <Input
+            label={t("hwkey.passwordLabel")}
+            isPassword
+            value={hwKeyMasterPwd}
+            onChange={(e) => setHwKeyMasterPwd(e.target.value)}
+            placeholder="••••••••••••"
+            disabled={isHwKeyBusy}
+          />
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={isHwKeyBusy}
+              onClick={() => {
+                setIsHwKeyModalOpen(false);
+                setHwKeyMasterPwd("");
+              }}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              isLoading={isHwKeyBusy}
+              disabled={!hwKeyLabel.trim() || !hwKeyMasterPwd}
+              icon={<KeyRound size={13} />}
+            >
+              <span>{t("hwkey.submitBtn")}</span>
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
         isOpen={Boolean(generatedKey)}
         onClose={() => {
           if (recoveryAckChecked) {
@@ -1394,8 +1670,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onClose={() => setIsSyncModalOpen(false)}
         currentStatus={effectiveSyncStatus}
         onConfigured={async () => {
+          onNotify?.(t("sync.connectedToast"), "info");
           await handleRefreshSync();
-          await handleTriggerSync();
+          void handleTriggerSync();
         }}
         onVaultReplaced={async () => {
           await handleRefreshSync();
@@ -1405,6 +1682,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             .catch(() => {});
           onNotify?.(t("sync.replaceSuccessToast"), "info");
         }}
+        onVaultResetForSync={async () => {
+          onNotify?.(t("sync.remoteEmptyCreatedToast"), "info");
+          await handleRefreshSync();
+          await onVaultChanged?.();
+          void getBiometricStatus()
+            .then((bio) => setBiometricStatus(bio))
+            .catch(() => {});
+          void handleTriggerSync();
+        }}
+      />
+
+      <DeleteLocalVaultModal
+        isOpen={isDeleteVaultOpen}
+        onClose={() => setIsDeleteVaultOpen(false)}
+        onDeleted={onVaultDeleted}
       />
 
       <Modal

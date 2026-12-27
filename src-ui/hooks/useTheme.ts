@@ -57,12 +57,29 @@ export function useTheme() {
     localStorage.setItem(THEME_STORAGE_KEY, theme);
 
     // Step 3. Listen to system preference changes when system mode is selected
+    let mediaCleanup: (() => void) | undefined;
     if (theme === "system" && window.matchMedia) {
       const mediaQuery = window.matchMedia("(prefers-color-scheme: light)");
       const handler = () => applyTheme();
       mediaQuery.addEventListener("change", handler);
-      return () => mediaQuery.removeEventListener("change", handler);
+      mediaCleanup = () => mediaQuery.removeEventListener("change", handler);
     }
+
+    // Step 4. Sync theme live across multi-window WebViews (e.g. main <-> tray-menu)
+    const onStorage = (e: StorageEvent) => {
+      if (
+        e.key === THEME_STORAGE_KEY &&
+        (e.newValue === "dark" || e.newValue === "light" || e.newValue === "system")
+      ) {
+        setThemeState(e.newValue);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+
+    return () => {
+      mediaCleanup?.();
+      window.removeEventListener("storage", onStorage);
+    };
   }, [theme]);
 
   const setTheme = (newTheme: ThemeMode) => {

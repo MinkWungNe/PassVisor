@@ -3,6 +3,10 @@
 // Description: Frontend TypeScript type definitions for vault entities and state.
 // ============================================================================
 
+// --------------------------------------------------------------------------
+// Section: Entry Fields, Templates & Attachments
+// - Core field types, sorting/export enums, attachments, and template helpers.
+// --------------------------------------------------------------------------
 export type FieldType = "text" | "concealed" | "note" | "url" | "totp" | "date";
 
 export type EntrySortBy = "updated_desc" | "title_asc" | "title_desc" | "favorites_first";
@@ -44,12 +48,32 @@ export const BUILTIN_TEMPLATES = [
 
 export type BuiltinTemplate = (typeof BUILTIN_TEMPLATES)[number];
 
+// ----------------------------------------------------------------------------
+// 1. isBuiltinTemplate
+// - Checks whether a category or template identifier matches a built-in type.
+//
+// Args:
+//   - raw: Optional category or template name to normalize and check.
+//
+// Return:
+//   - boolean: True if the normalized value is a built-in template or "totp".
+// ----------------------------------------------------------------------------
 export function isBuiltinTemplate(raw?: string | null): boolean {
   if (!raw) return false;
   const norm = raw.trim().toLowerCase();
   return (BUILTIN_TEMPLATES as readonly string[]).includes(norm) || norm === "totp";
 }
 
+// ----------------------------------------------------------------------------
+// 2. getEntryTemplate
+// - Resolves the canonical built-in template name for a vault entry or header.
+//
+// Args:
+//   - item: Entry or header containing optional `template` and primary `category`.
+//
+// Return:
+//   - string: Normalized built-in template name, or "custom" if none matches.
+// ----------------------------------------------------------------------------
 export function getEntryTemplate(item: { template?: string | null; category: string }): string {
   if (item.template && isBuiltinTemplate(item.template)) {
     return item.template.trim().toLowerCase();
@@ -61,6 +85,16 @@ export function getEntryTemplate(item: { template?: string | null; category: str
   return "custom";
 }
 
+// ----------------------------------------------------------------------------
+// 3. getEntryCategories
+// - Returns a deduplicated list of all categories/labels assigned to an entry.
+//
+// Args:
+//   - item: Entry or header containing primary `category` and optional `categories`.
+//
+// Return:
+//   - string[]: Unique category names preserving first-seen casing.
+// ----------------------------------------------------------------------------
 export function getEntryCategories(item: { category: string; categories?: string[] }): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -80,6 +114,10 @@ export function getEntryCategories(item: { category: string; categories?: string
   return out;
 }
 
+// --------------------------------------------------------------------------
+// Section: Vault Entries, Status & Custom Categories
+// - Full entry payloads, lightweight list headers, vault state, and labels.
+// --------------------------------------------------------------------------
 export interface VaultEntry {
   id: string;
   title: string;
@@ -119,6 +157,10 @@ export interface CustomCategory {
   updated_at?: number;
 }
 
+// --------------------------------------------------------------------------
+// Section: Backup & Third-Party Import
+// - Conflict resolution modes, import previews, and batch import summaries.
+// --------------------------------------------------------------------------
 export type ConflictMode = "skip" | "overwrite" | "keep_both";
 
 export type ThirdPartyFormat =
@@ -156,6 +198,10 @@ export interface ImportResult {
   categories_added: number;
 }
 
+// --------------------------------------------------------------------------
+// Section: TOTP Authenticator
+// - OTP URI parsing, live code generation results, and authenticator summaries.
+// --------------------------------------------------------------------------
 export type TotpAlgorithm = "SHA1" | "SHA256" | "SHA512";
 
 export interface ParsedTotpUri {
@@ -194,6 +240,10 @@ export interface TotpItemSummary {
   is_invalid: boolean;
 }
 
+// --------------------------------------------------------------------------
+// Section: Vault Health & Breach Audit
+// - Password strength, reuse, staleness, expiry, and breach check reports.
+// --------------------------------------------------------------------------
 export interface VaultHealthItem {
   entry_id: string;
   entry_title: string;
@@ -228,6 +278,10 @@ export interface BreachCheckReport {
   checked_at: number;
 }
 
+// --------------------------------------------------------------------------
+// Section: Biometric Unlock & Android Integrations
+// - Platform biometric status/prompts, Android Autofill, app list, and QR scan.
+// --------------------------------------------------------------------------
 export type BiometricPlatform = "windows" | "android" | "unsupported";
 
 export interface BiometricStatus {
@@ -267,7 +321,17 @@ export interface QrScanResponse {
   error_message: string | null;
 }
 
-export type SyncProviderType = "none" | "local_folder" | "web_dav" | "g_drive";
+// --------------------------------------------------------------------------
+// Section: Zero-Knowledge Cloud Sync
+// - Sync provider configs, status snapshots, cycle reports, and remote join types.
+// --------------------------------------------------------------------------
+export type SyncProviderType =
+  | "none"
+  | "local_folder"
+  | "web_dav"
+  | "g_drive"
+  | "s3_compatible"
+  | "one_drive";
 
 export interface SyncStatus {
   configured: boolean;
@@ -290,7 +354,18 @@ export interface SyncCycleReport {
 export type RemoteProviderInput =
   | { type: "local_folder"; folder_path: string }
   | { type: "web_dav"; url: string; username: string; password: string }
-  | { type: "g_drive_pending" };
+  | { type: "g_drive_pending" }
+  | {
+      type: "s3_compatible";
+      endpoint: string;
+      region: string;
+      bucket: string;
+      prefix?: string | null;
+      access_key_id: string;
+      secret_access_key: string;
+      force_path_style: boolean;
+    }
+  | { type: "one_drive_pending" };
 
 export interface RemoteVaultInspectResult {
   vault_id: string;
@@ -307,6 +382,10 @@ export interface JoinSyncResult {
   synced_at: number;
 }
 
+// --------------------------------------------------------------------------
+// Section: Recovery Key, Browser Extension, Hardware Keys & Passkeys
+// - Emergency recovery, Native Messaging status, FIDO2/hardware unlock, and passkeys.
+// --------------------------------------------------------------------------
 export interface RecoveryKeyStatus {
   enabled: boolean;
   hint: string | null;
@@ -325,4 +404,28 @@ export interface BrowserExtensionStatus {
   extension_id: string | null;
   manifest_path: string | null;
   is_portable: boolean;
+}
+
+export interface HardwareKeyStatus {
+  available: boolean;
+  enabled: boolean;
+  count: number;
+  platform: string;
+  reason: string | null;
+}
+
+export interface HardwareKeySummary {
+  id: string;
+  label: string;
+  created_at: number;
+}
+
+export interface PasskeySummary {
+  credential_id: string;
+  rp_id: string;
+  rp_name: string;
+  user_name: string;
+  user_display_name: string;
+  created_at: number;
+  last_used_at: number | null;
 }

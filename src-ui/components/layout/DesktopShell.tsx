@@ -71,6 +71,7 @@ export interface DesktopShellProps {
   onPromoteTotpToCard: (entry: VaultEntry) => void;
   onNotify: (message: string, type?: "info" | "error") => void;
   onVaultChanged: () => Promise<void> | void;
+  onVaultDeleted?: () => Promise<void> | void;
   isTrashView: boolean;
   isSelectedEntryTrashed: boolean;
   selectedTrashedDeletedAt: number | null;
@@ -91,6 +92,16 @@ export interface DesktopShellProps {
   sharedOverlays: React.ReactNode;
 }
 
+// ----------------------------------------------------------------------------
+// 1. DesktopShell
+// - Desktop 3-column adaptive layout hosting Sidebar, splitters, list, and views.
+//
+// Args:
+//   - props: Vault state, navigation flags, CRUD callbacks, and shared overlays.
+//
+// Return:
+//   - JSX.Element: Rendered desktop application shell with TitleBar and panes.
+// ----------------------------------------------------------------------------
 export const DesktopShell: React.FC<DesktopShellProps> = ({
   theme,
   onThemeChange,
@@ -144,6 +155,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   onPromoteTotpToCard,
   onNotify,
   onVaultChanged,
+  onVaultDeleted,
   isTrashView,
   isSelectedEntryTrashed,
   selectedTrashedDeletedAt,
@@ -282,6 +294,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
             onCopy={onCopy}
             onNotify={onNotify}
             onVaultChanged={onVaultChanged}
+            onVaultDeleted={onVaultDeleted}
             onOpenSecurityAudit={onOpenSecurityAudit}
             syncStatus={syncStatus}
             isSyncing={isSyncing}

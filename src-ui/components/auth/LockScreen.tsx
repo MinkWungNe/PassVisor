@@ -5,7 +5,7 @@
 // ============================================================================
 
 import React, { useState } from "react";
-import { AlertTriangle, Fingerprint, Unlock } from "lucide-react";
+import { AlertTriangle, Fingerprint, KeyRound, Unlock } from "lucide-react";
 import { Button } from "../common/Button";
 import { FormErrorSlot } from "../common/FormErrorSlot";
 import { Input } from "../common/Input";
@@ -23,6 +23,8 @@ export interface LockScreenProps {
   onBiometricUnlock?: (prompts?: BiometricPromptOptions) => Promise<BiometricUnlockResult>;
   biometricAvailable?: boolean;
   biometricPlatform?: BiometricPlatform;
+  hardwareKeyAvailable?: boolean;
+  onHardwareKeyUnlock?: () => Promise<boolean>;
   recoveryKeyAvailable?: boolean;
   onRecovered?: () => Promise<void> | void;
 }
@@ -44,6 +46,8 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   onBiometricUnlock,
   biometricAvailable = false,
   biometricPlatform = "unsupported",
+  hardwareKeyAvailable = false,
+  onHardwareKeyUnlock,
   recoveryKeyAvailable = false,
   onRecovered,
 }) => {
@@ -51,6 +55,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   const [password, setPassword] = useState("");
   const { error, setError, isShaking, triggerError, clearError } = useFormError();
   const [isBioPending, setIsBioPending] = useState(false);
+  const [isHwKeyPending, setIsHwKeyPending] = useState(false);
   const [isRecoveryOpen, setIsRecoveryOpen] = useState(false);
 
   const biometricButtonLabel =
@@ -113,6 +118,20 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     }
   };
 
+  const handleHardwareKeyUnlock = async () => {
+    if (!onHardwareKeyUnlock || isHwKeyPending || isBioPending || isLoading) return;
+    setError(null);
+    setIsHwKeyPending(true);
+    try {
+      const ok = await onHardwareKeyUnlock();
+      if (!ok) {
+        setError(t("lock.hardwareKeyFailed"));
+      }
+    } finally {
+      setIsHwKeyPending(false);
+    }
+  };
+
   return (
     <div className="min-h-full w-full flex p-4 bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-150">
       <div className="m-auto w-full max-w-sm bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl rounded-3xl p-8 flex flex-col gap-6 text-left">
@@ -172,8 +191,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             <span>{t("lock.submit")}</span>
           </Button>
 
-          {biometricAvailable && onBiometricUnlock && (
-            <div className="mt-4 flex flex-col gap-3">
+          {((biometricAvailable && onBiometricUnlock) ||
+            (hardwareKeyAvailable && onHardwareKeyUnlock)) && (
+            <div className="mt-4 flex flex-col gap-2.5">
               <div className="flex items-center gap-3">
                 <div className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />
                 <span className="text-[11px] uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
@@ -181,18 +201,34 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 </span>
                 <div className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />
               </div>
-              <Button
-                type="button"
-                variant="secondary"
-                size="lg"
-                isLoading={isBioPending}
-                disabled={isLoading && !isBioPending}
-                onClick={() => void handleBiometricUnlock()}
-                icon={<Fingerprint size={16} />}
-                className="w-full"
-              >
-                <span>{biometricButtonLabel}</span>
-              </Button>
+              {biometricAvailable && onBiometricUnlock && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="lg"
+                  isLoading={isBioPending}
+                  disabled={(isLoading && !isBioPending) || isHwKeyPending}
+                  onClick={() => void handleBiometricUnlock()}
+                  icon={<Fingerprint size={16} />}
+                  className="w-full"
+                >
+                  <span>{biometricButtonLabel}</span>
+                </Button>
+              )}
+              {hardwareKeyAvailable && onHardwareKeyUnlock && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="lg"
+                  isLoading={isHwKeyPending}
+                  disabled={(isLoading && !isHwKeyPending) || isBioPending}
+                  onClick={() => void handleHardwareKeyUnlock()}
+                  icon={<KeyRound size={16} />}
+                  className="w-full"
+                >
+                  <span>{t("lock.hardwareKeyBtn")}</span>
+                </Button>
+              )}
             </div>
           )}
 

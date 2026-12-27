@@ -17,10 +17,13 @@ import {
   CustomCategory,
   ExportFormat,
   GeneratedRecoveryKey,
+  HardwareKeyStatus,
+  HardwareKeySummary,
   ImportResult,
   InstalledAndroidApp,
   JoinSyncResult,
   ParsedTotpUri,
+  PasskeySummary,
   QrScanResponse,
   RecoveryKeyStatus,
   RemoteProviderInput,
@@ -37,6 +40,10 @@ import {
   VaultStatus,
 } from "../types";
 
+// --------------------------------------------------------------------------
+// Section: Runtime Detection & Dev Mock Loader
+// - Detects Tauri IPC availability and lazily loads mockApi in dev mode only.
+// --------------------------------------------------------------------------
 async function getMockVaultService() {
   if (!import.meta.env.DEV) {
     throw new Error("Tauri runtime is required in production builds.");
@@ -45,10 +52,13 @@ async function getMockVaultService() {
   return mod.mockVaultService;
 }
 
-/**
- * Detects whether the code is executing inside a Tauri runtime environment.
- * In desktop or mobile builds, Tauri injects `__TAURI_INTERNALS__` onto `window`.
- */
+// ----------------------------------------------------------------------------
+// 1. isTauri
+// - Detects whether the frontend is executing inside a Tauri desktop/mobile runtime.
+//
+// Return:
+//   - boolean: True when `window.__TAURI_INTERNALS__` is present.
+// ----------------------------------------------------------------------------
 export const isTauri = (): boolean => {
   return (
     typeof window !== "undefined" &&
@@ -56,6 +66,10 @@ export const isTauri = (): boolean => {
   );
 };
 
+// --------------------------------------------------------------------------
+// Section: Vault Lifecycle
+// - Initialization, unlock, lock, status checks, and inactivity heartbeat.
+// --------------------------------------------------------------------------
 export async function getVaultStatus(): Promise<VaultStatus> {
   if (!isTauri()) {
     return await (await getMockVaultService()).getVaultStatus();
@@ -84,6 +98,13 @@ export async function lockVault(): Promise<void> {
   await invoke<void>("lock_vault");
 }
 
+export async function deleteLocalVault(masterPassword: string): Promise<void> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).deleteLocalVault(masterPassword);
+  }
+  await invoke<void>("delete_local_vault", { masterPassword });
+}
+
 export async function resetActivity(): Promise<void> {
   if (!isTauri()) {
     return await (await getMockVaultService()).resetActivity();
@@ -91,6 +112,10 @@ export async function resetActivity(): Promise<void> {
   await invoke<void>("reset_activity");
 }
 
+// --------------------------------------------------------------------------
+// Section: Vault Entries, Trash & Search
+// - CRUD operations, soft-delete/restore/purge, favorites, and header search.
+// --------------------------------------------------------------------------
 export async function listEntryHeaders(): Promise<VaultEntryHeader[]> {
   if (!isTauri()) {
     return await (await getMockVaultService()).listEntryHeaders();
@@ -168,6 +193,10 @@ export async function searchEntryHeaders(query: string, category?: string): Prom
   return await invoke<VaultEntryHeader[]>("search_entry_headers", { query, category: category || null });
 }
 
+// --------------------------------------------------------------------------
+// Section: Custom Categories & Security Settings
+// - Custom label CRUD, auto-lock timeout, and master password rotation.
+// --------------------------------------------------------------------------
 export async function listCategories(): Promise<CustomCategory[]> {
   if (!isTauri()) {
     return await (await getMockVaultService()).listCategories();
@@ -220,6 +249,10 @@ export async function changeMasterPassword(
   await invoke<void>("change_master_password", { currentPassword, newPassword });
 }
 
+// --------------------------------------------------------------------------
+// Section: Backup Export & Third-Party Import
+// - Encrypted `.pvbackup` export/import and third-party vault migration.
+// --------------------------------------------------------------------------
 export async function exportVaultBackup(
   filePath: string,
   backupPassword?: string | null
@@ -301,6 +334,10 @@ export async function importThirdParty(
   });
 }
 
+// --------------------------------------------------------------------------
+// Section: TOTP Authenticator, QR Scan & Vault Health
+// - OTP URI parsing, live TOTP code generation, QR scanning, and security audits.
+// --------------------------------------------------------------------------
 export async function parseTotpUri(input: string): Promise<ParsedTotpUri> {
   if (!isTauri()) {
     return await (await getMockVaultService()).parseTotpUri(input);
@@ -359,6 +396,10 @@ export async function checkVaultBreaches(): Promise<BreachCheckReport> {
   return await invoke<BreachCheckReport>("check_vault_breaches");
 }
 
+// --------------------------------------------------------------------------
+// Section: Biometric Unlock & Android Autofill
+// - Platform biometric enrollment/unlock and Android Autofill/app discovery.
+// --------------------------------------------------------------------------
 export async function getBiometricStatus(): Promise<BiometricStatus> {
   if (!isTauri()) {
     return await (await getMockVaultService()).getBiometricStatus();
@@ -420,6 +461,11 @@ export async function listInstalledAndroidApps(): Promise<InstalledAndroidApp[]>
   return await invoke<InstalledAndroidApp[]>("list_installed_android_apps");
 }
 
+// --------------------------------------------------------------------------
+// Section: Zero-Knowledge Cloud Sync
+// - Provider configuration (Local, WebDAV, S3, OneDrive, Google Drive), sync
+//   execution, remote vault joining, and master-password re-authentication.
+// --------------------------------------------------------------------------
 export async function getSyncStatus(): Promise<SyncStatus> {
   if (!isTauri()) {
     return await (await getMockVaultService()).getSyncStatus();
@@ -443,6 +489,49 @@ export async function configureSyncWebDav(
     return await (await getMockVaultService()).configureSyncWebDav(url, username, password);
   }
   return await invoke<SyncStatus>("configure_sync_webdav", { url, username, password });
+}
+
+export async function configureSyncS3(params: {
+  endpoint: string;
+  region: string;
+  bucket: string;
+  prefix?: string | null;
+  accessKeyId: string;
+  secretAccessKey: string;
+  forcePathStyle: boolean;
+}): Promise<SyncStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).configureSyncS3(params);
+  }
+  return await invoke<SyncStatus>("configure_sync_s3", {
+    endpoint: params.endpoint,
+    region: params.region,
+    bucket: params.bucket,
+    prefix: params.prefix || null,
+    accessKeyId: params.accessKeyId,
+    secretAccessKey: params.secretAccessKey,
+    forcePathStyle: params.forcePathStyle,
+  });
+}
+
+export async function startOneDriveOAuth(customClientId?: string | null): Promise<SyncStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).startOneDriveOAuth(customClientId);
+  }
+  return await invoke<SyncStatus>("start_onedrive_oauth", {
+    customClientId: customClientId || null,
+  });
+}
+
+export async function startOneDriveOAuthForJoin(
+  customClientId?: string | null
+): Promise<RemoteVaultInspectResult> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).startOneDriveOAuthForJoin(customClientId);
+  }
+  return await invoke<RemoteVaultInspectResult>("start_onedrive_oauth_for_join", {
+    customClientId: customClientId || null,
+  });
 }
 
 export async function startGDriveOAuth(
@@ -534,6 +623,30 @@ export async function cancelPendingReplaceSync(): Promise<void> {
   await invoke<void>("cancel_pending_replace_sync");
 }
 
+export async function confirmUseLocalVaultForPendingSync(): Promise<SyncStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).confirmUseLocalVaultForPendingSync();
+  }
+  return await invoke<SyncStatus>("confirm_use_local_vault_for_pending_sync");
+}
+
+export async function resetAndCreateVaultForPendingSync(
+  newMasterPassword: string
+): Promise<SyncStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).resetAndCreateVaultForPendingSync(
+      newMasterPassword
+    );
+  }
+  return await invoke<SyncStatus>("reset_and_create_vault_for_pending_sync", {
+    newMasterPassword,
+  });
+}
+
+// --------------------------------------------------------------------------
+// Section: Recovery Key
+// - Emergency recovery key status, generation, revocation, and vault recovery.
+// --------------------------------------------------------------------------
 export async function getRecoveryKeyStatus(): Promise<RecoveryKeyStatus> {
   if (!isTauri()) {
     return await (await getMockVaultService()).getRecoveryKeyStatus();
@@ -568,6 +681,10 @@ export async function recoverVaultWithKey(
   await invoke<void>("recover_vault_with_key", { recoveryKey, newMasterPassword });
 }
 
+// --------------------------------------------------------------------------
+// Section: System Tray & Browser Extension Native Host
+// - Tray preferences/actions and Chromium Native Messaging host registration.
+// --------------------------------------------------------------------------
 export async function getMinimizeToTray(): Promise<boolean> {
   if (!isTauri()) {
     return await (await getMockVaultService()).getMinimizeToTray();
@@ -580,6 +697,23 @@ export async function setMinimizeToTray(enabled: boolean): Promise<void> {
     return await (await getMockVaultService()).setMinimizeToTray(enabled);
   }
   await invoke<void>("set_minimize_to_tray", { enabled });
+}
+
+export async function trayOpenMainWindow(view?: string | null): Promise<void> {
+  if (!isTauri()) return;
+  await invoke<void>("tray_open_main_window", { view: view || null });
+}
+
+export async function trayLockVault(): Promise<void> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).lockVault();
+  }
+  await invoke<void>("tray_lock_vault");
+}
+
+export async function trayQuitApp(): Promise<void> {
+  if (!isTauri()) return;
+  await invoke<void>("tray_quit_app");
 }
 
 export async function getBrowserExtensionStatus(): Promise<BrowserExtensionStatus> {
@@ -603,6 +737,70 @@ export async function unregisterBrowserHost(): Promise<BrowserExtensionStatus> {
   return await invoke<BrowserExtensionStatus>("unregister_browser_host");
 }
 
+// --------------------------------------------------------------------------
+// Section: Hardware Security Keys & Passkeys
+// - FIDO2/hardware key enrollment/unlock and per-entry passkey management.
+// --------------------------------------------------------------------------
+export async function getHardwareKeyStatus(): Promise<HardwareKeyStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).getHardwareKeyStatus();
+  }
+  return await invoke<HardwareKeyStatus>("get_hardware_key_status");
+}
+
+export async function listHardwareKeys(): Promise<HardwareKeySummary[]> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).listHardwareKeys();
+  }
+  return await invoke<HardwareKeySummary[]>("list_hardware_keys");
+}
+
+export async function registerHardwareKey(
+  masterPassword: string,
+  label: string
+): Promise<HardwareKeySummary> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).registerHardwareKey(masterPassword, label);
+  }
+  return await invoke<HardwareKeySummary>("register_hardware_key", { masterPassword, label });
+}
+
+export async function removeHardwareKey(slotId: string): Promise<boolean> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).removeHardwareKey(slotId);
+  }
+  return await invoke<boolean>("remove_hardware_key", { slotId });
+}
+
+export async function unlockVaultWithHardwareKey(): Promise<void> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).unlockVaultWithHardwareKey();
+  }
+  await invoke<void>("unlock_vault_with_hardware_key");
+}
+
+export async function listEntryPasskeys(entryId: string): Promise<PasskeySummary[]> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).listEntryPasskeys(entryId);
+  }
+  return await invoke<PasskeySummary[]>("list_entry_passkeys", { entryId });
+}
+
+export async function deleteEntryPasskey(
+  entryId: string,
+  credentialId: string
+): Promise<boolean> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).deleteEntryPasskey(entryId, credentialId);
+  }
+  return await invoke<boolean>("delete_entry_passkey", { entryId, credentialId });
+}
+
+// --------------------------------------------------------------------------
+// Section: Bulk Entry Actions, Attachments & Re-Authenticated Export
+// - Entry duplication, bulk move/delete/restore, encrypted attachments, and
+//   password-verified multi-format vault export.
+// --------------------------------------------------------------------------
 export async function duplicateEntry(id: string): Promise<VaultEntry> {
   if (!isTauri()) {
     return await (await getMockVaultService()).duplicateEntry(id);

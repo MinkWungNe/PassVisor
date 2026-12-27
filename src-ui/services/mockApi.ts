@@ -39,6 +39,10 @@ import {
 import { validateCategoryName } from "./categoryValidation";
 import { calculatePasswordStrength } from "./passwordGen";
 
+// --------------------------------------------------------------------------
+// Section: Storage Keys & Demo Seed Data
+// - LocalStorage/SessionStorage keys and realistic initial demo vault entries.
+// --------------------------------------------------------------------------
 const STORAGE_KEY = "passvisor_web_mock_entries_v1";
 const CATEGORIES_STORAGE_KEY = "passvisor_web_mock_categories_v1";
 const AUTOLOCK_STORAGE_KEY = "passvisor_web_mock_autolock_v1";
@@ -157,6 +161,10 @@ const INITIAL_DEMO_ENTRIES: VaultEntry[] = [
   },
 ];
 
+// --------------------------------------------------------------------------
+// Section: MockVaultService — State & Persistence
+// - In-memory vault state backed by browser localStorage and sessionStorage.
+// --------------------------------------------------------------------------
 class MockVaultService {
   private entries: MockEntryRecord[] = [];
   private categories: CustomCategory[] = [];
@@ -226,6 +234,10 @@ class MockVaultService {
     }
   }
 
+  // --------------------------------------------------------------------------
+  // Section: Vault Lifecycle & Security Settings
+  // - Status, init, unlock, lock, trash auto-purge, and password rotation.
+  // --------------------------------------------------------------------------
   async getVaultStatus(): Promise<VaultStatus> {
     return {
       is_initialized: this.isInitialized,
@@ -283,6 +295,10 @@ class MockVaultService {
     // No-op in browser mock
   }
 
+  // --------------------------------------------------------------------------
+  // Section: Entries, Trash & Search
+  // - Entry CRUD, password history tracking, soft-delete/restore, and search.
+  // --------------------------------------------------------------------------
   async listEntryHeaders(): Promise<VaultEntryHeader[]> {
     return this.entries
       .filter((e) => e.deleted_at == null)
@@ -500,6 +516,10 @@ class MockVaultService {
     }));
   }
 
+  // --------------------------------------------------------------------------
+  // Section: Custom Categories & Auto-Lock
+  // - Label creation, deletion, renaming, and auto-lock timeout persistence.
+  // --------------------------------------------------------------------------
   async listCategories(): Promise<CustomCategory[]> {
     return [...this.categories].sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -593,6 +613,10 @@ class MockVaultService {
     }
   }
 
+  // --------------------------------------------------------------------------
+  // Section: Backup Export & Third-Party Import
+  // - Mock `.pvbackup` download/parsing, conflict resolution, and CSV/JSON import.
+  // --------------------------------------------------------------------------
   async exportVaultBackup(_filePath: string, backupPassword?: string | null): Promise<number> {
     const payload = {
       format: "passvisor-backup",
@@ -734,6 +758,10 @@ class MockVaultService {
     return this.commitImportBatch([], parsed.entries, conflictMode);
   }
 
+  // --------------------------------------------------------------------------
+  // Section: TOTP Authenticator & Security Health Audit
+  // - WebCrypto HMAC TOTP generation, entry linking, health, and breach checks.
+  // --------------------------------------------------------------------------
   async parseTotpUri(input: string): Promise<ParsedTotpUri> {
     return parseMockTotpConfig(input);
   }
@@ -1033,6 +1061,10 @@ class MockVaultService {
     };
   }
 
+  // --------------------------------------------------------------------------
+  // Section: Biometric Unlock & Android Stubs
+  // - Simulated biometric enrollment/unlock and desktop-safe Android no-ops.
+  // --------------------------------------------------------------------------
   async getBiometricStatus(): Promise<BiometricStatus> {
     const enabled = localStorage.getItem(BIOMETRIC_STORAGE_KEY) === "true";
     return {
@@ -1088,6 +1120,10 @@ class MockVaultService {
     return { status: "UNAVAILABLE", content: null, error_message: null };
   }
 
+  // --------------------------------------------------------------------------
+  // Section: Cloud Sync Providers & Cycles
+  // - Simulated sync configuration, OAuth flows, join inspection, and syncNow.
+  // --------------------------------------------------------------------------
   private loadMockSync(): SyncStatus {
     const raw = localStorage.getItem(SYNC_STORAGE_KEY);
     if (raw) {
@@ -1154,6 +1190,56 @@ class MockVaultService {
     });
   }
 
+  async configureSyncS3(params: {
+    endpoint: string;
+    region: string;
+    bucket: string;
+    prefix?: string | null;
+    accessKeyId: string;
+    secretAccessKey: string;
+    forcePathStyle: boolean;
+  }): Promise<SyncStatus> {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    return this.saveMockSync({
+      configured: true,
+      provider_type: "s3_compatible",
+      provider_label: `${params.bucket} (${params.endpoint})`,
+      last_synced_at: null,
+      last_error: null,
+      is_syncing: false,
+      pending_changes: 0,
+    });
+  }
+
+  async startOneDriveOAuth(_customClientId?: string | null): Promise<SyncStatus> {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    return this.saveMockSync({
+      configured: true,
+      provider_type: "one_drive",
+      provider_label: "demo@outlook.com",
+      last_synced_at: null,
+      last_error: null,
+      is_syncing: false,
+      pending_changes: 0,
+    });
+  }
+
+  async startOneDriveOAuthForJoin(
+    _customClientId?: string | null
+  ): Promise<RemoteVaultInspectResult> {
+    return {
+      vault_id: "mock-remote-vault-001",
+      key_version: 1,
+      updated_at: Math.floor(Date.now() / 1000),
+      has_checkpoint: true,
+      delta_count: 2,
+    };
+  }
+
   async startGDriveOAuth(
     _customClientId?: string | null,
     _customClientSecret?: string | null
@@ -1210,6 +1296,10 @@ class MockVaultService {
     return;
   }
 
+  // --------------------------------------------------------------------------
+  // Section: Recovery Key, Tray, Browser Host, Hardware Keys & Passkeys
+  // - Simulated emergency recovery, tray setting, extension host, and FIDO keys.
+  // --------------------------------------------------------------------------
   async getRecoveryKeyStatus(): Promise<{ enabled: boolean; hint: string | null; created_at: number | null }> {
     const raw = localStorage.getItem("passvisor_mock_recovery");
     if (!raw) return { enabled: false, hint: null, created_at: null };
@@ -1286,6 +1376,86 @@ class MockVaultService {
     return await this.getBrowserExtensionStatus();
   }
 
+  private loadMockHwKeys(): Array<{ id: string; label: string; created_at: number }> {
+    try {
+      const raw = localStorage.getItem("passvisor_mock_hwkeys");
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private saveMockHwKeys(keys: Array<{ id: string; label: string; created_at: number }>) {
+    localStorage.setItem("passvisor_mock_hwkeys", JSON.stringify(keys));
+  }
+
+  async getHardwareKeyStatus() {
+    const keys = this.loadMockHwKeys();
+    return {
+      available: true,
+      enabled: keys.length > 0,
+      count: keys.length,
+      platform: "windows",
+      reason: null,
+    };
+  }
+
+  async listHardwareKeys() {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    return this.loadMockHwKeys();
+  }
+
+  async registerHardwareKey(masterPassword: string, label: string) {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    if (!masterPassword) {
+      throw { code: "INVALID_MASTER_PASSWORD", message: "Invalid Master Password" };
+    }
+    const keys = this.loadMockHwKeys();
+    const item = {
+      id: `hw-${Date.now()}`,
+      label: label.trim() || "Security Key",
+      created_at: Math.floor(Date.now() / 1000),
+    };
+    keys.push(item);
+    this.saveMockHwKeys(keys);
+    return item;
+  }
+
+  async removeHardwareKey(slotId: string) {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    const keys = this.loadMockHwKeys();
+    const next = keys.filter((k) => k.id !== slotId);
+    this.saveMockHwKeys(next);
+    return next.length !== keys.length;
+  }
+
+  async unlockVaultWithHardwareKey() {
+    if (this.loadMockHwKeys().length === 0) {
+      throw { code: "INVALID_INPUT", message: "No hardware security keys registered" };
+    }
+    this.isUnlocked = true;
+  }
+
+  async listEntryPasskeys(_entryId: string) {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    return [];
+  }
+
+  async deleteEntryPasskey(_entryId: string, _credentialId: string) {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    return false;
+  }
+
   async syncNow(): Promise<SyncCycleReport> {
     if (!this.isUnlocked) {
       throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
@@ -1331,12 +1501,34 @@ class MockVaultService {
     }
     const now = Math.floor(Date.now() / 1000);
     await this.initVault(masterPassword);
-    if (provider.type === "local_folder") {
-      await this.configureSyncLocalFolder(provider.folder_path);
-    } else if (provider.type === "web_dav") {
-      await this.configureSyncWebDav(provider.url, provider.username, provider.password);
-    } else {
-      await this.startGDriveOAuth();
+    switch (provider.type) {
+      case "local_folder":
+        await this.configureSyncLocalFolder(provider.folder_path);
+        break;
+
+      case "web_dav":
+        await this.configureSyncWebDav(provider.url, provider.username, provider.password);
+        break;
+
+      case "s3_compatible":
+        await this.configureSyncS3({
+          endpoint: provider.endpoint,
+          region: provider.region,
+          bucket: provider.bucket,
+          prefix: provider.prefix,
+          accessKeyId: provider.access_key_id,
+          secretAccessKey: provider.secret_access_key,
+          forcePathStyle: provider.force_path_style,
+        });
+        break;
+
+      case "one_drive_pending":
+        await this.startOneDriveOAuth();
+        break;
+
+      case "g_drive_pending":
+        await this.startGDriveOAuth();
+        break;
     }
     return {
       vault_id: "mock-remote-vault-001",
@@ -1350,6 +1542,52 @@ class MockVaultService {
     return await this.syncNow();
   }
 
+  async deleteLocalVault(masterPassword: string): Promise<void> {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    if (!masterPassword || (this.masterPassword && masterPassword !== this.masterPassword)) {
+      throw { code: "INVALID_MASTER_PASSWORD", message: "Invalid master password" };
+    }
+    this.isInitialized = false;
+    this.isUnlocked = false;
+    this.masterPassword = null;
+    this.entries = [];
+    this.categories = [];
+    this.saveMockSync({
+      configured: false,
+      provider_type: "none",
+      provider_label: null,
+      last_synced_at: null,
+      last_error: null,
+      is_syncing: false,
+      pending_changes: 0,
+    });
+    this.saveMockHwKeys([]);
+    this.persist();
+  }
+
+  async confirmUseLocalVaultForPendingSync(): Promise<SyncStatus> {
+    return this.loadMockSync();
+  }
+
+  async resetAndCreateVaultForPendingSync(newMasterPassword: string): Promise<SyncStatus> {
+    if (!newMasterPassword || newMasterPassword.length < 8) {
+      throw { code: "INVALID_INPUT", message: "Master password must be at least 8 characters long" };
+    }
+    this.entries = [];
+    this.categories = [];
+    this.masterPassword = newMasterPassword;
+    this.isInitialized = true;
+    this.isUnlocked = true;
+    this.persist();
+    return this.loadMockSync();
+  }
+
+  // --------------------------------------------------------------------------
+  // Section: Bulk Operations, Attachments & Re-Authenticated Export
+  // - Duplication, bulk actions, in-memory attachment blobs, and verified export.
+  // --------------------------------------------------------------------------
   private mockAttachments: AttachmentMeta[] = [];
   private mockAttachmentBlobs = new Map<string, Blob>();
 
@@ -1492,6 +1730,10 @@ class MockVaultService {
   }
 }
 
+// --------------------------------------------------------------------------
+// Section: Internal Mock Parsers & Service Export
+// - Base32 decoding, otpauth URI parsing, third-party CSV/JSON parsing, and singleton.
+// --------------------------------------------------------------------------
 function decodeBase32Mock(raw: string): Uint8Array {
   const cleaned = raw.replace(/[\s-]/g, "").replace(/=+$/, "").toUpperCase();
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";

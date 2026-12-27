@@ -8,8 +8,8 @@
 import React, { useEffect, useState } from "react";
 import {
   Check,
-  ChevronDown,
-  ChevronRight,
+  ChevronDown, ChevronRight,
+  Database,
   FolderSync,
   Globe,
   KeyRound,
@@ -19,6 +19,7 @@ import {
   inspectRemoteSyncVault,
   joinRemoteSyncVault,
   startGDriveOAuthForJoin,
+  startOneDriveOAuthForJoin,
 } from "../../services/tauriApi";
 import { pickSyncFolder } from "../../services/fileTransfer";
 import { getErrorCode, getErrorMessage } from "../../utils/error";
@@ -26,11 +27,13 @@ import { useFormError } from "../../hooks/useFormError";
 import { useI18n } from "../../i18n";
 import { Modal } from "../common/Modal";
 import { GoogleDriveIcon } from "../common/GoogleDriveIcon";
+import { OneDriveIcon } from "../common/OneDriveIcon";
+import { SpotlightBorder } from "../common/SpotlightBorder";
 import { Input } from "../common/Input";
 import { Button } from "../common/Button";
 import { FormErrorSlot } from "../common/FormErrorSlot";
 
-type ProviderChoice = "g_drive" | "local_folder" | "web_dav";
+type ProviderChoice = "g_drive" | "local_folder" | "web_dav" | "s3_compatible" | "one_drive";
 
 export interface JoinSyncModalProps {
   isOpen: boolean;
@@ -38,6 +41,18 @@ export interface JoinSyncModalProps {
   onJoinSuccess: () => Promise<void> | void;
 }
 
+// ----------------------------------------------------------------------------
+// 1. JoinSyncModal
+// - Two-step wizard modal to inspect a remote BYOS vault and join it atomically.
+//
+// Args:
+//   - isOpen: Controls modal visibility and resets wizard state on close.
+//   - onClose: Callback closing the modal dialog.
+//   - onJoinSuccess: Async callback invoked after remote vault join succeeds.
+//
+// Return:
+//   - JSX.Element: Rendered two-step remote sync join modal.
+// ----------------------------------------------------------------------------
 export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
   isOpen,
   onClose,
@@ -56,6 +71,15 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
   const [webdavUser, setWebdavUser] = useState("");
   const [webdavPass, setWebdavPass] = useState("");
 
+  // S3 state
+  const [s3Endpoint, setS3Endpoint] = useState("");
+  const [s3Region, setS3Region] = useState("auto");
+  const [s3Bucket, setS3Bucket] = useState("");
+  const [s3Prefix, setS3Prefix] = useState("");
+  const [s3AccessKey, setS3AccessKey] = useState("");
+  const [s3SecretKey, setS3SecretKey] = useState("");
+  const [s3PathStyle, setS3PathStyle] = useState(true);
+
   // Step 2 state
   const [inspectResult, setInspectResult] = useState<RemoteVaultInspectResult | null>(null);
   const [masterPassword, setMasterPassword] = useState("");
@@ -72,6 +96,13 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
       setWebdavUrl("");
       setWebdavUser("");
       setWebdavPass("");
+      setS3Endpoint("");
+      setS3Region("auto");
+      setS3Bucket("");
+      setS3Prefix("");
+      setS3AccessKey("");
+      setS3SecretKey("");
+      setS3PathStyle(true);
       setInspectResult(null);
       setMasterPassword("");
       setIsBusy(false);
@@ -79,16 +110,34 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
     }
   }, [isOpen, clearError]);
 
+  // --------------------------------------------------------------------------
+  // Handler: mapSyncError
+  // - Maps backend sync error codes to localized user-facing messages.
+  // --------------------------------------------------------------------------
   const mapSyncError = (err: unknown): string => {
-    const code = getErrorCode(err);
-    if (code === "SYNC_REMOTE_NOT_FOUND") return t("sync.errRemoteNotFound");
-    if (code === "INVALID_MASTER_PASSWORD") return t("sync.errWrongPassword");
-    if (code === "SYNC_VAULT_MISMATCH") return t("sync.errVaultMismatch");
-    if (code === "SYNC_AUTH_EXPIRED") return t("sync.errAuthExpired");
-    if (code === "SYNC_AUTH_CANCELLED") return t("sync.errAuthExpired");
-    return getErrorMessage(err, t("sync.errGeneric"));
+    switch (getErrorCode(err)) {
+      case "SYNC_REMOTE_NOT_FOUND":
+        return t("sync.errRemoteNotFound");
+
+      case "INVALID_MASTER_PASSWORD":
+        return t("sync.errWrongPassword");
+
+      case "SYNC_VAULT_MISMATCH":
+        return t("sync.errVaultMismatch");
+
+      case "SYNC_AUTH_EXPIRED":
+      case "SYNC_AUTH_CANCELLED":
+        return t("sync.errAuthExpired");
+
+      default:
+        return getErrorMessage(err, t("sync.errGeneric"));
+    }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleBrowseFolder
+  // - Opens native folder picker for local folder sync configuration.
+  // --------------------------------------------------------------------------
   const handleBrowseFolder = async () => {
     clearError();
     try {
@@ -101,21 +150,47 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: buildRemoteProviderInput
+  // - Builds the typed RemoteProviderInput payload for the selected provider.
+  // --------------------------------------------------------------------------
   const buildRemoteProviderInput = (): RemoteProviderInput => {
-    if (provider === "local_folder") {
-      return { type: "local_folder", folder_path: folderPath.trim() };
+    switch (provider) {
+      case "local_folder":
+        return { type: "local_folder", folder_path: folderPath.trim() };
+
+      case "web_dav":
+        return {
+          type: "web_dav",
+          url: webdavUrl.trim(),
+          username: webdavUser.trim(),
+          password: webdavPass,
+        };
+
+      case "s3_compatible":
+        return {
+          type: "s3_compatible",
+          endpoint: s3Endpoint.trim(),
+          region: s3Region.trim() || "auto",
+          bucket: s3Bucket.trim(),
+          prefix: s3Prefix.trim() || null,
+          access_key_id: s3AccessKey.trim(),
+          secret_access_key: s3SecretKey,
+          force_path_style: s3PathStyle,
+        };
+
+      case "one_drive":
+        return { type: "one_drive_pending" };
+
+      case "g_drive":
+        return { type: "g_drive_pending" };
     }
-    if (provider === "web_dav") {
-      return {
-        type: "web_dav",
-        url: webdavUrl.trim(),
-        username: webdavUser.trim(),
-        password: webdavPass,
-      };
-    }
-    return { type: "g_drive_pending" };
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleInspect
+  // - Verifies remote vault existence via OAuth or direct provider inspection.
+  // --------------------------------------------------------------------------
   const handleInspect = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     clearError();
@@ -124,6 +199,8 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
       let result: RemoteVaultInspectResult;
       if (provider === "g_drive") {
         result = await startGDriveOAuthForJoin(null, null);
+      } else if (provider === "one_drive") {
+        result = await startOneDriveOAuthForJoin(null);
       } else {
         result = await inspectRemoteSyncVault(buildRemoteProviderInput());
       }
@@ -136,6 +213,10 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Handler: handleJoin
+  // - Submits Master Password to join and unlock the inspected remote vault.
+  // --------------------------------------------------------------------------
   const handleJoin = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (!masterPassword) return;
@@ -148,6 +229,7 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
     try {
       await joinRemoteSyncVault(buildRemoteProviderInput(), pwd);
       setWebdavPass("");
+      setS3SecretKey("");
       await onJoinSuccess();
       onClose();
     } catch (err: unknown) {
@@ -162,6 +244,11 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
       ? folderPath.trim().length > 0
       : provider === "web_dav"
       ? webdavUrl.trim().length > 0 && webdavUser.trim().length > 0 && webdavPass.length > 0
+      : provider === "s3_compatible"
+      ? s3Endpoint.trim().length > 0 &&
+        s3Bucket.trim().length > 0 &&
+        s3AccessKey.trim().length > 0 &&
+        s3SecretKey.length > 0
       : true;
 
   return (
@@ -197,47 +284,84 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
               {t("sync.joinStep1Desc")}
             </p>
 
-            {/* Primary Option: Google Drive */}
-            <button
-              type="button"
-              onClick={() => {
-                setProvider("g_drive");
-                clearError();
-              }}
-              className={`w-full rounded-2xl border p-3.5 text-left transition-colors cursor-pointer ${
-                provider === "g_drive"
-                  ? "border-zinc-900 dark:border-zinc-100 bg-zinc-50 dark:bg-zinc-950/70"
-                  : "border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 hover:border-zinc-300 dark:hover:border-zinc-700"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-white dark:bg-zinc-800/90 border border-zinc-200/80 dark:border-zinc-700/60 flex items-center justify-center shrink-0">
-                    <GoogleDriveIcon size={18} />
+            {/* Primary Consumer Providers: Google Drive & OneDrive */}
+            <div className="flex flex-col gap-2 p-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setProvider("g_drive");
+                  clearError();
+                }}
+                className={`spotlight-card relative w-full rounded-2xl border p-3.5 text-left transition-colors cursor-pointer ${
+                  provider === "g_drive"
+                    ? "border-zinc-900 dark:border-zinc-100 bg-zinc-50 dark:bg-zinc-950/70"
+                    : "border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 hover:border-zinc-300 dark:hover:border-zinc-700"
+                }`}
+              >
+                <SpotlightBorder radius={16} glowSize={160} />
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-white dark:bg-zinc-800/90 border border-zinc-200/80 dark:border-zinc-700/60 flex items-center justify-center shrink-0">
+                      <GoogleDriveIcon size={18} />
+                    </div>
+                    <span className="text-sm font-semibold text-zinc-950 dark:text-white">
+                      {t("sync.providerGdrive")}
+                    </span>
                   </div>
-                  <span className="text-sm font-semibold text-zinc-950 dark:text-white">
-                    {t("sync.providerGdrive")}
+                  <span
+                    className={`w-5 h-5 rounded-full flex items-center justify-center border transition-colors shrink-0 ${
+                      provider === "g_drive"
+                        ? "bg-zinc-900 border-zinc-900 text-white dark:bg-zinc-100 dark:border-zinc-100 dark:text-zinc-950"
+                        : "border-zinc-300 dark:border-zinc-700 text-transparent"
+                    }`}
+                  >
+                    <Check size={12} strokeWidth={2.5} />
                   </span>
                 </div>
-                <span
-                  className={`w-5 h-5 rounded-full flex items-center justify-center border transition-colors shrink-0 ${
-                    provider === "g_drive"
-                      ? "bg-zinc-900 border-zinc-900 text-white dark:bg-zinc-100 dark:border-zinc-100 dark:text-zinc-950"
-                      : "border-zinc-300 dark:border-zinc-700 text-transparent"
-                  }`}
-                >
-                  <Check size={12} strokeWidth={2.5} />
-                </span>
-              </div>
-            </button>
+              </button>
 
-            {/* Collapsible Advanced Options */}
-            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setProvider("one_drive");
+                  clearError();
+                }}
+                className={`spotlight-card relative w-full rounded-2xl border p-3.5 text-left transition-colors cursor-pointer ${
+                  provider === "one_drive"
+                    ? "border-zinc-900 dark:border-zinc-100 bg-zinc-50 dark:bg-zinc-950/70"
+                    : "border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 hover:border-zinc-300 dark:hover:border-zinc-700"
+                }`}
+              >
+                <SpotlightBorder radius={16} glowSize={160} />
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-white dark:bg-zinc-800/90 border border-zinc-200/80 dark:border-zinc-700/60 flex items-center justify-center shrink-0">
+                      <OneDriveIcon size={18} />
+                    </div>
+                    <span className="text-sm font-semibold text-zinc-950 dark:text-white">
+                      OneDrive
+                    </span>
+                  </div>
+                  <span
+                    className={`w-5 h-5 rounded-full flex items-center justify-center border transition-colors shrink-0 ${
+                      provider === "one_drive"
+                        ? "bg-zinc-900 border-zinc-900 text-white dark:bg-zinc-100 dark:border-zinc-100 dark:text-zinc-950"
+                        : "border-zinc-300 dark:border-zinc-700 text-transparent"
+                    }`}
+                  >
+                    <Check size={12} strokeWidth={2.5} />
+                  </span>
+                </div>
+              </button>
+            </div>
+
+            {/* Collapsible Advanced Options (Self-hosted / Technical) — flat, zero nested cards */}
+            <div className="flex flex-col gap-3 border-t border-zinc-200/80 dark:border-zinc-800/80 pt-3">
               <button
                 type="button"
                 aria-expanded={showAdvanced}
                 onClick={() => setShowAdvanced((v) => !v)}
-                className="flex items-center justify-between w-full px-1 py-1 text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors cursor-pointer"
+                className="flex items-center justify-between w-full px-0.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors cursor-pointer"
               >
                 <span>{t("sync.advancedOptions")}</span>
                 <ChevronDown
@@ -247,12 +371,13 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
               </button>
 
               {showAdvanced && (
-                <div className="flex flex-col gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-950/60 p-3">
-                  <div className="p-1 rounded-xl bg-zinc-200/80 dark:bg-zinc-900 border border-zinc-300/70 dark:border-zinc-800 grid grid-cols-2 gap-1">
+                <div className="flex flex-col gap-3">
+                  <div className="grid grid-cols-3 gap-2 p-0.5">
                     {(
                       [
                         { id: "local_folder" as ProviderChoice, label: t("sync.providerLocal"), icon: FolderSync },
                         { id: "web_dav" as ProviderChoice, label: "WebDAV", icon: Globe },
+                        { id: "s3_compatible" as ProviderChoice, label: "S3 / R2", icon: Database },
                       ]
                     ).map((opt) => {
                       const Icon = opt.icon;
@@ -265,13 +390,14 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
                             setProvider(opt.id);
                             clearError();
                           }}
-                          className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          className={`spotlight-card relative flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                             active
-                              ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
-                              : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200"
+                              ? "bg-zinc-100 dark:bg-zinc-800 border-zinc-900 dark:border-zinc-100 text-zinc-950 dark:text-white"
+                              : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:border-zinc-300 dark:hover:border-zinc-700"
                           }`}
                         >
-                          <Icon size={14} className="shrink-0" />
+                          <SpotlightBorder radius={12} glowSize={110} />
+                          <Icon size={13} className="shrink-0" />
                           <span className="truncate">{opt.label}</span>
                         </button>
                       );
@@ -345,6 +471,81 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
                     </div>
                   )}
 
+                  {provider === "s3_compatible" && (
+                    <div className="flex flex-col gap-2.5">
+                      <Input
+                        label={t("sync.s3EndpointLabel")}
+                        value={s3Endpoint}
+                        onChange={(e) => {
+                          setS3Endpoint(e.target.value);
+                          if (error) clearError();
+                        }}
+                        placeholder={t("sync.s3EndpointPlaceholder")}
+                        disabled={isBusy}
+                      />
+                      <div className="grid grid-cols-2 gap-2">
+                        <Input
+                          label={t("sync.s3BucketLabel")}
+                          value={s3Bucket}
+                          onChange={(e) => {
+                            setS3Bucket(e.target.value);
+                            if (error) clearError();
+                          }}
+                          placeholder={t("sync.s3BucketPlaceholder")}
+                          disabled={isBusy}
+                        />
+                        <Input
+                          label={t("sync.s3RegionLabel")}
+                          value={s3Region}
+                          onChange={(e) => {
+                            setS3Region(e.target.value);
+                            if (error) clearError();
+                          }}
+                          placeholder={t("sync.s3RegionPlaceholder")}
+                          disabled={isBusy}
+                        />
+                      </div>
+                      <Input
+                        label={t("sync.s3PrefixLabel")}
+                        value={s3Prefix}
+                        onChange={(e) => setS3Prefix(e.target.value)}
+                        placeholder={t("sync.s3PrefixPlaceholder")}
+                        disabled={isBusy}
+                      />
+                      <Input
+                        label={t("sync.s3AccessKeyLabel")}
+                        value={s3AccessKey}
+                        onChange={(e) => {
+                          setS3AccessKey(e.target.value);
+                          if (error) clearError();
+                        }}
+                        placeholder={t("sync.s3AccessKeyPlaceholder")}
+                        disabled={isBusy}
+                      />
+                      <Input
+                        label={t("sync.s3SecretKeyLabel")}
+                        isPassword
+                        value={s3SecretKey}
+                        onChange={(e) => {
+                          setS3SecretKey(e.target.value);
+                          if (error) clearError();
+                        }}
+                        placeholder={t("sync.s3SecretKeyPlaceholder")}
+                        disabled={isBusy}
+                      />
+                      <label className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={s3PathStyle}
+                          onChange={(e) => setS3PathStyle(e.target.checked)}
+                          disabled={isBusy}
+                          className="rounded border-zinc-300 dark:border-zinc-700"
+                        />
+                        <span>{t("sync.s3PathStyleLabel")}</span>
+                      </label>
+                    </div>
+                  )}
+
                 </div>
               )}
             </div>
@@ -363,7 +564,11 @@ export const JoinSyncModal: React.FC<JoinSyncModalProps> = ({
                 disabled={!canInspect}
                 shake={isShaking}
               >
-                {provider === "g_drive" ? t("sync.gdriveSignInBtn") : t("sync.joinInspectBtn")}
+                {provider === "g_drive"
+                  ? t("sync.gdriveSignInBtn")
+                  : provider === "one_drive"
+                  ? t("sync.onedriveSignInBtn")
+                  : t("sync.joinInspectBtn")}
               </Button>
             </div>
           </form>

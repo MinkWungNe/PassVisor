@@ -81,6 +81,7 @@ export interface MobileShellProps {
   onPromoteTotpToCard: (entry: VaultEntry) => void;
   onNotify: (message: string, type?: "info" | "error") => void;
   onVaultChanged: () => Promise<void> | void;
+  onVaultDeleted?: () => Promise<void> | void;
   isTrashView: boolean;
   isSelectedEntryTrashed: boolean;
   selectedTrashedDeletedAt: number | null;
@@ -103,6 +104,16 @@ export interface MobileShellProps {
   sharedOverlays: React.ReactNode;
 }
 
+// ----------------------------------------------------------------------------
+// 1. MobileShell
+// - Mobile single-column layout managing AppBar, sub-pages, FAB, and BottomNav.
+//
+// Args:
+//   - props: Mobile tab state, vault data, CRUD callbacks, and shared overlays.
+//
+// Return:
+//   - JSX.Element: Rendered mobile navigation shell and active sub-view.
+// ----------------------------------------------------------------------------
 export const MobileShell: React.FC<MobileShellProps> = ({
   theme,
   onThemeChange,
@@ -160,6 +171,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   onPromoteTotpToCard,
   onNotify,
   onVaultChanged,
+  onVaultDeleted,
   isTrashView,
   isSelectedEntryTrashed,
   selectedTrashedDeletedAt,
@@ -193,6 +205,10 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   const showMobileTemplatePicker =
     isFormOpen && !editingEntry && !isPromotingFromTotp && pickedTemplate === null;
 
+  // --------------------------------------------------------------------------
+  // Handler: settingsSectionTitle
+  // - Resolves localized AppBar title for the active mobile settings sub-page.
+  // --------------------------------------------------------------------------
   const settingsSectionTitle = (sec: MobileSettingsSection): string => {
     switch (sec) {
       case "appearance":
@@ -444,6 +460,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               onCopy={onCopy}
               onNotify={onNotify}
               onVaultChanged={onVaultChanged}
+              onVaultDeleted={onVaultDeleted}
               onOpenSecurityAudit={onOpenSecurityAudit}
               syncStatus={syncStatus}
               isSyncing={isSyncing}

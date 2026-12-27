@@ -33,8 +33,9 @@ import {
   CopyPlus,
   Paperclip,
   Download,
+  KeyRound,
 } from "lucide-react";
-import { AttachmentMeta, getEntryCategories, getEntryTemplate, isBuiltinTemplate, VaultEntry, CustomField } from "../../types";
+import { AttachmentMeta, getEntryCategories, getEntryTemplate, isBuiltinTemplate, PasskeySummary, VaultEntry, CustomField } from "../../types";
 import { getCategoryIcon } from "../common/categoryIcon";
 import { LabelIcon } from "../common/LabelIcon";
 import { getLabelStyle, LABEL_COLOR_TOKENS, useLabelStylesVersion } from "../../services/labelStyles";
@@ -42,9 +43,11 @@ import { calculatePasswordStrength } from "../../services/passwordGen";
 import {
   addEntryAttachment,
   deleteEntryAttachment,
+  deleteEntryPasskey,
   exportEntryAttachment,
   isTauri,
   listEntryAttachments,
+  listEntryPasskeys,
 } from "../../services/tauriApi";
 import { useI18n } from "../../i18n";
 import { useRubberBand } from "../../hooks/useRubberBand";
@@ -94,10 +97,19 @@ export function parseSafeHttpUrl(rawUrl: string): string | null {
 // Helper: Field Semantic Icon Mapper
 // ----------------------------------------------------------------------------
 function getFieldIcon(field: CustomField, size = 14) {
-  if (field.field_type === "url") return <Globe size={size} />;
-  if (field.field_type === "concealed") return <Lock size={size} />;
-  if (field.field_type === "totp") return <ShieldCheck size={size} />;
-  if (field.field_type === "date") return <Calendar size={size} />;
+  switch (field.field_type) {
+    case "url":
+      return <Globe size={size} />;
+
+    case "concealed":
+      return <Lock size={size} />;
+
+    case "totp":
+      return <ShieldCheck size={size} />;
+
+    case "date":
+      return <Calendar size={size} />;
+  }
 
   const lbl = field.label.toLowerCase();
   if (lbl.includes("user") || lbl.includes("email") || lbl.includes("login") || lbl.includes("account")) {
@@ -150,6 +162,8 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
   const [revealedHistory, setRevealedHistory] = useState<Record<number, boolean>>({});
   const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
   const [isAttBusy, setIsAttBusy] = useState(false);
+  const [passkeys, setPasskeys] = useState<PasskeySummary[]>([]);
+  const [isPasskeyBusy, setIsPasskeyBusy] = useState(false);
   const copiedNotes = copiedFieldId === "entry_notes";
   const {
     scrollRef,
@@ -181,6 +195,13 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
       })
       .catch(() => {
         if (active) setAttachments([]);
+      });
+    listEntryPasskeys(entry.id)
+      .then((list) => {
+        if (active) setPasskeys(list);
+      })
+      .catch(() => {
+        if (active) setPasskeys([]);
       });
     return () => {
       active = false;
@@ -728,6 +749,61 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                   </button>
                 );
               })}
+            </div>
+          </div>
+        )}
+
+        {/* 3b2. Encrypted Passkeys (WebAuthn / FIDO2) */}
+        {!isTrashed && passkeys.length > 0 && (
+          <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800/90 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] flex flex-col gap-2.5">
+            <div className="flex items-center gap-2 text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
+              <KeyRound size={12} />
+              <span>{t("passkey.sectionTitle")}</span>
+              <span className="font-mono text-[10px] text-zinc-400">({passkeys.length})</span>
+            </div>
+            <div className="flex flex-col divide-y divide-zinc-200/70 dark:divide-zinc-800/70">
+              {passkeys.map((pk) => (
+                <div
+                  key={pk.credential_id}
+                  className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 flex flex-col gap-0.5">
+                    <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                      {pk.rp_id}
+                      {pk.user_name ? ` — ${pk.user_name}` : ""}
+                    </div>
+                    <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {pk.last_used_at
+                        ? t("passkey.lastUsed", {
+                            date: new Date(pk.last_used_at * 1000).toLocaleDateString(),
+                          })
+                        : t("passkey.created", {
+                            date: new Date(pk.created_at * 1000).toLocaleDateString(),
+                          })}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isPasskeyBusy}
+                    onClick={async () => {
+                      if (!entry) return;
+                      setIsPasskeyBusy(true);
+                      try {
+                        await deleteEntryPasskey(entry.id, pk.credential_id);
+                        setPasskeys((prev) =>
+                          prev.filter((item) => item.credential_id !== pk.credential_id)
+                        );
+                        onToast?.(t("passkey.deletedToast"), "success");
+                      } finally {
+                        setIsPasskeyBusy(false);
+                      }
+                    }}
+                    className="px-2 py-1 rounded-lg text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {t("passkey.deleteBtn")}
+                  </button>
+                </div>
+              ))}
             </div>
           </div>
         )}

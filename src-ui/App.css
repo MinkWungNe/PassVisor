@@ -68,6 +68,12 @@ html.dark #root {
   color: #fafafa;
 }
 
+html.tray-menu-root,
+html.tray-menu-root body,
+html.tray-menu-root #root {
+  background-color: transparent !important;
+}
+
 /* Numeric alignment */
 .tabular-nums {
   font-variant-numeric: tabular-nums;

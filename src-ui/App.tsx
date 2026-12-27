@@ -20,8 +20,15 @@ import { useI18n } from "./i18n";
 
 import { SetupScreen } from "./components/auth/SetupScreen";
 import { LockScreen } from "./components/auth/LockScreen";
+import { JoinSyncModal } from "./components/auth/JoinSyncModal";
+import { RecoveryUnlockModal } from "./components/auth/RecoveryUnlockModal";
 import { CreateCategoryModal } from "./components/dashboard/CreateCategoryModal";
 import { RenameCategoryModal } from "./components/dashboard/RenameCategoryModal";
+import { AddEditTotpModal } from "./components/dashboard/AddEditTotpModal";
+import { SyncSettingsModal } from "./components/dashboard/SyncSettingsModal";
+import { BackupImportModal } from "./components/dashboard/BackupImportModal";
+import { ChangePasswordModal } from "./components/dashboard/ChangePasswordModal";
+import { DeleteLocalVaultModal } from "./components/dashboard/DeleteLocalVaultModal";
 import { PasswordGeneratorModal } from "./components/generator/PasswordGeneratorModal";
 import { TitleBar } from "./components/common/TitleBar";
 import { KeyboardShortcutsModal } from "./components/common/KeyboardShortcutsModal";
@@ -31,34 +38,38 @@ import { Button } from "./components/common/Button";
 import { FormErrorSlot } from "./components/common/FormErrorSlot";
 import { Input } from "./components/common/Input";
 import { getErrorCode, getErrorMessage } from "./utils/error";
-import { getRecoveryKeyStatus } from "./services/tauriApi";
+import {
+  getHardwareKeyStatus,
+  getRecoveryKeyStatus,
+  isTauri,
+  unlockVaultWithHardwareKey,
+} from "./services/tauriApi";
 import { DesktopShell } from "./components/layout/DesktopShell";
 import { MobileShell } from "./components/layout/MobileShell";
 import { MobileTab } from "./components/mobile/BottomNav";
 import { MobileSettingsSection } from "./components/dashboard/SettingsView";
 import {
+  DEV_SCREEN_IDS,
   DevScreenSwitcher,
   DevScreenTarget,
 } from "./components/dev/DevScreenSwitcher";
 
-const DEV_SCREENS: readonly DevScreenTarget[] = [
-  "setup",
-  "lock",
-  "vault",
-  "settings",
-  "generator",
-  "new-item",
-  "new-category",
-];
-
 function getInitialDevScreen(): DevScreenTarget | null {
   if (!import.meta.env.DEV || typeof window === "undefined") return null;
   const param = new URLSearchParams(window.location.search).get("screen");
-  return param && (DEV_SCREENS as readonly string[]).includes(param)
+  return param && (DEV_SCREEN_IDS as readonly string[]).includes(param)
     ? (param as DevScreenTarget)
     : null;
 }
 
+// ----------------------------------------------------------------------------
+// 1. App
+// - Root application component coordinating vault lifecycle screens (Setup,
+//   Lock, DesktopShell, MobileShell), sync state, shortcuts, and shared modals.
+//
+// Return:
+//   - JSX.Element: Rendered PassVisor application shell or auth screen.
+// ----------------------------------------------------------------------------
 export function App() {
   const { t } = useI18n();
   const { theme, setTheme } = useTheme();
@@ -82,9 +93,9 @@ export function App() {
   } = useVault();
   const effectiveStatus =
     import.meta.env.DEV && devScreen !== null
-      ? devScreen === "setup"
+      ? devScreen === "setup" || devScreen === "join-sync"
         ? { is_initialized: false, is_unlocked: false }
-        : devScreen === "lock"
+        : devScreen === "lock" || devScreen === "recovery"
         ? { is_initialized: true, is_unlocked: false }
         : { is_initialized: true, is_unlocked: true }
       : status;
@@ -132,7 +143,10 @@ export function App() {
     renameCustomCategory,
   } = useEntries(isUnlocked);
 
-  // View & Modal Dialog States
+  // --------------------------------------------------------------------------
+  // Section: View & Modal Dialog State
+  // - Tracks active sub-views, entry/TOTP forms, confirmations, and toasts.
+  // --------------------------------------------------------------------------
   const [isAuthenticatorOpen, setIsAuthenticatorOpen] = useState(false);
   const [isSecurityAuditOpen, setIsSecurityAuditOpen] = useState(false);
   const [isGeneratorViewOpen, setIsGeneratorViewOpen] = useState(false);
@@ -170,6 +184,7 @@ export function App() {
   const [deleteCategoryCandidate, setDeleteCategoryCandidate] =
     useState<CustomCategory | null>(null);
   const [recoveryKeyAvailable, setRecoveryKeyAvailable] = useState(false);
+  const [hardwareKeyAvailable, setHardwareKeyAvailable] = useState(false);
   const [reauthPassword, setReauthPassword] = useState("");
   const {
     error: reauthError,
@@ -195,6 +210,11 @@ export function App() {
     }, 3500);
   }, []);
 
+  // --------------------------------------------------------------------------
+  // Section: Lock-Screen Auth Checks & Tray IPC Listeners
+  // - Queries recovery/hardware key availability while locked and subscribes
+  //   to system tray lock/navigation events on desktop.
+  // --------------------------------------------------------------------------
   useEffect(() => {
     if (!effectiveStatus?.is_initialized || effectiveStatus?.is_unlocked) {
       return;
@@ -207,10 +227,45 @@ export function App() {
       .catch(() => {
         if (active) setRecoveryKeyAvailable(false);
       });
+    getHardwareKeyStatus()
+      .then((st) => {
+        if (active) setHardwareKeyAvailable(Boolean(st.available && st.enabled));
+      })
+      .catch(() => {
+        if (active) setHardwareKeyAvailable(false);
+      });
     return () => {
       active = false;
     };
   }, [effectiveStatus?.is_initialized, effectiveStatus?.is_unlocked]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let unlistenLocked: (() => void) | null = null;
+    let unlistenNavigate: (() => void) | null = null;
+    let active = true;
+
+    import("@tauri-apps/api/event")
+      .then(async ({ listen }) => {
+        if (!active) return;
+        unlistenLocked = await listen("vault-locked-from-tray", () => {
+          void refreshStatus();
+        });
+        unlistenNavigate = await listen<string>("tray-navigate", (event) => {
+          if (event.payload === "generator") {
+            setTargetFieldForGen(null);
+            setIsGeneratorOpen(true);
+          }
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      if (unlistenLocked) unlistenLocked();
+      if (unlistenNavigate) unlistenNavigate();
+    };
+  }, [refreshStatus]);
 
   useEffect(() => {
     return () => {
@@ -220,6 +275,10 @@ export function App() {
     };
   }, []);
 
+  // --------------------------------------------------------------------------
+  // Section: Cloud Sync & Synced Mutation Handlers
+  // - Connects useSync callbacks and triggers debounced sync after vault writes.
+  // --------------------------------------------------------------------------
   const selectedIdRef = useRef<string | null>(selectedId);
   selectedIdRef.current = selectedId;
 
@@ -305,7 +364,10 @@ export function App() {
     }
   };
 
-  // Global Keyboard Shortcuts (Desktop environment)
+  // --------------------------------------------------------------------------
+  // Section: Global Desktop Keyboard Shortcuts
+  // - Handles Ctrl/Cmd shortcuts for search, lock, new item, generator, and copy.
+  // --------------------------------------------------------------------------
   useEffect(() => {
     if (isMobile) return;
 
@@ -396,7 +458,10 @@ export function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isMobile, isUnlocked, isFormOpen, selectedEntry, lock, copyToClipboard]);
 
-  // Clear transient modal/form states and sensitive clipboard when vault locks
+  // --------------------------------------------------------------------------
+  // Section: Vault Lock Cleanup
+  // - Resets transient UI dialogs/forms and clears sensitive clipboard on lock.
+  // --------------------------------------------------------------------------
   useEffect(() => {
     if (!isUnlocked) {
       setIsAuthenticatorOpen(false);
@@ -430,6 +495,10 @@ export function App() {
     }
   }, [isUnlocked, clearSensitiveClipboard]);
 
+  // --------------------------------------------------------------------------
+  // Section: Navigation, Entry Form & TOTP Handlers
+  // - Coordinates category/entry selection, TOTP promotion, forms, and generator.
+  // --------------------------------------------------------------------------
   const handleSelectCategory = (cat: string) => {
     setIsAuthenticatorOpen(false);
     setIsSecurityAuditOpen(false);
@@ -580,6 +649,10 @@ export function App() {
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Section: Trash, Bulk Operations & Category Handlers
+  // - Executes soft-delete, restore, purge, empty-trash, bulk, and label actions.
+  // --------------------------------------------------------------------------
   const confirmDelete = async () => {
     if (deleteCandidate) {
       const deleted = await removeEntry(deleteCandidate.id);
@@ -664,48 +737,97 @@ export function App() {
     }
   };
 
+  // --------------------------------------------------------------------------
+  // Section: Dev Screen Switcher & Mobile Back Navigation
+  // - Synchronizes dev preview routes and intercepts Android hardware back presses.
+  // --------------------------------------------------------------------------
   const syncDevSubView = useCallback(
     (target: DevScreenTarget | null) => {
       if (!import.meta.env.DEV) return;
-      if (target === "vault") {
-        setIsSettingsOpen(false);
-        setIsFormOpen(false);
-        setIsGeneratorOpen(false);
-        setIsCategoryModalOpen(false);
-        void selectEntryById(null);
-        setMobileTab("vault");
-      } else if (target === "settings") {
-        setIsFormOpen(false);
-        setIsGeneratorOpen(false);
-        setIsCategoryModalOpen(false);
-        setIsSettingsOpen(true);
-        setMobileTab("settings");
-      } else if (target === "generator") {
-        setIsFormOpen(false);
-        setIsCategoryModalOpen(false);
-        setTargetFieldForGen(null);
-        setIsGeneratorOpen(true);
-        setMobileTab("generator");
-      } else if (target === "new-item") {
-        setIsSettingsOpen(false);
-        setIsGeneratorOpen(false);
-        setIsCategoryModalOpen(false);
-        setEditingEntry(null);
-        setIsFormOpen(true);
-        setMobileTab("vault");
-      } else if (target === "new-category") {
-        setIsFormOpen(false);
-        setIsGeneratorOpen(false);
-        setIsCategoryModalOpen(true);
-        setMobileTab("vault");
-      } else {
-        setIsSettingsOpen(false);
-        setIsFormOpen(false);
-        setIsGeneratorOpen(false);
-        setIsCategoryModalOpen(false);
+      setIsAuthenticatorOpen(false);
+      setIsSecurityAuditOpen(false);
+      setIsGeneratorViewOpen(false);
+      setIsSettingsOpen(false);
+      setIsFormOpen(false);
+      setIsTotpFormOpen(false);
+      setIsGeneratorOpen(false);
+      setIsCategoryModalOpen(false);
+      setIsShortcutsOpen(false);
+
+      switch (target) {
+        case "vault":
+          setSelectedCategory("all");
+          void selectEntryById(null);
+          setMobileTab("vault");
+          break;
+
+        case "trash":
+          setSelectedCategory("trash");
+          void selectEntryById(null);
+          setMobileTab("vault");
+          break;
+
+        case "authenticator":
+          setIsAuthenticatorOpen(true);
+          setMobileTab("authenticator");
+          break;
+
+        case "audit":
+          setIsSecurityAuditOpen(true);
+          setMobileTab("vault");
+          break;
+
+        case "generator":
+          setIsGeneratorViewOpen(true);
+          setMobileTab("generator");
+          break;
+
+        case "settings":
+        case "sync-settings":
+        case "sync-empty":
+        case "sync-replace":
+        case "backup-import":
+        case "change-password":
+        case "delete-vault":
+          setIsSettingsOpen(true);
+          setMobileTab("settings");
+          break;
+
+        case "new-item":
+          setEditingEntry(null);
+          setIsFormOpen(true);
+          setMobileTab("vault");
+          break;
+
+        case "new-totp":
+          setEditingTotpEntry(null);
+          setInitialTotpSecret(undefined);
+          setIsAuthenticatorOpen(true);
+          setIsTotpFormOpen(true);
+          setMobileTab("authenticator");
+          break;
+
+        case "new-category":
+          setIsCategoryModalOpen(true);
+          setMobileTab("vault");
+          break;
+
+        case "generator-modal":
+          setTargetFieldForGen(null);
+          setIsGeneratorOpen(true);
+          setMobileTab("vault");
+          break;
+
+        case "shortcuts":
+          setIsShortcutsOpen(true);
+          setMobileTab("vault");
+          break;
+
+        default:
+          break;
       }
     },
-    [selectEntryById]
+    [selectEntryById, setSelectedCategory]
   );
 
   const applyDevScreen = useCallback(
@@ -830,7 +952,10 @@ export function App() {
     <DevScreenSwitcher activeScreen={devScreen} onSelect={applyDevScreen} />
   ) : null;
 
-  // Early Render: Loading State
+  // --------------------------------------------------------------------------
+  // Section: Lifecycle Routing (Loading, Error, Setup, Lock)
+  // - Renders early auth/error screens before mounting the unlocked vault shell.
+  // --------------------------------------------------------------------------
   if ((!import.meta.env.DEV || devScreen === null) && isVaultLoading && !effectiveStatus) {
     return (
       <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobile ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
@@ -877,6 +1002,16 @@ export function App() {
             onJoinSuccess={refreshStatus}
           />
         </div>
+        {import.meta.env.DEV && devScreen === "join-sync" && (
+          <JoinSyncModal
+            isOpen
+            onClose={() => applyDevScreen("setup")}
+            onJoinSuccess={async () => {
+              applyDevScreen(null);
+              await refreshStatus();
+            }}
+          />
+        )}
         {devSwitcher}
       </div>
     );
@@ -894,6 +1029,19 @@ export function App() {
             onBiometricUnlock={handleLockBiometricUnlock}
             biometricAvailable={Boolean(biometricStatus?.available && biometricStatus?.enabled)}
             biometricPlatform={biometricStatus?.platform ?? "unsupported"}
+            hardwareKeyAvailable={hardwareKeyAvailable}
+            onHardwareKeyUnlock={async () => {
+              try {
+                await unlockVaultWithHardwareKey();
+                if (import.meta.env.DEV && devScreen !== null) {
+                  applyDevScreen(null);
+                }
+                await refreshStatus();
+                return true;
+              } catch {
+                return false;
+              }
+            }}
             recoveryKeyAvailable={recoveryKeyAvailable}
             onRecovered={async () => {
               notify(t("recovery.successToast"), "info");
@@ -901,12 +1049,26 @@ export function App() {
             }}
           />
         </div>
+        {import.meta.env.DEV && devScreen === "recovery" && (
+          <RecoveryUnlockModal
+            isOpen
+            onClose={() => applyDevScreen("lock")}
+            onRecovered={async () => {
+              notify(t("recovery.successToast"), "info");
+              applyDevScreen(null);
+              await refreshStatus();
+            }}
+          />
+        )}
         {devSwitcher}
       </div>
     );
   }
 
-  // Shared overlays rendered once across both Mobile and Desktop shells
+  // --------------------------------------------------------------------------
+  // Section: Shared Overlays & Unlocked Shell Render
+  // - Mounts modals shared across MobileShell and DesktopShell plus global Toast.
+  // --------------------------------------------------------------------------
   const sharedOverlays = (
     <>
       <PasswordGeneratorModal
@@ -926,6 +1088,85 @@ export function App() {
         onCreateCategory={handleAddCategorySynced}
         onCreated={(created) => handleSelectCategory(created.name)}
       />
+
+      {import.meta.env.DEV && !isMobile && devScreen === "new-totp" && (
+        <AddEditTotpModal
+          isOpen
+          onClose={() => applyDevScreen("authenticator")}
+          editingEntry={null}
+          vaultHeaders={vaultHeaders}
+          onSaveEntry={handleSaveEntrySynced}
+          onPromoteToCard={handlePromoteTotpToCard}
+          onVaultChanged={handleVaultChangedSynced}
+          onNotify={notify}
+        />
+      )}
+
+      {import.meta.env.DEV &&
+        (devScreen === "sync-settings" ||
+          devScreen === "sync-empty" ||
+          devScreen === "sync-replace") && (
+          <SyncSettingsModal
+            key={devScreen}
+            isOpen
+            initialView={
+              devScreen === "sync-empty"
+                ? "remote-empty"
+                : devScreen === "sync-replace"
+                ? "replace-confirm"
+                : "default"
+            }
+            onClose={() => applyDevScreen("settings")}
+            currentStatus={syncStatus}
+            onConfigured={async () => {
+              await refreshSyncStatus();
+              applyDevScreen("settings");
+            }}
+            onVaultReplaced={async () => {
+              await handleVaultChangedSynced();
+              applyDevScreen("settings");
+            }}
+            onVaultResetForSync={async () => {
+              await handleVaultChangedSynced();
+              applyDevScreen("settings");
+            }}
+          />
+        )}
+
+      {import.meta.env.DEV && devScreen === "delete-vault" && (
+        <DeleteLocalVaultModal
+          isOpen
+          onClose={() => applyDevScreen("settings")}
+          onDeleted={async () => {
+            applyDevScreen(null);
+            notify(t("settings.deleteVaultSuccessToast"), "info");
+            await refreshStatus();
+          }}
+        />
+      )}
+
+      {import.meta.env.DEV && devScreen === "backup-import" && (
+        <BackupImportModal
+          isOpen
+          onClose={() => applyDevScreen("settings")}
+          onNotify={notify}
+          onImported={async () => {
+            await handleVaultChangedSynced();
+            applyDevScreen("settings");
+          }}
+        />
+      )}
+
+      {import.meta.env.DEV && devScreen === "change-password" && (
+        <ChangePasswordModal
+          isOpen
+          onClose={() => applyDevScreen("settings")}
+          onSuccess={() => {
+            notify(t("settings.changePwdSuccess"), "info");
+            applyDevScreen("settings");
+          }}
+        />
+      )}
 
       <Modal
         isOpen={needsRemoteReauth}
@@ -1175,6 +1416,13 @@ export function App() {
           onPromoteTotpToCard={handlePromoteTotpToCard}
           onNotify={notify}
           onVaultChanged={handleVaultChangedSynced}
+          onVaultDeleted={async () => {
+            setIsSettingsOpen(false);
+            setMobileSettingsSection(null);
+            setMobileTab("vault");
+            notify(t("settings.deleteVaultSuccessToast"), "info");
+            await refreshStatus();
+          }}
           isTrashView={isTrashView}
           isSelectedEntryTrashed={isSelectedEntryTrashed}
           selectedTrashedDeletedAt={selectedTrashedDeletedAt}
@@ -1281,6 +1529,13 @@ export function App() {
           onPromoteTotpToCard={handlePromoteTotpToCard}
           onNotify={notify}
           onVaultChanged={handleVaultChangedSynced}
+          onVaultDeleted={async () => {
+            setIsSettingsOpen(false);
+            setMobileSettingsSection(null);
+            setMobileTab("vault");
+            notify(t("settings.deleteVaultSuccessToast"), "info");
+            await refreshStatus();
+          }}
           isTrashView={isTrashView}
           isSelectedEntryTrashed={isSelectedEntryTrashed}
           selectedTrashedDeletedAt={selectedTrashedDeletedAt}
