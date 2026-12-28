@@ -1,7 +1,7 @@
 // ============================================================================
 // File: QrScannerModal.tsx
-// Description: Adaptive 2FA QR scanner supporting native Android Camera via
-//              tauri-plugin-barcode-scanner, desktop getUserMedia + jsQR, and
+// Description: Adaptive 2FA QR scanner supporting native Android CameraX +
+//              ZXing (QrScannerActivity), desktop getUserMedia + jsQR, and
 //              image file upload fallback with strict media-track cleanup.
 // ============================================================================
 

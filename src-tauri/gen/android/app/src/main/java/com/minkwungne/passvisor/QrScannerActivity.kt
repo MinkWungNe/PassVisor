@@ -21,6 +21,7 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -29,6 +30,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -113,6 +115,24 @@ class QrScannerActivity : AppCompatActivity() {
       PackageManager.PERMISSION_GRANTED
     ) {
       startCamera()
+    } else if (ActivityCompat.shouldShowRequestPermissionRationale(
+        this,
+        Manifest.permission.CAMERA
+      )
+    ) {
+      AlertDialog.Builder(this)
+        .setTitle(R.string.qr_camera_rationale_title)
+        .setMessage(R.string.qr_camera_rationale_message)
+        .setPositiveButton(R.string.qr_camera_rationale_continue) { _, _ ->
+          permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+        .setNegativeButton(android.R.string.cancel) { _, _ ->
+          finishWithDenied("Camera permission was denied.")
+        }
+        .setOnCancelListener {
+          finishWithDenied("Camera permission was denied.")
+        }
+        .show()
     } else {
       permissionLauncher.launch(Manifest.permission.CAMERA)
     }

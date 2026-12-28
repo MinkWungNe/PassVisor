@@ -22,4 +22,7 @@
     <string name="autofill_saved_toast">"Saved to PassVisor"</string>
     <string name="autofill_updated_toast">"Password updated in PassVisor"</string>
     <string name="autofill_err_save">"Could not save credentials to PassVisor."</string>
+    <string name="qr_camera_rationale_title">"Camera Permission Required"</string>
+    <string name="qr_camera_rationale_message">"PassVisor uses your camera strictly on-device to scan 2FA QR codes. No photos or videos are saved or uploaded."</string>
+    <string name="qr_camera_rationale_continue">"Continue"</string>
 </resources>

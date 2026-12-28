@@ -54,6 +54,7 @@ function Show-Usage {
   Write-Host "  portable      Windows Portable folder + .zip archive"
   Write-Host "  portable-dir  Windows Portable folder only (faster local testing)"
   Write-Host "  apk           Android Release APK (signed, aarch64 by default)"
+  Write-Host "  aab           Android Play Store AAB (signed, universal with native debug symbols)"
   Write-Host ""
   Write-Host "Options:"
   Write-Host "  -Clean            Remove existing files in .builds\ before building (default for 'all')"
@@ -140,7 +141,7 @@ function Set-CargoPackageVersion([string]$TargetVersion) {
 }
 
 function Resolve-TargetTokens([string[]]$RawInputs) {
-  $valid = @("all", "windows", "nsis", "msi", "portable", "portable-dir", "apk")
+  $valid = @("all", "windows", "nsis", "msi", "portable", "portable-dir", "apk", "aab")
   $tokens = New-Object System.Collections.Generic.List[string]
   foreach ($entry in $RawInputs) {
     if ([string]::IsNullOrWhiteSpace($entry)) { continue }
@@ -170,6 +171,7 @@ function Show-InteractiveMenu([string]$Version) {
   Write-Host "  [5] Portable Folder   (Unzipped folder only - fast local test)"
   Write-Host "  [6] Android Release   (Signed APK: PassVisor-v${Version}-android-release.apk)"
   Write-Host "  [7] Desktop Suite     (NSIS + MSI + Portable folder & .zip)"
+  Write-Host "  [8] Play Store AAB    (Signed AAB with native debug symbols)"
   Write-Host ""
 
   $rawChoice = Read-Host "Select one or more numbers (e.g. 1 or 2,4 or 4,6), or Enter to cancel"
@@ -185,6 +187,7 @@ function Show-InteractiveMenu([string]$Version) {
     "5" = "portable-dir"
     "6" = "apk"
     "7" = "windows"
+    "8" = "aab"
   }
 
   $selected = New-Object System.Collections.Generic.List[string]
@@ -192,7 +195,7 @@ function Show-InteractiveMenu([string]$Version) {
     $k = $part.Trim()
     if ([string]::IsNullOrWhiteSpace($k)) { continue }
     if (-not $map.ContainsKey($k)) {
-      throw "Invalid menu selection '$k'. Choose numbers 1 through 7."
+      throw "Invalid menu selection '$k'. Choose numbers 1 through 8."
     }
     $targetName = $map[$k]
     if (-not $selected.Contains($targetName)) {
@@ -273,6 +276,8 @@ try {
   $buildPortableZip = $isFullAll -or $tokens.Contains("windows") -or $tokens.Contains("portable")
   $buildPortableDir = $buildPortableZip -or $tokens.Contains("portable-dir")
   $buildApk = $isFullAll -or $tokens.Contains("apk")
+  $buildAab = $tokens.Contains("aab")
+  $aabTarget = if ($PSBoundParameters.ContainsKey("AndroidTarget")) { $AndroidTarget } else { "universal" }
   $shouldCleanBuilds = [bool]$Clean -or $isFullAll
 
   # 3. Pre-flight verification & version sync
@@ -303,7 +308,7 @@ try {
     }
   }
 
-  if ($buildApk) {
+  if ($buildApk -or $buildAab) {
     $missingEnv = @()
     if ([string]::IsNullOrWhiteSpace($env:ANDROID_HOME)) { $missingEnv += "ANDROID_HOME" }
     if ([string]::IsNullOrWhiteSpace($env:NDK_HOME)) { $missingEnv += "NDK_HOME" }
@@ -338,6 +343,9 @@ try {
   }
   if ($buildApk) {
     $plannedSteps.Add("Build Android release APK (--target $AndroidTarget)")
+  }
+  if ($buildAab) {
+    $plannedSteps.Add("Build Android Play Store AAB (--target $aabTarget, with native debug symbols)")
   }
   if ($Checksums) {
     $plannedSteps.Add("Generate .builds\SHA256SUMS.txt")
@@ -427,6 +435,41 @@ try {
     }
     Copy-Item $apkSrc (Join-Path $BuildsDir "PassVisor-v${Version}-android-release.apk") -Force
     $timings.Add([PSCustomObject]@{ Step = "Android APK"; Duration = $dApk })
+  }
+
+  # Step D: Android Play Store AAB (unstripped Rust .so so AGP extracts Native Debug Symbols)
+  if ($buildAab) {
+    Write-Step "Building Android Play Store AAB (--target $aabTarget, with native debug symbols)"
+    $prevCargoStrip = $env:CARGO_PROFILE_RELEASE_STRIP
+    $prevCargoDebug = $env:CARGO_PROFILE_RELEASE_DEBUG
+    try {
+      $env:CARGO_PROFILE_RELEASE_STRIP = "false"
+      $env:CARGO_PROFILE_RELEASE_DEBUG = "line-tables-only"
+      $dAab = Invoke-CheckedCommand "Android Play Store AAB" {
+        npx tauri android build --aab --target $aabTarget
+      }
+    } finally {
+      if ($null -eq $prevCargoStrip) {
+        Remove-Item Env:CARGO_PROFILE_RELEASE_STRIP -ErrorAction SilentlyContinue
+      } else {
+        $env:CARGO_PROFILE_RELEASE_STRIP = $prevCargoStrip
+      }
+      if ($null -eq $prevCargoDebug) {
+        Remove-Item Env:CARGO_PROFILE_RELEASE_DEBUG -ErrorAction SilentlyContinue
+      } else {
+        $env:CARGO_PROFILE_RELEASE_DEBUG = $prevCargoDebug
+      }
+    }
+    $aabCandidates = @(
+      (Join-Path $RepoRoot "src-tauri\gen\android\app\build\outputs\bundle\universalRelease\app-universal-release.aab"),
+      (Join-Path $RepoRoot "src-tauri\gen\android\app\build\outputs\bundle\release\app-release.aab")
+    )
+    $aabSrc = $aabCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $aabSrc) {
+      throw "Expected Android AAB not found in $($aabCandidates -join ' or ')"
+    }
+    Copy-Item $aabSrc (Join-Path $BuildsDir "PassVisor-v${Version}-android-release.aab") -Force
+    $timings.Add([PSCustomObject]@{ Step = "Android AAB"; Duration = $dAab })
   }
 
   # Optional SHA-256 checksum manifest

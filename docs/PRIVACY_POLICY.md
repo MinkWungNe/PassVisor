@@ -25,8 +25,8 @@ All vault content is stored locally on your device in an encrypted SQLite databa
 
 - **Cryptography:** Your Master Password is never stored. A 256-bit encryption key is derived locally using **Argon2id (RFC 9106)** and used to encrypt every vault entry, Passkey private key, TOTP secret, and file attachment with **XChaCha20-Poly1305** authenticated encryption.
 - **Non-PII Sync Identifier:** PassVisor generates a random local UUID v4 (`local_device_id`) stored only inside your local database and encrypted sync deltas solely to resolve multi-device merge conflicts deterministically. It is never derived from hardware identifiers (such as IMEI, MAC address, Android ID, or Advertising ID) and is never sent to MinkWungNe Studio.
-- **Memory & Clipboard Protection:** Decrypted keys and sensitive fields are zeroized in RAM upon lock or inactivity timeout. Copied passwords are marked sensitive on Android 13+ (`EXTRA_IS_SENSITIVE`) and automatically cleared from the clipboard after 30 seconds.
-- **Android Hardening:** PassVisor sets `android:allowBackup="false"` to prevent unencrypted ADB/OS cloud backups of your local vault, and applies `FLAG_SECURE` on sensitive authentication screens to block screenshots and recents-screen thumbnails.
+- **Memory & Clipboard Protection:** Decrypted keys and sensitive fields are zeroized in RAM upon lock or inactivity timeout. Copied passwords are marked sensitive on Android (`IS_SENSITIVE` / `EXTRA_IS_SENSITIVE`) and automatically cleared from the clipboard after 30 seconds.
+- **Android Hardening:** PassVisor sets `android:allowBackup="false"`, `android:fullBackupContent`, and `android:dataExtractionRules` to block unencrypted cloud backups and Android 12+ device-to-device transfers of your local vault, and applies `FLAG_SECURE` across all Android activities to block screenshots and recents-screen thumbnails.
 
 ---
 
@@ -111,4 +111,4 @@ If you have any questions, privacy requests, or security concerns regarding Pass
 - **Developer:** MinkWungNe Studio
 - **Support Email:** `minkwungne.support@gmail.com`
 - **Source Code & Issue Tracker:** https://github.com/MinkWungNe/PassVisor
-- **Security Vulnerability Reporting:** See [`SECURITY.md`](../SECURITY.md)
+- **Security Vulnerability Reporting:** See [`SECURITY.md`](https://github.com/MinkWungNe/PassVisor/blob/main/SECURITY.md)
