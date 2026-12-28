@@ -323,6 +323,7 @@ pub fn run() {
             commands::sync::start_onedrive_oauth,
             commands::sync::start_onedrive_oauth_for_join,
             commands::sync::disconnect_sync,
+            commands::sync::delete_remote_sync_data,
             commands::sync::sync_now,
             commands::sync::inspect_remote_sync_vault,
             commands::sync::join_remote_sync_vault,

@@ -21,6 +21,7 @@ import android.widget.ProgressBar
 import android.widget.RemoteViews
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
@@ -33,9 +34,11 @@ import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.CreateCredentialUnknownException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialUnknownException
+import androidx.credentials.provider.CallingAppInfo
 import androidx.credentials.provider.PendingIntentHandler
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 @RequiresApi(Build.VERSION_CODES.O)
@@ -155,6 +158,12 @@ class AutofillAuthActivity : AppCompatActivity() {
     findViewById<Button>(R.id.autofill_cancel_btn).setOnClickListener {
       finishWithCancel()
     }
+
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        finishWithCancel()
+      }
+    })
 
     unlockPasswordBtn.setOnClickListener { submitMasterPassword() }
     biometricBtn.setOnClickListener { tryBiometricUnlock() }
@@ -620,7 +629,7 @@ class AutofillAuthActivity : AppCompatActivity() {
       passkeyUserName = user?.optString("name", "") ?: ""
       passkeyUserDisplayName = user?.optString("displayName", passkeyUserName) ?: passkeyUserName
       passkeyChallenge = json.optString("challenge", "")
-      passkeyOrigin = pkReq.origin?.takeIf { it.isNotBlank() } ?: "https://$passkeyRpId"
+      passkeyOrigin = resolvePasskeyOrigin(req.callingAppInfo, pkReq.origin, passkeyRpId)
     } else if (mode == MODE_PASSKEY_GET) {
       val req = PendingIntentHandler.retrieveProviderGetCredentialRequest(intent) ?: return
       val opt = req.credentialOptions.filterIsInstance<GetPublicKeyCredentialOption>().firstOrNull()
@@ -632,7 +641,7 @@ class AutofillAuthActivity : AppCompatActivity() {
       }
       passkeyRpId = json.optString("rpId", "")
       passkeyChallenge = json.optString("challenge", "")
-      passkeyOrigin = "https://$passkeyRpId"
+      passkeyOrigin = resolvePasskeyOrigin(req.callingAppInfo, null, passkeyRpId)
       val allowArr = json.optJSONArray("allowCredentials")
       val ids = JSONArray()
       if (allowArr != null) {
@@ -643,6 +652,38 @@ class AutofillAuthActivity : AppCompatActivity() {
       }
       passkeyAllowIdsJson = ids.toString()
     }
+  }
+
+  private fun resolvePasskeyOrigin(
+    callingAppInfo: CallingAppInfo,
+    explicitOrigin: String?,
+    rpId: String
+  ): String {
+    if (!explicitOrigin.isNullOrBlank()) {
+      return explicitOrigin
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !callingAppInfo.isOriginPopulated()) {
+      try {
+        val signingInfo = callingAppInfo.signingInfo
+        val certBytes = if (signingInfo.hasMultipleSigners()) {
+          signingInfo.apkContentsSigners?.firstOrNull()?.toByteArray()
+        } else {
+          signingInfo.signingCertificateHistory?.firstOrNull()?.toByteArray()
+            ?: signingInfo.apkContentsSigners?.firstOrNull()?.toByteArray()
+        }
+        if (certBytes != null) {
+          val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
+          val b64 = Base64.encodeToString(
+            digest,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+          )
+          return "android:apk-key-hash:$b64"
+        }
+      } catch (_: Throwable) {
+        // Fall through to RP ID origin fallback
+      }
+    }
+    return "https://$rpId"
   }
 
   private fun buildPasskeyClientDataJson(type: String): String {

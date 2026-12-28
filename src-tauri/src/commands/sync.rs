@@ -789,9 +789,10 @@ pub async fn exec_disconnect_sync(state: &AppState) -> Result<SyncStatus, Comman
         tok
     };
     #[cfg(target_os = "android")]
-    if let Some(tok) = gdrive_token {
+    {
+        let tok_opt = gdrive_token;
         let _ = tauri::async_runtime::spawn_blocking(move || {
-            oauth::clear_android_cached_token(&tok);
+            oauth::clear_android_cached_token(tok_opt.as_deref().map(String::as_str));
         })
         .await;
     }
@@ -812,6 +813,74 @@ pub async fn disconnect_sync(
 ) -> Result<SyncStatus, CommandError> {
     ensure_window_label(window.label(), "main")?;
     exec_disconnect_sync(&state).await
+}
+
+// ----------------------------------------------------------------------------
+// 15b. exec_delete_remote_sync_data
+// - Permanently deletes all remote encrypted vault files from the configured
+//   cloud sync provider (e.g., Google Drive hidden `appDataFolder`), then clears
+//   local sync state and cached Android OAuth tokens.
+// ----------------------------------------------------------------------------
+pub async fn exec_delete_remote_sync_data(state: &AppState) -> Result<SyncStatus, CommandError> {
+    let key = state.get_active_session_key()?;
+    let _sync_guard = state.acquire_sync_guard()?;
+
+    let (vault_id, sync_config) = {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        let vid = db::get_vault_id(&conn)?;
+        let cfg = db::get_decrypted_sync_config(&conn, &key)?
+            .ok_or(CommandError::SyncNotConfigured)?;
+        (vid, cfg)
+    };
+
+    let gdrive_token: Option<Zeroizing<String>> = match &*sync_config {
+        SyncConfig::GDrive { access_token, .. } => Some(Zeroizing::new(access_token.clone())),
+        _ => None,
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let provider = sync::build_provider(&sync_config, Some(vault_id))?;
+        provider.delete_all_remote_data()
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))??;
+
+    {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        db::clear_sync_state(&conn)?;
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        let tok_opt = gdrive_token;
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            oauth::clear_android_cached_token(tok_opt.as_deref().map(String::as_str));
+        })
+        .await;
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = gdrive_token;
+
+    if let Ok(mut pending) = state.pending_replace_sync.lock() {
+        pending.take();
+    }
+    build_status_for_key(state, None)
+}
+
+/// Tauri IPC wrapper deleting remote cloud sync backup data and disconnecting sync.
+#[tauri::command]
+pub async fn delete_remote_sync_data(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<SyncStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
+    exec_delete_remote_sync_data(&state).await
 }
 
 // ----------------------------------------------------------------------------

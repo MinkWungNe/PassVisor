@@ -124,6 +124,15 @@ pub trait SyncStorageProvider: Send + Sync {
     fn download_blob(&self, remote_path: &str) -> Result<Zeroizing<Vec<u8>>, SyncError>;
     fn upload_blob_immutable(&self, remote_path: &str, bytes: &[u8]) -> Result<(), SyncError>;
     fn delete_old_blobs(&self, paths: &[String]) -> Result<(), SyncError>;
+    fn delete_all_remote_data(&self) -> Result<(), SyncError> {
+        let mut paths = Vec::new();
+        for delta in self.list_deltas()? {
+            paths.push(delta.path);
+        }
+        paths.extend(self.list_checkpoints()?);
+        paths.push("manifest.json".to_string());
+        self.delete_old_blobs(&paths)
+    }
     fn take_updated_config(&self) -> Option<SyncConfig> {
         None
     }

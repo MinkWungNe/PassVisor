@@ -1193,24 +1193,25 @@ fn call_android_drive_auth(
 
 // ----------------------------------------------------------------------------
 // 14. clear_android_cached_token
-// - Invalidates a cached Google Play Services OAuth token on Android via JNI.
+// - Invalidates a cached Google Play Services OAuth token and clears Credential
+//   Manager sign-in state on Android via JNI.
 //
 // Args:
-//   - token: Previously issued access token to clear.
+//   - token: Optional previously issued access token to clear.
 // ----------------------------------------------------------------------------
 #[cfg(target_os = "android")]
-pub fn clear_android_cached_token(token: &str) {
+pub fn clear_android_cached_token(token: Option<&str>) {
     use jni::objects::{JObject, JValue};
 
-    let clean = token.trim();
-    if clean.is_empty() {
-        return;
-    }
+    let clean = token.map(str::trim).filter(|s| !s.is_empty());
 
     let _ = crate::android_jni::with_android_class(
         "com.minkwungne.passvisor.GoogleDriveAuthManager",
         |env, local_context, manager_cls| {
-            let j_token: JObject = env.new_string(clean).map_err(|e| e.to_string())?.into();
+            let j_token: JObject = match clean {
+                Some(t) => env.new_string(t).map_err(|e| e.to_string())?.into(),
+                None => JObject::null(),
+            };
             let _ = env.call_static_method(
                 manager_cls,
                 "clearCachedToken",

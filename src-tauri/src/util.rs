@@ -256,8 +256,50 @@ pub(crate) fn is_protected_vault_db_path(db_path: Option<&Path>, dest_path: &str
     }
 }
 
-/// Validates a remote sync URL (WebDAV / S3): requires `http://` or `https://`,
-/// a non-empty host, no control characters, and no embedded URL userinfo credentials.
+/// Returns `true` if `parsed` refers to a loopback, private LAN, Tailscale/CGNAT,
+/// link-local, or single-label local network host where cleartext `http://` is permitted
+/// for self-hosted NAS/MinIO deployments.
+fn is_private_or_local_sync_host(parsed: &tauri::Url) -> bool {
+    let Some(raw_host) = parsed.host_str() else {
+        return false;
+    };
+    let unbracketed = raw_host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(raw_host);
+
+    if let Ok(ip) = unbracketed.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                let octets = v4.octets();
+                let is_cgnat = octets[0] == 100 && (octets[1] & 0b1100_0000) == 64;
+                v4.is_loopback() || v4.is_private() || v4.is_link_local() || is_cgnat
+            }
+            std::net::IpAddr::V6(v6) => {
+                let seg0 = v6.segments()[0];
+                let is_ula = (seg0 & 0xfe00) == 0xfc00;
+                let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+                v6.is_loopback() || is_ula || is_link_local
+            }
+        };
+    }
+
+    let d = unbracketed.trim_end_matches('.').to_ascii_lowercase();
+    if d.is_empty() {
+        return false;
+    }
+    d == "localhost"
+        || d.ends_with(".localhost")
+        || d.ends_with(".local")
+        || d.ends_with(".lan")
+        || d.ends_with(".home.arpa")
+        || d.ends_with(".internal")
+        || !d.contains('.')
+}
+
+/// Validates a remote sync URL (WebDAV / S3): requires `https://` for public hosts,
+/// allows `http://` only for local/private network hosts (LAN NAS/MinIO/Tailscale),
+/// and rejects control characters or embedded URL userinfo credentials.
 pub(crate) fn validate_sync_url(raw: &str, label: &str) -> Result<tauri::Url, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
@@ -269,6 +311,12 @@ pub(crate) fn validate_sync_url(raw: &str, label: &str) -> Result<tauri::Url, St
     }
     if parsed.host_str().map(str::is_empty).unwrap_or(true) {
         return Err(format!("{} URL host is empty", label));
+    }
+    if parsed.scheme() == "http" && !is_private_or_local_sync_host(&parsed) {
+        return Err(format!(
+            "{} URL must use https:// for public endpoints (http:// is only allowed for local/private network hosts such as LAN NAS or MinIO)",
+            label
+        ));
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(format!(
@@ -387,6 +435,15 @@ mod tests {
     fn test_validate_sync_url_and_vault_db_directory() {
         assert!(validate_sync_url("https://dav.example.test/remote.php/dav", "WebDAV").is_ok());
         assert!(validate_sync_url("http://192.168.1.10:9000", "S3").is_ok());
+        assert!(validate_sync_url("http://10.0.0.5:5005/dav", "WebDAV").is_ok());
+        assert!(validate_sync_url("http://100.64.1.20:9000", "S3").is_ok());
+        assert!(validate_sync_url("http://nas.local:5005", "WebDAV").is_ok());
+        assert!(validate_sync_url("http://minio:9000", "S3").is_ok());
+        assert!(validate_sync_url("http://127.0.0.1:9000", "S3").is_ok());
+        assert!(validate_sync_url("http://[::1]:9000", "S3").is_ok());
+        // Public cleartext HTTP must be rejected
+        assert!(validate_sync_url("http://dav.example.test/remote.php/dav", "WebDAV").is_err());
+        assert!(validate_sync_url("http://8.8.8.8:9000", "S3").is_err());
         assert!(validate_sync_url("file:///etc/passwd", "WebDAV").is_err());
         assert!(validate_sync_url("https://user:pass@dav.example.test", "WebDAV").is_err());
         assert!(validate_sync_url("https://dav.example.test/\r\nX-Injected: 1", "WebDAV").is_err());

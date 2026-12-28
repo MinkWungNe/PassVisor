@@ -527,7 +527,7 @@ pub async fn exec_delete_local_vault(
     .await
     .map_err(|e| CommandError::InternalError(e.to_string()))??;
 
-    {
+    let gdrive_token: Option<Zeroizing<String>> = {
         let conn = state
             .db
             .lock()
@@ -535,8 +535,29 @@ pub async fn exec_delete_local_vault(
         if !db::verify_master_key(&conn, &candidate_key)? {
             return Err(CommandError::InvalidMasterPassword);
         }
+        let tok = match db::get_decrypted_sync_config(&conn, &candidate_key).ok().flatten() {
+            Some(cfg) => match &*cfg {
+                db::SyncConfig::GDrive { access_token, .. } => {
+                    Some(Zeroizing::new(access_token.clone()))
+                }
+                _ => None,
+            },
+            None => None,
+        };
         db::reset_local_vault(&conn)?;
+        tok
+    };
+
+    #[cfg(target_os = "android")]
+    {
+        let tok_opt = gdrive_token;
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            crate::sync::oauth::clear_android_cached_token(tok_opt.as_deref().map(String::as_str));
+        })
+        .await;
     }
+    #[cfg(not(target_os = "android"))]
+    let _ = gdrive_token;
 
     if let Some((ctx, meta)) = old_bio_cleanup {
         let _ = bio_backend.delete_os_key(&ctx, &meta);

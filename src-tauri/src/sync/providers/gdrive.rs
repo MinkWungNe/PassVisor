@@ -621,6 +621,32 @@ impl SyncStorageProvider for GDriveProvider {
     }
 
     // ----------------------------------------------------------------------------
+    // 12b. delete_all_remote_data
+    // - Permanently deletes all PassVisor files stored in Google Drive `appDataFolder`.
+    // ----------------------------------------------------------------------------
+    fn delete_all_remote_data(&self) -> Result<(), SyncError> {
+        self.invalidate_files_cache();
+        let files = self.list_appdata_files()?;
+        for file_id in files.values() {
+            let url = format!("{}/files/{}", self.api_base_url, url_encode(file_id));
+            self.call_with_auth_retry(|token| {
+                let auth = Zeroizing::new(format!("Bearer {}", token));
+                match self
+                    .agent
+                    .delete(&url)
+                    .set("Authorization", auth.as_str())
+                    .call()
+                {
+                    Ok(_) | Err(ureq::Error::Status(404 | 410, _)) => Ok(()),
+                    Err(e) => Err(Self::map_ureq_err(e)),
+                }
+            })?;
+        }
+        self.invalidate_files_cache();
+        Ok(())
+    }
+
+    // ----------------------------------------------------------------------------
     // 13. take_updated_config
     // - Returns and clears any refreshed OAuth token config for SQLite persistence.
     //
