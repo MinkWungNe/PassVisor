@@ -19,6 +19,9 @@ pub mod storage;
 pub mod sync;
 pub(crate) mod util;
 
+#[cfg(test)]
+mod format_compat_tests;
+
 use std::time::Duration;
 use rusqlite::Connection;
 use tauri::Manager;
@@ -60,6 +63,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init());
+
+    #[cfg(not(mobile))]
+    {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
 
     builder
         .setup(|app| {
@@ -277,7 +285,6 @@ pub fn run() {
             commands::categories::create_category,
             commands::categories::rename_category,
             commands::categories::delete_category,
-            commands::backup::export_vault_backup,
             commands::backup::export_vault_with_reauth,
             commands::backup::preview_vault_backup,
             commands::backup::import_vault_backup,
@@ -333,6 +340,8 @@ pub fn run() {
             commands::sync::cancel_pending_join_oauth,
             commands::sync::confirm_use_local_vault_for_pending_sync,
             commands::sync::reset_and_create_vault_for_pending_sync,
+            commands::updater::check_app_update,
+            commands::updater::install_app_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -38,6 +38,18 @@ import { Button } from "./components/common/Button";
 import { FormErrorSlot } from "./components/common/FormErrorSlot";
 import { Input } from "./components/common/Input";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
+import { UpdateAvailableModal } from "./components/common/UpdateAvailableModal";
+import {
+  type AndroidUpdateStatus,
+  type AppUpdateInfo,
+  checkAppUpdate,
+  completeAndroidPlayUpdate,
+  getAutoCheckUpdates,
+  getIgnoredUpdateVersion,
+  hasAndroidPlayUpdater,
+  setIgnoredUpdateVersion,
+  triggerAndroidPlayUpdateCheck,
+} from "./services/updater";
 import { generateUuid } from "./utils/uuid";
 import { getErrorCode } from "./utils/error";
 import {
@@ -201,6 +213,8 @@ export function App() {
   const [isEmptyTrashConfirmOpen, setIsEmptyTrashConfirmOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
+  const [androidUpdateDownloaded, setAndroidUpdateDownloaded] = useState(false);
   const [renameCategoryCandidate, setRenameCategoryCandidate] =
     useState<CustomCategory | null>(null);
   const [deleteCategoryCandidate, setDeleteCategoryCandidate] =
@@ -299,6 +313,58 @@ export function App() {
       }
     };
   }, []);
+
+  // --------------------------------------------------------------------------
+  // Section: Automatic Cross-Platform Update Check (Windows & Android Play)
+  // - Registers Android Play In-App Updates callback and runs a deferred
+  //   startup check when automatic checks are enabled in Settings.
+  // --------------------------------------------------------------------------
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    window.__passvisorAndroidUpdateEvent = (status: AndroidUpdateStatus) => {
+      if (status === "downloaded") {
+        setAndroidUpdateDownloaded(true);
+      } else if (status === "up_to_date") {
+        notify(t("updater.upToDateToast"), "info");
+      } else if (status === "unsupported") {
+        notify(t("updater.androidUnsupportedToast"), "info");
+      } else if (status === "error") {
+        notify(t("updater.errCheckFailed"), "error");
+      }
+    };
+
+    if (!isTauri() || !getAutoCheckUpdates()) {
+      return () => {
+        delete window.__passvisorAndroidUpdateEvent;
+      };
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      if (hasAndroidPlayUpdater()) {
+        triggerAndroidPlayUpdateCheck(false);
+        return;
+      }
+      void checkAppUpdate()
+        .then((info) => {
+          if (cancelled || !info.available) return;
+          const ignored = getIgnoredUpdateVersion();
+          if (ignored && ignored === info.latest_version) return;
+          setAvailableUpdate(info);
+        })
+        .catch(() => {
+          // Silent on background startup check (offline-first)
+        });
+    }, 3500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      delete window.__passvisorAndroidUpdateEvent;
+    };
+  }, [notify, t]);
 
   // --------------------------------------------------------------------------
   // Section: Cloud Sync & Synced Mutation Handlers
@@ -1726,6 +1792,46 @@ export function App() {
         message={copiedMessage ?? appNotice?.message ?? null}
         type={copiedMessage ? "info" : appNotice?.type ?? "error"}
       />
+      <UpdateAvailableModal
+        isOpen={Boolean(availableUpdate)}
+        updateInfo={availableUpdate}
+        onClose={() => setAvailableUpdate(null)}
+        onSkipVersion={(ver) => setIgnoredUpdateVersion(ver)}
+        onNotify={notify}
+      />
+      <Modal
+        isOpen={androidUpdateDownloaded}
+        onClose={() => setAndroidUpdateDownloaded(false)}
+        title={t("updater.modalTitle")}
+        maxWidth="sm"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setAndroidUpdateDownloaded(false)}
+            >
+              {t("updater.laterBtn")}
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setAndroidUpdateDownloaded(false);
+                completeAndroidPlayUpdate();
+              }}
+            >
+              {t("updater.androidRestartBtn")}
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+          {t("updater.androidDownloadedToast")}
+        </p>
+      </Modal>
       {devSwitcher}
     </div>
   );

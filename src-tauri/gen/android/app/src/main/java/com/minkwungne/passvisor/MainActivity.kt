@@ -45,6 +45,12 @@ class MainActivity : TauriActivity() {
     QrScannerManager.onActivityResult(result.resultCode, result.data)
   }
 
+  private val playUpdateLauncher = registerForActivityResult(
+    ActivityResultContracts.StartIntentSenderForResult()
+  ) { result ->
+    PlayUpdateManager.onActivityResult(result.resultCode)
+  }
+
   @Keep
   inner class InsetsBridge {
     @JavascriptInterface
@@ -107,6 +113,23 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  @Keep
+  inner class UpdaterBridge {
+    @JavascriptInterface
+    fun checkForUpdate(interactive: Boolean) {
+      runOnUiThread {
+        PlayUpdateManager.checkForUpdate(interactive)
+      }
+    }
+
+    @JavascriptInterface
+    fun completeUpdate() {
+      runOnUiThread {
+        PlayUpdateManager.completeUpdate()
+      }
+    }
+  }
+
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
@@ -126,6 +149,8 @@ class MainActivity : TauriActivity() {
     webViewRef = webView
     webView.addJavascriptInterface(InsetsBridge(), "AndroidInsets")
     webView.addJavascriptInterface(ClipboardBridge(), "AndroidClipboard")
+    webView.addJavascriptInterface(UpdaterBridge(), "AndroidUpdater")
+    PlayUpdateManager.attachWebView(webView)
     pushTopInsetToWebView(lastTopInsetCssPx)
   }
 
@@ -144,6 +169,7 @@ class MainActivity : TauriActivity() {
     BiometricVaultManager.attachActivity(this)
     GoogleDriveAuthManager.attachActivity(this, googleAuthLauncher, googleAccountPickerLauncher)
     QrScannerManager.attachActivity(this, qrScanLauncher)
+    PlayUpdateManager.attach(this, playUpdateLauncher, webViewRef)
     if (resources.configuration.smallestScreenWidthDp < 600) {
       requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     }
@@ -210,12 +236,15 @@ class MainActivity : TauriActivity() {
     BiometricVaultManager.attachActivity(this)
     GoogleDriveAuthManager.attachActivity(this, googleAuthLauncher, googleAccountPickerLauncher)
     QrScannerManager.attachActivity(this, qrScanLauncher)
+    PlayUpdateManager.attach(this, playUpdateLauncher, webViewRef)
+    PlayUpdateManager.onResumeCheckDownloaded()
   }
 
   override fun onDestroy() {
     BiometricVaultManager.detachActivity(this)
     GoogleDriveAuthManager.detachActivity(this)
     QrScannerManager.detachActivity(this)
+    PlayUpdateManager.detach(this)
     super.onDestroy()
   }
 }

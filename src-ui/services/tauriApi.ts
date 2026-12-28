@@ -251,21 +251,8 @@ export async function changeMasterPassword(
 
 // --------------------------------------------------------------------------
 // Section: Backup Export & Third-Party Import
-// - Encrypted `.pvbackup` export/import and third-party vault migration.
+// - Re-authenticated encrypted/CSV export and third-party vault migration.
 // --------------------------------------------------------------------------
-export async function exportVaultBackup(
-  filePath: string,
-  backupPassword?: string | null
-): Promise<number> {
-  if (!isTauri()) {
-    return await (await getMockVaultService()).exportVaultBackup(filePath, backupPassword);
-  }
-  return await invoke<number>("export_vault_backup", {
-    filePath,
-    backupPassword: backupPassword || null,
-  });
-}
-
 export async function previewVaultBackup(
   filePath: string,
   backupPassword?: string | null,

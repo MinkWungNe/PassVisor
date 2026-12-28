@@ -6,7 +6,7 @@ import * as fileTransfer from "../../../services/fileTransfer";
 
 vi.mock("../../../services/tauriApi", () => ({
   isTauri: vi.fn(() => true),
-  exportVaultBackup: vi.fn(),
+  exportVaultWithReauth: vi.fn(),
   previewVaultBackup: vi.fn(),
   importVaultBackup: vi.fn(),
   previewThirdPartyImport: vi.fn(),
@@ -27,9 +27,9 @@ describe("BackupImportModal", () => {
     cleanup();
   });
 
-  it("exports vault backup directly in 1 step using Master Password by default", async () => {
+  it("exports .pvbackup in 2 steps requiring Master Password re-authentication (CRYPTO-03)", async () => {
     vi.mocked(fileTransfer.pickSaveBackupPath).mockResolvedValue("D:\\backups\\vault.pvbackup");
-    vi.mocked(tauriApi.exportVaultBackup).mockResolvedValue(2048);
+    vi.mocked(tauriApi.exportVaultWithReauth).mockResolvedValue(2048);
 
     const onNotify = vi.fn();
     const onClose = vi.fn();
@@ -43,13 +43,22 @@ describe("BackupImportModal", () => {
       />
     );
 
-    // Master Password + .pvbackup exports directly from Step 1 with reminder visible
+    fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+
+    // Step 2 requires Master Password re-auth + shows backup password reminder
     expect(screen.getByText(/Note:/i)).toBeTruthy();
+    const masterInput = screen.getByPlaceholderText(/Enter your current Master Password/i);
+    fireEvent.change(masterInput, { target: { value: "MasterSecret!42" } });
 
     fireEvent.click(screen.getByRole("button", { name: /Choose Location & Export/i }));
 
     await waitFor(() => {
-      expect(tauriApi.exportVaultBackup).toHaveBeenCalledWith("D:\\backups\\vault.pvbackup", null);
+      expect(tauriApi.exportVaultWithReauth).toHaveBeenCalledWith(
+        "D:\\backups\\vault.pvbackup",
+        "pv_backup",
+        "MasterSecret!42",
+        null
+      );
       expect(onNotify).toHaveBeenCalledWith("Encrypted backup exported successfully", "info");
       expect(onClose).toHaveBeenCalled();
     });
@@ -85,15 +94,17 @@ describe("BackupImportModal", () => {
     fireEvent.click(screen.getByRole("button", { name: /Custom Password/i }));
     fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
 
+    const masterInput = screen.getByPlaceholderText(/Enter your current Master Password/i);
     const pwdInput = screen.getByPlaceholderText("At least 8 characters");
     const confirmInput = screen.getByPlaceholderText("Re-enter backup password");
 
+    fireEvent.change(masterInput, { target: { value: "MasterSecret!42" } });
     fireEvent.change(pwdInput, { target: { value: "BackupSecret1!" } });
     fireEvent.change(confirmInput, { target: { value: "BackupSecret2!" } });
     fireEvent.submit(pwdInput.closest("form")!);
 
     expect(screen.getByRole("alert").textContent).toMatch(/do not match/i);
-    expect(tauriApi.exportVaultBackup).not.toHaveBeenCalled();
+    expect(tauriApi.exportVaultWithReauth).not.toHaveBeenCalled();
   });
 
   it("runs 2-step import flow for Chrome CSV with green preview summary and conflict resolution", async () => {

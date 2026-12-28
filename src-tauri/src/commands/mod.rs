@@ -22,6 +22,7 @@ pub mod recovery;
 pub mod state;
 pub mod sync;
 pub mod totp;
+pub mod updater;
 pub mod vault;
 
 // ----------------------------------------------------------------------------
@@ -35,12 +36,13 @@ pub use autofill::{
     exec_get_android_autofill_status, exec_open_android_autofill_settings,
     get_android_autofill_status, open_android_autofill_settings, AndroidAutofillStatus,
 };
+#[cfg(test)]
+pub use backup::exec_export_vault_backup_bytes;
 pub use backup::{
-    exec_export_vault_backup_bytes, exec_export_vault_with_reauth_bytes,
-    exec_import_third_party_bytes, exec_import_vault_backup_bytes,
-    exec_preview_third_party_bytes, exec_preview_vault_backup_bytes, export_vault_backup,
-    export_vault_with_reauth, import_third_party, import_vault_backup,
-    preview_third_party_import, preview_vault_backup,
+    exec_export_vault_with_reauth_bytes, exec_import_third_party_bytes,
+    exec_import_vault_backup_bytes, exec_preview_third_party_bytes,
+    exec_preview_vault_backup_bytes, export_vault_with_reauth, import_third_party,
+    import_vault_backup, preview_third_party_import, preview_vault_backup,
 };
 pub use biometric::{
     disable_biometric_unlock, enable_biometric_unlock,
@@ -100,6 +102,7 @@ pub use totp::{
     exec_generate_totp_code, exec_link_totp_to_entry, exec_list_totp_codes, exec_parse_totp_uri,
     generate_totp_code, link_totp_to_entry, list_totp_codes, parse_totp_uri,
 };
+pub use updater::{check_app_update, install_app_update, AppUpdateInfo};
 pub use vault::{
     change_master_password, delete_local_vault, exec_change_master_password,
     exec_delete_local_vault, exec_get_auto_lock_timeout, exec_get_vault_status, exec_init_vault,

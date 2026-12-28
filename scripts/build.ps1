@@ -414,6 +414,25 @@ try {
       $nsisSrc = Join-Path $RepoRoot "src-tauri\target\release\bundle\nsis\PassVisor_${Version}_x64-setup.exe"
       if (-not (Test-Path $nsisSrc)) { throw "Expected NSIS installer not found: $nsisSrc" }
       Copy-Item $nsisSrc (Join-Path $BuildsDir "PassVisor_${Version}_x64-setup.exe") -Force
+      $nsisSigSrc = "$nsisSrc.sig"
+      if (Test-Path $nsisSigSrc) {
+        Copy-Item $nsisSigSrc (Join-Path $BuildsDir "PassVisor_${Version}_x64-setup.exe.sig") -Force
+        $sigContent = (Get-Content $nsisSigSrc -Raw).Trim()
+        $latestManifest = [ordered]@{
+          version   = "v$Version"
+          notes     = "PassVisor v$Version release. See GitHub Release notes for full details."
+          pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          platforms = [ordered]@{
+            "windows-x86_64" = [ordered]@{
+              signature = $sigContent
+              url       = "https://github.com/MinkWungNe/PassVisor/releases/download/v${Version}/PassVisor_${Version}_x64-setup.exe"
+            }
+          }
+        } | ConvertTo-Json -Depth 5
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText((Join-Path $BuildsDir "latest.json"), $latestManifest, $utf8NoBom)
+        Write-Ok "Generated signed updater manifest .builds\latest.json"
+      }
     }
     if ($buildMsi) {
       $msiSrc = Join-Path $RepoRoot "src-tauri\target\release\bundle\msi\PassVisor_${Version}_x64_en-US.msi"

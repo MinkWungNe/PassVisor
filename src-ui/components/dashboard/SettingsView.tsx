@@ -68,6 +68,16 @@ import { Button } from "../common/Button";
 import { Input } from "../common/Input";
 import { Modal } from "../common/Modal";
 import { FormErrorSlot } from "../common/FormErrorSlot";
+import { UpdateAvailableModal } from "../common/UpdateAvailableModal";
+import {
+  type AppUpdateInfo,
+  checkAppUpdate,
+  getAutoCheckUpdates,
+  hasAndroidPlayUpdater,
+  setAutoCheckUpdates,
+  setIgnoredUpdateVersion,
+  triggerAndroidPlayUpdateCheck,
+} from "../../services/updater";
 import { getErrorMessage } from "../../utils/error";
 import { isAndroidPlatform } from "../../utils/platform";
 import { saveTextFile } from "../../services/fileTransfer";
@@ -194,6 +204,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const recoveryWarnId = useId();
   const disconnectDescId = useId();
   const disconnectCancelRef = useRef<HTMLButtonElement | null>(null);
+  const [autoCheckUpdates, setAutoCheckUpdatesState] = useState<boolean>(() =>
+    getAutoCheckUpdates()
+  );
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [foundUpdate, setFoundUpdate] = useState<AppUpdateInfo | null>(null);
   const [internalMobileSection, setInternalMobileSection] =
     useState<MobileSettingsSection | null>(null);
 
@@ -1359,6 +1374,77 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Software Updates card */}
+      <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              {t("updater.autoCheckTitle")}
+            </span>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              {t("updater.autoCheckDesc")}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoCheckUpdates}
+            aria-label={t("updater.autoCheckTitle")}
+            onClick={() => {
+              const next = !autoCheckUpdates;
+              setAutoCheckUpdatesState(next);
+              setAutoCheckUpdates(next);
+            }}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+              autoCheckUpdates
+                ? "bg-zinc-900 dark:bg-zinc-100"
+                : "bg-zinc-200 dark:bg-zinc-700"
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white dark:bg-zinc-950 transition-transform ${
+                autoCheckUpdates ? "translate-x-6" : "translate-x-1"
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="pt-2.5 border-t border-zinc-200/80 dark:border-zinc-800/80 flex items-center justify-between gap-3">
+          <span className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
+            {t("updater.sectionTitle")}
+          </span>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            isLoading={isCheckingUpdate}
+            onClick={async () => {
+              if (isCheckingUpdate) return;
+              if (hasAndroidPlayUpdater()) {
+                triggerAndroidPlayUpdateCheck(true);
+                return;
+              }
+              setIsCheckingUpdate(true);
+              try {
+                const info = await checkAppUpdate();
+                if (info.available) {
+                  setFoundUpdate(info);
+                } else {
+                  onNotify?.(t("updater.upToDateToast"), "info");
+                }
+              } catch {
+                onNotify?.(t("updater.errCheckFailed"), "error");
+              } finally {
+                setIsCheckingUpdate(false);
+              }
+            }}
+          >
+            <RefreshCw size={13} />
+            <span>{isCheckingUpdate ? t("updater.checkingBtn") : t("updater.checkNowBtn")}</span>
+          </Button>
+        </div>
+      </div>
     </div>
   );
 
@@ -1894,6 +1980,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onClose={() => setIsBackupModalOpen(false)}
         onNotify={(msg, type) => onNotify?.(msg, type)}
         onImported={() => onVaultChanged?.()}
+      />
+
+      <UpdateAvailableModal
+        isOpen={Boolean(foundUpdate)}
+        updateInfo={foundUpdate}
+        onClose={() => setFoundUpdate(null)}
+        onSkipVersion={(ver) => setIgnoredUpdateVersion(ver)}
+        onNotify={onNotify}
       />
     </div>
   );

@@ -2,12 +2,13 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-const OAUTH_ENV_KEYS: &[&str] = &[
+const COMPILE_TIME_ENV_KEYS: &[&str] = &[
     "PASSVISOR_GDRIVE_CLIENT_ID",
     "PASSVISOR_GDRIVE_CLIENT_SECRET",
     "PASSVISOR_GDRIVE_ANDROID_CLIENT_ID",
     "PASSVISOR_GDRIVE_WEB_CLIENT_ID",
     "PASSVISOR_ONEDRIVE_CLIENT_ID",
+    "PASSVISOR_UPDATER_PUBKEY",
 ];
 
 fn parse_dotenv(path: &Path) -> HashMap<String, String> {
@@ -42,7 +43,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../.env");
 
     let dotenv_map = parse_dotenv(dotenv_path);
-    for key in OAUTH_ENV_KEYS {
+    for key in COMPILE_TIME_ENV_KEYS {
         println!("cargo:rerun-if-env-changed={}", key);
         if std::env::var_os(key).is_none() {
             if let Some(val) = dotenv_map.get(*key) {

@@ -24,7 +24,6 @@ import {
 } from "lucide-react";
 import { ConflictMode, ExportFormat, ThirdPartyFormat } from "../../types";
 import {
-  exportVaultBackup,
   exportVaultWithReauth,
   importThirdParty,
   importVaultBackup,
@@ -275,8 +274,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
     if (busyRef.current || isBusy) return;
     setError(null);
 
-    const requiresMasterReauth = exportFormat !== "pv_backup";
-    if (requiresMasterReauth && !exportMasterPassword) {
+    if (!exportMasterPassword) {
       setError(t("export.errEmptyMaster"));
       return;
     }
@@ -305,16 +303,12 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
         return;
       }
 
-      if (requiresMasterReauth || exportMasterPassword) {
-        await exportVaultWithReauth(
-          targetPath,
-          exportFormat,
-          exportMasterPassword,
-          exportFormat !== "plaintext_csv" && useCustomPassword ? customPassword : null
-        );
-      } else {
-        await exportVaultBackup(targetPath, useCustomPassword ? customPassword : null);
-      }
+      await exportVaultWithReauth(
+        targetPath,
+        exportFormat,
+        exportMasterPassword,
+        exportFormat !== "plaintext_csv" && useCustomPassword ? customPassword : null
+      );
       resetFlowState();
       onNotify(
         exportFormat === "pv_backup" ? t("backup.exportSuccess") : t("export.successToast"),
@@ -476,7 +470,6 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
   const activeSourceMeta = IMPORT_SOURCES.find((s) => s.id === importSource) ?? IMPORT_SOURCES[0];
   const exportFormId = useId();
   const unlockFormId = useId();
-  const isDirectMasterExport = exportFormat === "pv_backup" && !useCustomPassword;
 
   const selectImportSource = (id: ImportSource) => {
     setImportSource(id);
@@ -494,31 +487,18 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
           <Button type="button" variant="secondary" size="sm" onClick={handleClose} disabled={isBusy}>
             {t("common.cancel")}
           </Button>
-          {isDirectMasterExport ? (
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              isLoading={isBusy}
-              onClick={(e) => void handleExport(e)}
-            >
-              <Download size={14} />
-              <span>{isBusy ? t("backup.exporting") : t("backup.exportBtn")}</span>
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              onClick={() => {
-                setError(null);
-                setExportStep(2);
-              }}
-            >
-              <span>{t("backup.nextBtn")}</span>
-              <ArrowRight size={14} />
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={() => {
+              setError(null);
+              setExportStep(2);
+            }}
+          >
+            <span>{t("backup.nextBtn")}</span>
+            <ArrowRight size={14} />
+          </Button>
         </div>
       ) : (
         <div className="flex justify-between gap-2">
@@ -641,17 +621,15 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
           ))}
         </div>
 
-        {/* 2-Step Progress Bar (hidden when direct 1-step Master export is active) */}
-        {!(tab === "export" && isDirectMasterExport) && (
-          <WizardStepper
-            step={tab === "export" ? exportStep : importStep}
-            labels={
-              tab === "export"
-                ? [t("backup.stepExport1"), t("backup.stepExport2")]
-                : [t("backup.stepImport1"), t("backup.stepImport2")]
-            }
-          />
-        )}
+        {/* 2-Step Progress Bar */}
+        <WizardStepper
+          step={tab === "export" ? exportStep : importStep}
+          labels={
+            tab === "export"
+              ? [t("backup.stepExport1"), t("backup.stepExport2")]
+              : [t("backup.stepImport1"), t("backup.stepImport2")]
+          }
+        />
 
         {tab === "export" ? (
           exportStep === 1 ? (
@@ -759,36 +737,22 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
                 </div>
               )}
 
-              {isDirectMasterExport && (
-                <>
-                  <div className="flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-400 leading-relaxed">
-                    <Info size={15} aria-hidden="true" className="shrink-0" />
-                    <p className="text-pretty">
-                      <strong className="font-bold">{t("backup.warningPrefix")}</strong>{" "}
-                      <span>{t("backup.warningForgetPwd")}</span>
-                    </p>
-                  </div>
-                  <FormErrorSlot error={error} />
-                </>
-              )}
             </div>
           ) : (
             <form id={exportFormId} onSubmit={handleExport} className="flex flex-col gap-4">
-              {exportFormat !== "pv_backup" && (
-                <Input
-                  label={t("export.masterPasswordLabel")}
-                  isPassword
-                  value={exportMasterPassword}
-                  onChange={(e) => {
-                    setExportMasterPassword(e.target.value);
-                    setError(null);
-                  }}
-                  placeholder={t("export.masterPasswordPlaceholder")}
-                  disabled={isBusy}
-                  spotlight
-                  autoFocus
-                />
-              )}
+              <Input
+                label={t("export.masterPasswordLabel")}
+                isPassword
+                value={exportMasterPassword}
+                onChange={(e) => {
+                  setExportMasterPassword(e.target.value);
+                  setError(null);
+                }}
+                placeholder={t("export.masterPasswordPlaceholder")}
+                disabled={isBusy}
+                spotlight
+                autoFocus
+              />
               {exportFormat === "plaintext_csv" ? (
                 <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
                   {t("export.formatCsvDesc")}
@@ -810,7 +774,6 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
                     placeholder={t("backup.customPwdPlaceholder")}
                     disabled={isBusy}
                     spotlight
-                    autoFocus={exportFormat === "pv_backup"}
                   />
                   <Input
                     label={t("backup.confirmCustomPwdLabel")}

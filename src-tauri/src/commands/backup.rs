@@ -161,6 +161,7 @@ fn normalize_optional_password(raw: Option<String>) -> Option<Zeroizing<String>>
 // Return:
 //   - Result<Vec<u8>, CommandError>: Encrypted `.pvbackup` payload bytes.
 // ----------------------------------------------------------------------------
+#[cfg(test)]
 pub async fn exec_export_vault_backup_bytes(
     state: &AppState,
     backup_password: Option<Zeroizing<String>>,
@@ -305,23 +306,6 @@ pub async fn export_vault_with_reauth(
         normalize_optional_password(backup_password),
     )
     .await?;
-    let byte_len = bytes.len();
-    write_user_selected_bytes(&app, state.db_path.as_deref(), &file_path, &bytes)?;
-    Ok(byte_len)
-}
-
-/// Exports all vault categories and entries into an encrypted `.pvbackup` file.
-#[tauri::command]
-pub async fn export_vault_backup(
-    window: tauri::WebviewWindow,
-    app: AppHandle,
-    state: State<'_, AppState>,
-    file_path: String,
-    backup_password: Option<String>,
-) -> Result<usize, CommandError> {
-    ensure_window_label(window.label(), "main")?;
-    let normalized_pwd = normalize_optional_password(backup_password);
-    let bytes = exec_export_vault_backup_bytes(&state, normalized_pwd).await?;
     let byte_len = bytes.len();
     write_user_selected_bytes(&app, state.db_path.as_deref(), &file_path, &bytes)?;
     Ok(byte_len)
