@@ -28,6 +28,7 @@ import { SearchBar } from "../common/SearchBar";
 import { Tooltip } from "../common/Tooltip";
 import { Button } from "../common/Button";
 import { SpotlightBorder } from "../common/SpotlightBorder";
+import { generateUuid } from "../../utils/uuid";
 import { useAnimatedPresence } from "../../hooks/useAnimatedPresence";
 import { TotpFabSpeedDial } from "../mobile/TotpFabSpeedDial";
 import { formatTotpDigits, TotpCountdownRing } from "./TotpFieldView";
@@ -294,7 +295,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
         ...(issuer && account
           ? [
               {
-                id: crypto.randomUUID(),
+                id: generateUuid(),
                 label: "Account",
                 field_type: "text" as const,
                 value: account,
@@ -302,7 +303,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
             ]
           : []),
         {
-          id: crypto.randomUUID(),
+          id: generateUuid(),
           label: "2FA Authenticator",
           field_type: "totp" as const,
           value: uri,
@@ -310,7 +311,7 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
       ];
 
       const payload: VaultEntry = {
-        id: crypto.randomUUID(),
+        id: generateUuid(),
         title,
         category: "totp",
         is_favorite: false,

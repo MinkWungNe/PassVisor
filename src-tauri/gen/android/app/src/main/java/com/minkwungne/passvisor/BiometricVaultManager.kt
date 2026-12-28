@@ -14,7 +14,9 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import java.lang.ref.WeakReference
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -279,6 +281,9 @@ object BiometricVaultManager {
     } catch (e: KeyPermanentlyInvalidatedException) {
       deleteKey(keyAlias)
       return BiometricResult("INVALIDATED", null, e.message ?: "Biometric key invalidated")
+    } catch (e: UnrecoverableKeyException) {
+      deleteKey(keyAlias)
+      return BiometricResult("INVALIDATED", null, e.message ?: "Biometric key unrecoverable")
     } catch (e: Throwable) {
       return BiometricResult("ERROR", null, e.message ?: "Failed to unwrap master key")
     }
@@ -467,7 +472,9 @@ object BiometricVaultManager {
       }
     }
 
-    latch.await()
+    if (!latch.await(120L, TimeUnit.SECONDS)) {
+      throw BiometricPromptFlowException("CANCELLED", "Biometric authentication timed out")
+    }
     flowError?.let { throw it }
   }
 
@@ -552,7 +559,9 @@ object BiometricVaultManager {
       }
     }
 
-    latch.await()
+    if (!latch.await(120L, TimeUnit.SECONDS)) {
+      throw BiometricPromptFlowException("CANCELLED", "Biometric authentication timed out")
+    }
     flowError?.let { throw it }
     return outCipher
   }

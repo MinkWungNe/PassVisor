@@ -491,10 +491,11 @@ impl BiometricBackend for WindowsBiometricBackend {
                     metadata: meta,
                 })
             }
-            Err(tpm_err) => {
+            Err(_tpm_err) => {
                 // shortcut: DPAPI fallback is gated only by UserConsentVerifier in-process (entropy lives in vault.db);
                 // upgrade to KeyCredentialManager / UI-protected CNG when hardware test matrix covers it.
-                eprintln!("[PassVisor] TPM CNG wrap unavailable, falling back to DPAPI: {tpm_err}");
+                #[cfg(debug_assertions)]
+                eprintln!("[PassVisor] TPM CNG wrap unavailable, falling back to DPAPI: {_tpm_err}");
                 let wrapped_key = dpapi_wrap_key(&ctx.vault_id, &ctx.device_id, master_key)?;
                 let meta = serde_json::to_string(&WindowsSlotMetadata {
                     provider: PROVIDER_DPAPI.to_string(),

@@ -17,6 +17,7 @@ import { FormErrorSlot } from "../common/FormErrorSlot";
 import { Tooltip } from "../common/Tooltip";
 import { SpotlightBorder } from "../common/SpotlightBorder";
 import { QrScannerModal } from "./QrScannerModal";
+import { generateUuid } from "../../utils/uuid";
 
 export interface TotpFormProps {
   editingEntry: VaultEntry | null;
@@ -228,7 +229,7 @@ export const TotpForm: React.FC<TotpFormProps> = ({
             fields: [
               ...target.fields,
               {
-                id: crypto.randomUUID(),
+                id: generateUuid(),
                 label:
                   serviceName.trim() && serviceName.trim() !== target.title
                     ? serviceName.trim()
@@ -255,13 +256,13 @@ export const TotpForm: React.FC<TotpFormProps> = ({
       const fields = isEditing
         ? [
             {
-              id: existingTextId ?? crypto.randomUUID(),
+              id: existingTextId ?? generateUuid(),
               label: "Account",
               field_type: "text" as const,
               value: accountName.trim(),
             },
             {
-              id: existingTotpId ?? crypto.randomUUID(),
+              id: existingTotpId ?? generateUuid(),
               label: "2FA Authenticator",
               field_type: "totp" as const,
               value: cleanSecret,
@@ -273,7 +274,7 @@ export const TotpForm: React.FC<TotpFormProps> = ({
               return resolvedAccount
                 ? [
                     {
-                      id: crypto.randomUUID(),
+                      id: generateUuid(),
                       label: "Account",
                       field_type: "text" as const,
                       value: resolvedAccount,
@@ -282,7 +283,7 @@ export const TotpForm: React.FC<TotpFormProps> = ({
                 : [];
             })(),
             {
-              id: crypto.randomUUID(),
+              id: generateUuid(),
               label: "2FA Authenticator",
               field_type: "totp" as const,
               value: cleanSecret,
@@ -290,7 +291,7 @@ export const TotpForm: React.FC<TotpFormProps> = ({
           ];
 
       const payload: VaultEntry = {
-        id: editingEntry ? editingEntry.id : crypto.randomUUID(),
+        id: editingEntry ? editingEntry.id : generateUuid(),
         title: resolvedTitle,
         category: "totp",
         is_favorite: editingEntry ? editingEntry.is_favorite : false,

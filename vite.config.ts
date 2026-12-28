@@ -17,6 +17,11 @@ export default defineConfig(() => ({
   define: {
     __APP_VERSION__: JSON.stringify(pkgJson.version),
   },
+  build: {
+    // Keep bundle syntax compatible with older Android 8.0+ System WebView builds
+    target: ["chrome80", "es2020"],
+    sourcemap: false,
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

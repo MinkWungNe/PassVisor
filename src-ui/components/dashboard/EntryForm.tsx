@@ -28,6 +28,7 @@ import { SpotlightBorder } from "../common/SpotlightBorder";
 import { useI18n } from "../../i18n";
 import { useFormError } from "../../hooks/useFormError";
 import { usePointerSortable } from "../../hooks/usePointerSortable";
+import { generateUuid } from "../../utils/uuid";
 import { isAndroidPlatform } from "../../utils/platform";
 import { QrScannerModal } from "./QrScannerModal";
 import { AndroidAppPickerModal } from "./AndroidAppPickerModal";
@@ -474,7 +475,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
 
     const now = Math.floor(Date.now() / 1000);
     const entryPayload: VaultEntry = {
-      id: initialEntry ? initialEntry.id : crypto.randomUUID(),
+      id: initialEntry ? initialEntry.id : generateUuid(),
       title: trimmedTitle,
       category: template,
       categories: finalCategories,

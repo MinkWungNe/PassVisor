@@ -69,9 +69,14 @@ class MainActivity : TauriActivity() {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
           ?: return false
         val clip = ClipData.newPlainText("PassVisor", text)
-        if (isSensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (isSensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+          val sensitiveKey = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ClipDescription.EXTRA_IS_SENSITIVE
+          } else {
+            "android.content.extra.IS_SENSITIVE"
+          }
           clip.description.extras = PersistableBundle().apply {
-            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            putBoolean(sensitiveKey, true)
           }
         }
         cm.setPrimaryClip(clip)
@@ -104,6 +109,20 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+    webView.settings.apply {
+      allowFileAccess = false
+      allowContentAccess = false
+      @Suppress("DEPRECATION")
+      allowFileAccessFromFileURLs = false
+      @Suppress("DEPRECATION")
+      allowUniversalAccessFromFileURLs = false
+      setGeolocationEnabled(false)
+      javaScriptCanOpenWindowsAutomatically = false
+      setSupportMultipleWindows(false)
+      @Suppress("DEPRECATION")
+      saveFormData = false
+    }
     webViewRef = webView
     webView.addJavascriptInterface(InsetsBridge(), "AndroidInsets")
     webView.addJavascriptInterface(ClipboardBridge(), "AndroidClipboard")

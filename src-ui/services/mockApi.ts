@@ -4,6 +4,7 @@
 //              localStorage simulated vault data for fast browser UI/UX design.
 // ============================================================================
 
+import { generateUuid } from "../utils/uuid";
 import {
   AndroidAutofillStatus,
   AttachmentMeta,
@@ -535,7 +536,7 @@ class MockVaultService {
 
     const now = Math.floor(Date.now() / 1000);
     const cat: CustomCategory = {
-      id: crypto.randomUUID(),
+      id: generateUuid(),
       name: check.name,
       created_at: now,
       updated_at: now,
@@ -703,11 +704,11 @@ class MockVaultService {
           this.entries[existingIdx] = { ...entry, id: this.entries[existingIdx].id };
           overwritten += 1;
         } else {
-          this.entries.push({ ...entry, id: crypto.randomUUID() });
+          this.entries.push({ ...entry, id: generateUuid() });
           imported += 1;
         }
       } else {
-        this.entries.push({ ...entry, id: entry.id || crypto.randomUUID() });
+        this.entries.push({ ...entry, id: entry.id || generateUuid() });
         imported += 1;
       }
     }
@@ -891,7 +892,7 @@ class MockVaultService {
     for (const tf of totpFields) {
       target.fields.push({
         ...tf,
-        id: usedIds.has(tf.id) ? crypto.randomUUID() : tf.id,
+        id: usedIds.has(tf.id) ? generateUuid() : tf.id,
       });
     }
     target.is_favorite = target.is_favorite || standalone.is_favorite;
@@ -1597,10 +1598,10 @@ class MockVaultService {
     const now = Math.floor(Date.now() / 1000);
     const copy: MockEntryRecord = {
       ...src,
-      id: crypto.randomUUID(),
+      id: generateUuid(),
       title: `${src.title.trim()} (Copy)`,
       is_favorite: false,
-      fields: src.fields.map((f) => ({ ...f, id: crypto.randomUUID() })),
+      fields: src.fields.map((f) => ({ ...f, id: generateUuid() })),
       password_history: [],
       categories: src.categories ? [...src.categories] : [src.category],
       template: src.template ?? null,
@@ -1678,7 +1679,7 @@ class MockVaultService {
     const now = Math.floor(Date.now() / 1000);
     const filename =
       overrideFilename || webFile?.name || filePath.split(/[/\\]/).pop() || "attachment.bin";
-    const id = crypto.randomUUID();
+    const id = generateUuid();
     const meta: AttachmentMeta = {
       id,
       entry_id: entryId,
@@ -1805,14 +1806,14 @@ function parseMockThirdParty(
       throw new Error(JSON.stringify({ code: "INVALID_INPUT", message: "Invalid Bitwarden JSON." }));
     }
     const entries: VaultEntry[] = data.items.map((item: { name?: string; type?: number; login?: { username?: string; password?: string; uris?: Array<{ uri?: string }> }; notes?: string }) => ({
-      id: crypto.randomUUID(),
+      id: generateUuid(),
       title: item.name || "Untitled",
       category: item.type === 3 ? "card" : item.type === 2 ? "note" : "login",
       is_favorite: false,
       fields: [
-        ...(item.login?.username ? [{ id: crypto.randomUUID(), label: "Username", field_type: "text" as const, value: item.login.username }] : []),
-        ...(item.login?.password ? [{ id: crypto.randomUUID(), label: "Password", field_type: "concealed" as const, value: item.login.password }] : []),
-        ...(item.login?.uris?.[0]?.uri ? [{ id: crypto.randomUUID(), label: "Website", field_type: "url" as const, value: item.login.uris[0].uri }] : []),
+        ...(item.login?.username ? [{ id: generateUuid(), label: "Username", field_type: "text" as const, value: item.login.username }] : []),
+        ...(item.login?.password ? [{ id: generateUuid(), label: "Password", field_type: "concealed" as const, value: item.login.password }] : []),
+        ...(item.login?.uris?.[0]?.uri ? [{ id: generateUuid(), label: "Website", field_type: "url" as const, value: item.login.uris[0].uri }] : []),
       ],
       notes: item.notes || undefined,
       created_at: now,
@@ -1833,14 +1834,14 @@ function parseMockThirdParty(
     const pass = get("password") || get("login_password");
     const url = get("url") || get("login_uri");
     entries.push({
-      id: crypto.randomUUID(),
+      id: generateUuid(),
       title,
       category: "login",
       is_favorite: false,
       fields: [
-        ...(user ? [{ id: crypto.randomUUID(), label: "Username", field_type: "text" as const, value: user }] : []),
-        ...(pass ? [{ id: crypto.randomUUID(), label: "Password", field_type: "concealed" as const, value: pass }] : []),
-        ...(url ? [{ id: crypto.randomUUID(), label: "Website", field_type: "url" as const, value: url }] : []),
+        ...(user ? [{ id: generateUuid(), label: "Username", field_type: "text" as const, value: user }] : []),
+        ...(pass ? [{ id: generateUuid(), label: "Password", field_type: "concealed" as const, value: pass }] : []),
+        ...(url ? [{ id: generateUuid(), label: "Website", field_type: "url" as const, value: url }] : []),
       ],
       created_at: now,
       updated_at: now,

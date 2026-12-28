@@ -38,6 +38,7 @@ import { Button } from "./components/common/Button";
 import { FormErrorSlot } from "./components/common/FormErrorSlot";
 import { Input } from "./components/common/Input";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
+import { generateUuid } from "./utils/uuid";
 import { getErrorCode } from "./utils/error";
 import {
   getHardwareKeyStatus,
@@ -565,19 +566,19 @@ export function App() {
       category: "login",
       fields: [
         {
-          id: crypto.randomUUID(),
+          id: generateUuid(),
           label: t("form.tplUsername"),
           field_type: "text",
           value: accountField?.value ?? "",
         },
         {
-          id: crypto.randomUUID(),
+          id: generateUuid(),
           label: t("form.tplPassword"),
           field_type: "concealed",
           value: "",
         },
         {
-          id: crypto.randomUUID(),
+          id: generateUuid(),
           label: t("form.tplUrl"),
           field_type: "url",
           value: "",

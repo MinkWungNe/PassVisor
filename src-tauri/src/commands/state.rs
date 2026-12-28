@@ -427,4 +427,69 @@ mod tests {
         assert!(!cap_json.contains("\"opener:default\""));
         assert!(cap_json.contains("\"opener:allow-open-url\""));
     }
+
+    #[test]
+    fn test_platform_configs_enforce_android_and_windows_hardening() {
+        // PLAT-05: Tauri CSP, Windows WebView2 autofill, and Android minSdk alignment
+        let tauri_conf = include_str!("../../tauri.conf.json");
+        assert!(tauri_conf.contains("frame-ancestors 'none'"));
+        assert!(tauri_conf.contains("frame-src 'none'"));
+        assert!(tauri_conf.contains("form-action 'none'"));
+        assert!(tauri_conf.contains("object-src 'none'"));
+        assert!(tauri_conf.contains("\"generalAutofillEnabled\": false"));
+        assert!(tauri_conf.contains("\"minSdkVersion\": 26"));
+
+        // Release Cargo profile: no devtools feature, stripped release symbols, abort on panic
+        let cargo_toml = include_str!("../../Cargo.toml");
+        assert!(!cargo_toml.contains("\"devtools\""));
+        assert!(cargo_toml.contains("strip = true"));
+        assert!(cargo_toml.contains("panic = \"abort\""));
+
+        // PLAT-02: AndroidManifest disables cloud backup and D2D transfer
+        let manifest = include_str!("../../gen/android/app/src/main/AndroidManifest.xml");
+        assert!(manifest.contains("android:allowBackup=\"false\""));
+        assert!(manifest.contains("android:fullBackupContent=\"@xml/backup_rules\""));
+        assert!(manifest.contains("android:dataExtractionRules=\"@xml/data_extraction_rules\""));
+        assert!(manifest.contains("android:usesCleartextTraffic=\"${usesCleartextTraffic}\""));
+
+        let d2d_rules = include_str!("../../gen/android/app/src/main/res/xml/data_extraction_rules.xml");
+        assert!(d2d_rules.contains("<device-transfer>"));
+        assert!(d2d_rules.contains("<exclude domain=\"database\" path=\".\" />"));
+
+        // PLAT-01 & FLAG_SECURE across all Android activities
+        let main_activity = include_str!(
+            "../../gen/android/app/src/main/java/com/minkwungne/passvisor/MainActivity.kt"
+        );
+        assert!(main_activity.contains("WindowManager.LayoutParams.FLAG_SECURE"));
+        assert!(main_activity.contains("WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)"));
+        assert!(main_activity.contains("allowFileAccess = false"));
+        assert!(main_activity.contains("allowContentAccess = false"));
+        assert!(main_activity.contains("setGeolocationEnabled(false)"));
+
+        let autofill_activity = include_str!(
+            "../../gen/android/app/src/main/java/com/minkwungne/passvisor/AutofillAuthActivity.kt"
+        );
+        assert!(autofill_activity.contains("WindowManager.LayoutParams.FLAG_SECURE"));
+
+        let qr_activity = include_str!(
+            "../../gen/android/app/src/main/java/com/minkwungne/passvisor/QrScannerActivity.kt"
+        );
+        assert!(qr_activity.contains("WindowManager.LayoutParams.FLAG_SECURE"));
+
+        // PLAT-04: Android 8.0+ Keystore unrecoverable key & bounded BiometricPrompt latch
+        let bio_mgr = include_str!(
+            "../../gen/android/app/src/main/java/com/minkwungne/passvisor/BiometricVaultManager.kt"
+        );
+        assert!(bio_mgr.contains("UnrecoverableKeyException"));
+        assert!(!bio_mgr.contains("latch.await()"));
+
+        // PLAT-07: Android release build hardening & ProGuard log stripping
+        let gradle = include_str!("../../gen/android/app/build.gradle.kts");
+        assert!(gradle.contains("minSdk = 26"));
+        assert!(gradle.contains("isDebuggable = false"));
+        assert!(gradle.contains("isJniDebuggable = false"));
+
+        let proguard = include_str!("../../gen/android/app/proguard-rules.pro");
+        assert!(proguard.contains("-assumenosideeffects class android.util.Log"));
+    }
 }

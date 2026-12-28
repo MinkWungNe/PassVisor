@@ -61,6 +61,8 @@ android {
             }
         }
         getByName("release") {
+            isDebuggable = false
+            isJniDebuggable = false
             if (hasReleaseKeystore) {
                 signingConfig = signingConfigs.getByName("release")
             }
