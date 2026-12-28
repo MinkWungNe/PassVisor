@@ -446,7 +446,11 @@ try {
       $env:CARGO_PROFILE_RELEASE_STRIP = "false"
       $env:CARGO_PROFILE_RELEASE_DEBUG = "line-tables-only"
       $dAab = Invoke-CheckedCommand "Android Play Store AAB" {
-        npx tauri android build --aab --target $aabTarget
+        if ($aabTarget -eq "universal") {
+          npx tauri android build --aab --target aarch64 --target armv7 --target x86_64
+        } else {
+          npx tauri android build --aab --target $aabTarget
+        }
       }
     } finally {
       if ($null -eq $prevCargoStrip) {

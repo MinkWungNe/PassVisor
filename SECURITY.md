@@ -67,12 +67,12 @@ Always download binaries only from [GitHub Releases](https://github.com/MinkWung
 ```powershell
 # Windows: compare SHA-256 of installer/portable artifacts against release notes
 Get-FileHash .\passvisor.exe -Algorithm SHA256
-Get-FileHash .\PassVisor-v0.8.0-x64-portable.zip -Algorithm SHA256
+Get-FileHash .\PassVisor-v0.8.1-x64-portable.zip -Algorithm SHA256
 ```
 
 ```bash
 # Android: verify APK signing certificate fingerprint before installing
-apksigner verify --print-certs PassVisor-v0.8.0-android-release.apk
+apksigner verify --print-certs PassVisor-v0.8.1-android-release.apk
 ```
 
 Official PassVisor Android signing certificate **SHA-256**:
