@@ -85,11 +85,11 @@ export function useVault(): VaultHookState {
     refreshStatus();
   }, [refreshStatus]);
 
-  // Periodic polling only when unlocked to detect auto-lock expiration
+  // Periodic polling + immediate resume check when unlocked to detect auto-lock expiration
   useEffect(() => {
     if (!status?.is_unlocked) return;
 
-    const interval = setInterval(() => {
+    const verifyUnlocked = () => {
       getVaultStatus()
         .then((s) => {
           if (!s.is_unlocked) {
@@ -98,9 +98,23 @@ export function useVault(): VaultHookState {
           }
         })
         .catch(() => {});
-    }, 10000);
+    };
 
-    return () => clearInterval(interval);
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        verifyUnlocked();
+      }
+    };
+
+    const interval = setInterval(verifyUnlocked, 10000);
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", verifyUnlocked);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", verifyUnlocked);
+    };
   }, [status?.is_unlocked, refreshBiometricStatus]);
 
   // --------------------------------------------------------------------------
@@ -184,7 +198,7 @@ export function useVault(): VaultHookState {
     try {
       await lockVault();
     } catch (err) {
-      console.warn("Vault lock IPC error:", err);
+      logSafeError("Vault lock IPC error:", err);
     } finally {
       setStatus((prev) => (prev ? { ...prev, is_unlocked: false } : null));
       void refreshBiometricStatus();

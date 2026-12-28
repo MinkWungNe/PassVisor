@@ -85,7 +85,7 @@ describe("BackupImportModal", () => {
     fireEvent.click(screen.getByRole("button", { name: /Custom Password/i }));
     fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
 
-    const pwdInput = screen.getByPlaceholderText("At least 4 characters");
+    const pwdInput = screen.getByPlaceholderText("At least 8 characters");
     const confirmInput = screen.getByPlaceholderText("Re-enter backup password");
 
     fireEvent.change(pwdInput, { target: { value: "BackupSecret1!" } });

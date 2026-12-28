@@ -4,7 +4,7 @@
 //              Neutral Monochromatic Glassmorphism styling.
 // ============================================================================
 
-import React, { useId, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { Tooltip } from "./Tooltip";
 import { SpotlightBorder } from "./SpotlightBorder";
@@ -46,15 +46,23 @@ export const Input: React.FC<InputProps> = ({
   const errorId = `${inputId}-error`;
   const [showPassword, setShowPassword] = useState(false);
 
+  // Reset reveal toggle when field is programmatically cleared or disabled
+  useEffect(() => {
+    if (props.value === "" || props.disabled) {
+      setShowPassword(false);
+    }
+  }, [props.value, props.disabled]);
+
   const effectiveType = isPassword ? (showPassword ? "text" : "password") : type;
-  const sensitiveInputAttrs = isPassword
-    ? {
-        autoComplete: "off",
-        autoCorrect: "off",
-        autoCapitalize: "none",
-        spellCheck: false,
-      }
-    : {};
+  const sensitiveInputAttrs =
+    isPassword || type === "password"
+      ? {
+          autoComplete: "off",
+          autoCorrect: "off",
+          autoCapitalize: "none",
+          spellCheck: false,
+        }
+      : {};
 
   const describedBy = [ariaDescribedBy, error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
 
@@ -103,9 +111,11 @@ export const Input: React.FC<InputProps> = ({
           <Tooltip content={showPassword ? t("input.hidePassword") : t("input.showPassword")} placement="top">
             <button
               type="button"
+              disabled={props.disabled}
+              aria-pressed={showPassword}
               onClick={() => setShowPassword((prev) => !prev)}
               aria-label={showPassword ? t("input.hidePassword") : t("input.showPassword")}
-              className="absolute right-0 sm:right-1 w-11 h-11 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer transition-colors"
+              className="absolute right-0 sm:right-1 w-11 h-11 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>

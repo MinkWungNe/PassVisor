@@ -96,9 +96,24 @@ export const LABEL_COLOR_TOKENS: Record<
 
 type LabelStyleMap = Record<string, LabelStyle>;
 
+// Deterministic non-reversible dual FNV-1a key so custom label names are never
+// stored in plaintext inside WebView localStorage.
+function hashLabelKey(normalizedName: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < normalizedName.length; i++) {
+    const ch = normalizedName.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= ch ^ (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `h:${h1.toString(36)}_${h2.toString(36)}`;
+}
+
 // ----------------------------------------------------------------------------
 // 1. loadLabelStyles
-// - Loads the persisted map of normalized label names to visual styles.
+// - Loads the persisted map of hashed label keys to visual styles.
 //
 // Return:
 //   - LabelStyleMap: Parsed style map from localStorage, or empty object on error.
@@ -117,6 +132,7 @@ export function loadLabelStyles(): LabelStyleMap {
 // ----------------------------------------------------------------------------
 // 2. getLabelStyle
 // - Looks up the saved color and icon style for a label, falling back to default.
+//   Transparently migrates any legacy plaintext keys to hashed keys.
 //
 // Args:
 //   - labelName: Display name of the custom label.
@@ -125,10 +141,21 @@ export function loadLabelStyles(): LabelStyleMap {
 //   - LabelStyle: Stored style if valid, otherwise DEFAULT_LABEL_STYLE.
 // ----------------------------------------------------------------------------
 export function getLabelStyle(labelName: string): LabelStyle {
-  const key = labelName.trim().toLowerCase();
+  const rawKey = labelName.trim().toLowerCase();
+  if (!rawKey) return DEFAULT_LABEL_STYLE;
+  const hashedKey = hashLabelKey(rawKey);
   const map = loadLabelStyles();
-  const found = map[key];
+  const found = map[hashedKey] ?? map[rawKey];
   if (found && LABEL_COLORS.includes(found.color)) {
+    if (rawKey in map && !(hashedKey in map)) {
+      map[hashedKey] = found;
+      delete map[rawKey];
+      try {
+        window.localStorage.setItem(LABEL_STYLES_KEY, JSON.stringify(map));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
     return found;
   }
   return DEFAULT_LABEL_STYLE;
@@ -136,17 +163,21 @@ export function getLabelStyle(labelName: string): LabelStyle {
 
 // ----------------------------------------------------------------------------
 // 3. saveLabelStyle
-// - Persists a label's visual style and broadcasts a change event for subscribers.
+// - Persists a label's visual style under a hashed key and broadcasts a change event.
 //
 // Args:
 //   - labelName: Display name of the custom label.
 //   - style: Color and icon style configuration to save.
 // ----------------------------------------------------------------------------
 export function saveLabelStyle(labelName: string, style: LabelStyle): void {
-  const key = labelName.trim().toLowerCase();
-  if (!key) return;
+  const rawKey = labelName.trim().toLowerCase();
+  if (!rawKey) return;
+  const hashedKey = hashLabelKey(rawKey);
   const map = loadLabelStyles();
-  map[key] = style;
+  if (rawKey in map) {
+    delete map[rawKey];
+  }
+  map[hashedKey] = style;
   try {
     window.localStorage.setItem(LABEL_STYLES_KEY, JSON.stringify(map));
     window.dispatchEvent(new Event("passvisor-label-styles-changed"));
@@ -165,15 +196,19 @@ export function saveLabelStyle(labelName: string, style: LabelStyle): void {
 //   - style: Optional replacement style; preserves previous style if omitted.
 // ----------------------------------------------------------------------------
 export function renameLabelStyle(oldName: string, newName: string, style?: LabelStyle): void {
-  const oldKey = oldName.trim().toLowerCase();
-  const newKey = newName.trim().toLowerCase();
-  if (!newKey) return;
+  const oldRaw = oldName.trim().toLowerCase();
+  const newRaw = newName.trim().toLowerCase();
+  if (!newRaw) return;
+  const oldHashed = oldRaw ? hashLabelKey(oldRaw) : "";
+  const newHashed = hashLabelKey(newRaw);
   const map = loadLabelStyles();
-  const preserved = style ?? map[oldKey] ?? DEFAULT_LABEL_STYLE;
-  if (oldKey && oldKey !== newKey) {
-    delete map[oldKey];
+  const preserved = style ?? map[oldHashed] ?? map[oldRaw] ?? DEFAULT_LABEL_STYLE;
+  if (oldRaw && oldRaw !== newRaw) {
+    delete map[oldRaw];
+    delete map[oldHashed];
   }
-  map[newKey] = preserved;
+  delete map[newRaw];
+  map[newHashed] = preserved;
   try {
     window.localStorage.setItem(LABEL_STYLES_KEY, JSON.stringify(map));
     window.dispatchEvent(new Event("passvisor-label-styles-changed"));
@@ -190,11 +225,20 @@ export function renameLabelStyle(oldName: string, newName: string, style?: Label
 //   - labelName: Display name of the deleted label.
 // ----------------------------------------------------------------------------
 export function deleteLabelStyle(labelName: string): void {
-  const key = labelName.trim().toLowerCase();
-  if (!key) return;
+  const rawKey = labelName.trim().toLowerCase();
+  if (!rawKey) return;
+  const hashedKey = hashLabelKey(rawKey);
   const map = loadLabelStyles();
-  if (key in map) {
-    delete map[key];
+  let removed = false;
+  if (hashedKey in map) {
+    delete map[hashedKey];
+    removed = true;
+  }
+  if (rawKey in map) {
+    delete map[rawKey];
+    removed = true;
+  }
+  if (removed) {
     try {
       window.localStorage.setItem(LABEL_STYLES_KEY, JSON.stringify(map));
       window.dispatchEvent(new Event("passvisor-label-styles-changed"));

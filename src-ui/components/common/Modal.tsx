@@ -247,7 +247,9 @@ export const Modal: React.FC<ModalProps> = ({
     <div
       style={{ zIndex: 70 + stackDepth * 2 }}
       onClick={isOpen && allowBackdropClose ? onClose : undefined}
-      className={`fixed inset-x-0 bottom-0 ${belowTitleBar ? "top-8" : "top-0"} flex overscroll-contain ${
+      className={`fixed inset-x-0 bottom-0 ${
+        belowTitleBar ? "top-8" : "top-0 pt-[var(--safe-top,env(safe-area-inset-top,0px))]"
+      } flex overscroll-contain ${
         isSheet ? "items-end sm:items-center justify-center p-0 sm:p-4" : "items-center justify-center p-4"
       } ${scrimClass} ${isOpen ? "animate-fade-in" : "animate-fade-out pointer-events-none"}`}
     >
@@ -260,8 +262,8 @@ export const Modal: React.FC<ModalProps> = ({
         tabIndex={-1}
         className={`w-full ${maxWidthClasses} ${
           isSheet
-            ? "max-sm:max-w-none rounded-t-3xl rounded-b-none sm:rounded-3xl max-h-[90dvh] sm:max-h-[90%]"
-            : "rounded-3xl max-h-[90dvh] sm:max-h-[90%]"
+            ? "max-sm:max-w-none rounded-t-3xl rounded-b-none sm:rounded-3xl max-h-[90%]"
+            : "rounded-3xl max-h-[90%]"
         } bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden flex flex-col text-left outline-none ${
           isOpen ? "animate-pop-in" : "animate-pop-out"
         }`}

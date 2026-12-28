@@ -36,6 +36,7 @@ function detectMobilePlatform(): boolean {
 // ----------------------------------------------------------------------------
 export function useResponsiveLayout(): {
   isMobile: boolean;
+  isMobilePlatform: boolean;
   viewportWidth: number;
 } {
   const [viewportWidth, setViewportWidth] = useState<number>(() => {
@@ -57,7 +58,9 @@ export function useResponsiveLayout(): {
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
-  const isMobile = isMobilePlatform || viewportWidth < MOBILE_BREAKPOINT_PX;
+  // Decouple compact viewport layout from mobile OS detection so Android tablets &
+  // unfolded foldables (>= 768px) get the adaptive multi-column master-detail shell.
+  const isMobile = viewportWidth < MOBILE_BREAKPOINT_PX;
 
-  return { isMobile, viewportWidth };
+  return { isMobile, isMobilePlatform, viewportWidth };
 }

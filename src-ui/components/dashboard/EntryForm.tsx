@@ -696,7 +696,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                       onClick={() => handleMoveField(index, "up")}
                       disabled={index === 0}
                       aria-label={t("form.moveUp")}
-                      className={`p-1 rounded-md transition-colors ${
+                      className={`min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1 rounded-md transition-colors ${
                         index === 0
                           ? "text-zinc-300 dark:text-zinc-700 cursor-not-allowed"
                           : "text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
@@ -711,7 +711,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                       onClick={() => handleMoveField(index, "down")}
                       disabled={index === fields.length - 1}
                       aria-label={t("form.moveDown")}
-                      className={`p-1 rounded-md transition-colors ${
+                      className={`min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1 rounded-md transition-colors ${
                         index === fields.length - 1
                           ? "text-zinc-300 dark:text-zinc-700 cursor-not-allowed"
                           : "text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
@@ -744,7 +744,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                         type="button"
                         onClick={() => onOpenGeneratorForField(field.id)}
                         aria-label={t("form.genForField")}
-                        className="p-1 rounded-md text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-white dark:hover:bg-zinc-800 hover:shadow-xs transition-colors cursor-pointer"
+                        className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1 rounded-md text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-white dark:hover:bg-zinc-800 hover:shadow-xs transition-colors cursor-pointer"
                       >
                         <Sparkles size={14} />
                       </button>
@@ -757,7 +757,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                         type="button"
                         onClick={() => setScanTargetFieldId(field.id)}
                         aria-label={t("form.scanQr")}
-                        className="p-1 rounded-md text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-white dark:hover:bg-zinc-800 hover:shadow-xs transition-colors cursor-pointer"
+                        className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1 rounded-md text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-white dark:hover:bg-zinc-800 hover:shadow-xs transition-colors cursor-pointer"
                       >
                         <QrCode size={14} />
                       </button>
@@ -769,7 +769,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                       type="button"
                       onClick={() => handleRemoveField(field.id)}
                       aria-label={t("form.removeField")}
-                      className="p-1 rounded-md text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                      className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1 rounded-md text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                     >
                       <Trash2 size={14} />
                     </button>

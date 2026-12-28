@@ -12,6 +12,7 @@ import { Button } from "./Button";
 import { SpotlightBorder } from "./SpotlightBorder";
 import { GoogleDriveIcon } from "./GoogleDriveIcon";
 import { OneDriveIcon } from "./OneDriveIcon";
+import { isAndroidPlatform } from "../../utils/platform";
 
 export type SyncProviderChoice =
   | "g_drive"
@@ -87,6 +88,7 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
   onS3PathStyleChange,
 }) => {
   const { t } = useI18n();
+  const isAndroid = isAndroidPlatform();
   const [showMoreS3, setShowMoreS3] = useState(Boolean(s3Prefix || !s3PathStyle));
 
   const selectProvider = (next: SyncProviderChoice) => {
@@ -180,10 +182,12 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
 
         {showAdvanced && (
           <div className="flex flex-col gap-3">
-            <div className="grid grid-cols-3 gap-2 p-0.5">
+            <div className={`grid ${isAndroid ? "grid-cols-2" : "grid-cols-3"} gap-2 p-0.5`}>
               {(
                 [
-                  { id: "local_folder" as SyncProviderChoice, label: t("sync.providerLocal"), icon: FolderSync },
+                  ...(!isAndroid
+                    ? [{ id: "local_folder" as SyncProviderChoice, label: t("sync.providerLocal"), icon: FolderSync }]
+                    : []),
                   { id: "web_dav" as SyncProviderChoice, label: "WebDAV", icon: Globe },
                   { id: "s3_compatible" as SyncProviderChoice, label: "S3 / R2", icon: Database },
                 ]
@@ -220,6 +224,10 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
                         onFolderPathChange(e.target.value);
                         onClearError();
                       }}
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       placeholder={t("sync.folderPlaceholder")}
                       spotlight
                       disabled={isBusy}
@@ -250,6 +258,10 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
                     onWebdavUrlChange(e.target.value);
                     onClearError();
                   }}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   placeholder={t("sync.webdavUrlPlaceholder")}
                   spotlight
                   disabled={isBusy}
@@ -261,6 +273,10 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
                     onWebdavUserChange(e.target.value);
                     onClearError();
                   }}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   placeholder={t("sync.webdavUserPlaceholder")}
                   spotlight
                   disabled={isBusy}
@@ -289,6 +305,10 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
                     onS3EndpointChange(e.target.value);
                     onClearError();
                   }}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   placeholder={t("sync.s3EndpointPlaceholder")}
                   spotlight
                   disabled={isBusy}
@@ -301,6 +321,10 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
                       onS3BucketChange(e.target.value);
                       onClearError();
                     }}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
                     placeholder={t("sync.s3BucketPlaceholder")}
                     spotlight
                     disabled={isBusy}
@@ -312,6 +336,10 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
                       onS3RegionChange(e.target.value);
                       onClearError();
                     }}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
                     placeholder={t("sync.s3RegionPlaceholder")}
                     spotlight
                     disabled={isBusy}
@@ -370,6 +398,10 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
                       label={t("sync.s3PrefixLabel")}
                       value={s3Prefix}
                       onChange={(e) => onS3PrefixChange(e.target.value)}
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       placeholder={t("sync.s3PrefixPlaceholder")}
                       spotlight
                       disabled={isBusy}

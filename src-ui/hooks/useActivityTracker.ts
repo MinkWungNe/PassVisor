@@ -6,6 +6,7 @@
 
 import { useEffect, useRef } from "react";
 import { resetActivity } from "../services/tauriApi";
+import { logSafeError } from "../utils/error";
 
 const THROTTLE_INTERVAL_MS = 30000; // 30 seconds throttle to prevent IPC flooding
 
@@ -15,12 +16,18 @@ const THROTTLE_INTERVAL_MS = 30000; // 30 seconds throttle to prevent IPC floodi
 //
 // Args:
 //   - enabled: Boolean flag indicating if active tracking is enabled (when unlocked).
+//   - onSessionExpired: Optional callback triggered if reset_activity fails.
 //
 // Return:
 //   - None.
 // ----------------------------------------------------------------------------
-export function useActivityTracker(enabled: boolean): void {
+export function useActivityTracker(
+  enabled: boolean,
+  onSessionExpired?: () => void
+): void {
   const lastPingTimeRef = useRef<number>(0);
+  const onExpiredRef = useRef(onSessionExpired);
+  onExpiredRef.current = onSessionExpired;
 
   useEffect(() => {
     if (!enabled) return;
@@ -35,7 +42,8 @@ export function useActivityTracker(enabled: boolean): void {
         lastPingTimeRef.current = now;
         resetActivity().catch((err) => {
           // Failure to reset activity indicates session already expired or locked
-          console.debug("Activity ping skipped or session locked:", err);
+          logSafeError("Activity ping skipped or session locked:", err);
+          onExpiredRef.current?.();
         });
       }
     };

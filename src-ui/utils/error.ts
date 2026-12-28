@@ -14,13 +14,39 @@
 // Return:
 //   - string: Formatted error message suitable for display.
 // ----------------------------------------------------------------------------
+function sanitizeDisplayMessage(raw: string, fallback?: string): string {
+  let text = raw.trim();
+  if (!text) return fallback ?? "";
+
+  // Unwrap JSON-formatted Tauri CommandError payloads ({"code","message"})
+  if (text.startsWith("{") && text.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(text) as { message?: unknown };
+      if (typeof parsed.message === "string" && parsed.message.trim()) {
+        text = parsed.message.trim();
+      }
+    } catch {
+      // Keep original text if not valid JSON
+    }
+  }
+
+  // In production builds, redact local filesystem paths before displaying to UI
+  if (!import.meta.env.DEV) {
+    text = text
+      .replace(/[A-Za-z]:\\[^\s"'<>|]+/g, "[local-path]")
+      .replace(/\/(?:data|storage|Users|home|var|tmp|mnt)\/[^\s"'<>|]+/g, "[local-path]");
+  }
+
+  return text || fallback || "";
+}
+
 export function getErrorMessage(err: unknown, fallback?: string): string {
   if (typeof err === "object" && err !== null && "message" in err) {
     const msg = String((err as { message: unknown }).message);
-    if (msg) return msg;
+    if (msg) return sanitizeDisplayMessage(msg, fallback);
   }
-  if (typeof err === "string" && err) return err;
-  return fallback ?? String(err);
+  if (typeof err === "string" && err) return sanitizeDisplayMessage(err, fallback);
+  return fallback ?? sanitizeDisplayMessage(String(err));
 }
 
 // ----------------------------------------------------------------------------

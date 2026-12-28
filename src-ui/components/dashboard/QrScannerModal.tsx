@@ -58,6 +58,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const timerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraSessionRef = useRef(0);
+  const validatingRef = useRef(false);
 
   const [status, setStatus] = useState<"loading" | "streaming" | "denied" | "native">("loading");
   const [error, setError] = useState<string | null>(null);
@@ -65,10 +66,11 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
   // --------------------------------------------------------------------------
   // Handler: stopCamera
-  // - Clears the frame-polling interval and releases all active MediaStream tracks.
+  // - Clears the frame-polling interval, canvas buffer, and MediaStream tracks.
   // --------------------------------------------------------------------------
   const stopCamera = useCallback(() => {
     cameraSessionRef.current += 1;
+    validatingRef.current = false;
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
@@ -79,6 +81,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     }
     if (videoRef.current) {
       videoRef.current.srcObject = null;
+    }
+    if (canvasRef.current) {
+      canvasRef.current.width = 0;
+      canvasRef.current.height = 0;
     }
   }, []);
 
@@ -144,6 +150,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       setStatus("streaming");
 
       timerRef.current = window.setInterval(() => {
+        if (validatingRef.current) return;
         const video = videoRef.current;
         const canvas = canvasRef.current;
         if (!video || !canvas || video.readyState < 2 || video.videoWidth === 0) return;
@@ -157,7 +164,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const decoded = jsQR(imgData.data, imgData.width, imgData.height);
         if (decoded?.data) {
-          void validateAndAccept(decoded.data);
+          validatingRef.current = true;
+          void validateAndAccept(decoded.data).finally(() => {
+            validatingRef.current = false;
+          });
         }
       }, 150);
     } catch {
@@ -171,7 +181,10 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     try {
       const result = await scanAndroidQrCode(t("qr.modalTitle"), t("qr.hint"));
       if (result.status === "OK" && result.content) {
-        await validateAndAccept(result.content);
+        const ok = await validateAndAccept(result.content);
+        if (!ok) {
+          setStatus("denied");
+        }
       } else if (result.status === "CANCELLED") {
         onClose();
       } else {
@@ -211,31 +224,36 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     if (!file) return;
     setError(null);
 
+    const MAX_QR_IMAGE_BYTES = 15 * 1024 * 1024;
+    const MAX_QR_DIMENSION = 1600;
+    if (file.size > MAX_QR_IMAGE_BYTES) {
+      setError(t("qr.invalidQr"));
+      return;
+    }
+
+    const canvas = canvasRef.current ?? document.createElement("canvas");
+    let objectUrl: string | null = null;
     try {
-      const [{ default: jsQR }, dataUrl] = await Promise.all([
+      objectUrl = URL.createObjectURL(file);
+      const [{ default: jsQR }, img] = await Promise.all([
         import("jsqr"),
-        new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result ?? ""));
-          reader.onerror = () => reject(reader.error);
-          reader.readAsDataURL(file);
+        new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = reject;
+          el.src = objectUrl!;
         }),
       ]);
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = reject;
-        el.src = dataUrl;
-      });
-      const canvas = canvasRef.current ?? document.createElement("canvas");
-      canvas.width = img.width;
-      canvas.height = img.height;
+
+      const scale = Math.min(1, MAX_QR_DIMENSION / Math.max(img.width || 1, img.height || 1));
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
       if (!ctx) {
         setError(t("qr.invalidQr"));
         return;
       }
-      ctx.drawImage(img, 0, 0);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const decoded = jsQR(data.data, data.width, data.height);
       if (!decoded?.data) {
@@ -245,6 +263,12 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       await validateAndAccept(decoded.data);
     } catch {
       setError(t("qr.invalidQr"));
+    } finally {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+      canvas.width = 0;
+      canvas.height = 0;
     }
   };
 

@@ -127,6 +127,7 @@ export const AndroidAppPickerModal: React.FC<AndroidAppPickerModalProps> = ({
                 <button
                   key={app.package_name}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => onTogglePackage(app.package_name, app.label)}
                   className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
                     isSelected

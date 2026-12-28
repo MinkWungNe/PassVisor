@@ -101,7 +101,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   //   or enrollment invalidation.
   // --------------------------------------------------------------------------
   const handleBiometricUnlock = async () => {
-    if (!onBiometricUnlock || isBioPending || isLoading) return;
+    if (!onBiometricUnlock || isBioPending || isHwKeyPending || isLoading) return;
     setError(null);
     setIsBioPending(true);
     try {
@@ -179,7 +179,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             }}
             placeholder="••••••••••••"
             autoFocus
-            disabled={isLoading || isBioPending}
+            disabled={isLoading || isBioPending || isHwKeyPending}
           />
 
           {/* Reserved Error Slot - Keeps Height Stable */}
@@ -189,8 +189,8 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             type="submit"
             variant="primary"
             size="lg"
-            isLoading={isLoading && !isBioPending}
-            disabled={isBioPending}
+            isLoading={isLoading && !isBioPending && !isHwKeyPending}
+            disabled={isBioPending || isHwKeyPending}
             shake={isShaking}
             icon={<Unlock size={16} />}
             className="w-full"

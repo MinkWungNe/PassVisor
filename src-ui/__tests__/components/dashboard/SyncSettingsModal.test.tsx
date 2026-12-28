@@ -92,14 +92,14 @@ describe("SyncSettingsModal", () => {
     );
 
     // Google Drive is primary & visible; Local Folder / WebDAV are collapsed inside Advanced options
-    expect(screen.getByRole("button", { name: "Sign in with Google Drive" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect Google Drive" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Choose Folder" })).toBeNull();
     expect(screen.queryByRole("button", { name: "WebDAV" })).toBeNull();
     expect(screen.queryByText(/never read your passwords/i)).toBeNull();
     expect(screen.queryByText(/App Data/i)).toBeNull();
     expect(document.querySelector('svg[data-icon="google-drive"]')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Sign in with Google Drive" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google Drive" }));
     await waitFor(() => {
       expect(tauriApi.startGDriveOAuth).toHaveBeenCalledWith(null, null);
       expect(onConfigured).toHaveBeenCalledTimes(1);
@@ -175,13 +175,13 @@ describe("SyncSettingsModal", () => {
     );
 
     // Regular auth error renders in FormErrorSlot and shakes the submit button
-    fireEvent.click(screen.getByRole("button", { name: "Sign in with Google Drive" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google Drive" }));
     await waitFor(() => {
       expect(
         screen.getByText(/Storage authorization expired or was rejected/i)
       ).toBeTruthy();
       expect(
-        screen.getByRole("button", { name: "Sign in with Google Drive" }).className
+        screen.getByRole("button", { name: "Connect Google Drive" }).className
       ).toContain("animate-shake");
     });
 
@@ -190,7 +190,7 @@ describe("SyncSettingsModal", () => {
       code: "SYNC_VAULT_MISMATCH",
       message: "Vault mismatch",
     });
-    fireEvent.click(screen.getByRole("button", { name: "Sign in with Google Drive" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google Drive" }));
 
     await waitFor(() => {
       expect(screen.getByText("Existing Vault Found on Account")).toBeTruthy();
@@ -252,7 +252,7 @@ describe("SyncSettingsModal", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Sign in with Google Drive" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google Drive" }));
 
     await waitFor(() => {
       expect(screen.getByText("No Vault Found on This Account")).toBeTruthy();
@@ -288,7 +288,7 @@ describe("SyncSettingsModal", () => {
       code: "SYNC_REMOTE_EMPTY",
       message: "Remote empty",
     });
-    fireEvent.click(screen.getByRole("button", { name: "Sign in with Google Drive" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google Drive" }));
     await waitFor(() => {
       expect(screen.getByText("Start Fresh for This Account")).toBeTruthy();
     });

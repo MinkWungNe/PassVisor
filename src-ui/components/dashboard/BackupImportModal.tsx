@@ -322,6 +322,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
       );
       onClose();
     } catch (err) {
+      setExportMasterPassword("");
       setError(mapBackendError(err));
     } finally {
       busyRef.current = false;
@@ -333,12 +334,16 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
     if (isBusy || isInspecting) return;
     setError(null);
     const meta = IMPORT_SOURCES.find((s) => s.id === importSource) ?? IMPORT_SOURCES[0];
-    const picked = await pickOpenImportFile(meta.filterName, meta.extensions);
-    if (picked) {
-      setSelectedFile(picked);
-      setPreview(null);
-      setNeedsPassword(false);
-      setImportPassword("");
+    try {
+      const picked = await pickOpenImportFile(meta.filterName, meta.extensions);
+      if (picked) {
+        setSelectedFile(picked);
+        setPreview(null);
+        setNeedsPassword(false);
+        setImportPassword("");
+      }
+    } catch {
+      setError(t("backup.errGeneric"));
     }
   };
 
@@ -805,7 +810,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
                     placeholder={t("backup.customPwdPlaceholder")}
                     disabled={isBusy}
                     spotlight
-                    autoFocus
+                    autoFocus={exportFormat === "pv_backup"}
                   />
                   <Input
                     label={t("backup.confirmCustomPwdLabel")}

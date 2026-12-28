@@ -56,7 +56,7 @@ describe("JoinSyncModal", () => {
       <JoinSyncModal isOpen={true} onClose={onClose} onJoinSuccess={onJoinSuccess} />
     );
 
-    expect(screen.getByRole("button", { name: "Sign in with Google Drive" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect Google Drive" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Choose Folder" })).toBeNull();
     expect(screen.queryByText(/App Data/i)).toBeNull();
     expect(document.querySelector('svg[data-icon="google-drive"]')).toBeTruthy();

@@ -74,13 +74,16 @@ export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
       return;
     }
 
+    const keyToSubmit = recoveryKey.trim();
+    const pwdToSubmit = newPassword;
+    setRecoveryKey("");
+    setNewPassword("");
+    setConfirmPassword("");
+
     submittingRef.current = true;
     setIsSubmitting(true);
     try {
-      await recoverVaultWithKey(recoveryKey.trim(), newPassword);
-      setRecoveryKey("");
-      setNewPassword("");
-      setConfirmPassword("");
+      await recoverVaultWithKey(keyToSubmit, pwdToSubmit);
       await onRecovered();
       onClose();
     } catch {
@@ -132,6 +135,7 @@ export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
 
         <Input
           label={t("recovery.keyLabel")}
+          isPassword
           value={recoveryKey}
           onChange={(e) => {
             setRecoveryKey(e.target.value);
@@ -139,10 +143,6 @@ export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
           }}
           placeholder={t("recovery.keyPlaceholder")}
           disabled={isSubmitting}
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="none"
-          spellCheck={false}
           spotlight
           autoFocus
         />

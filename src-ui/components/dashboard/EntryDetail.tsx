@@ -821,7 +821,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                         setIsPasskeyBusy(false);
                       }
                     }}
-                    className="px-2 py-1 rounded-lg text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                    className="min-h-[44px] sm:min-h-0 px-2.5 sm:px-2 py-1 rounded-lg text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
                   >
                     {t("passkey.deleteBtn")}
                   </button>
@@ -888,7 +888,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                           disabled={isAttBusy}
                           onClick={() => handleDownloadAttachment(att)}
                           aria-label={`${t("att.download")} ${att.filename}`}
-                          className="p-2 sm:p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                          className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-2 sm:p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                         >
                           <Download size={13} />
                         </button>
@@ -899,7 +899,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                           disabled={isAttBusy}
                           onClick={() => handleDeleteAttachment(att.id)}
                           aria-label={`${t("att.delete")} ${att.filename}`}
-                          className="p-2 sm:p-1.5 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-rose-500 dark:hover:text-rose-400 hover:bg-rose-500/10 dark:hover:bg-rose-500/15 transition-colors cursor-pointer"
+                          className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-2 sm:p-1.5 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-rose-500 dark:hover:text-rose-400 hover:bg-rose-500/10 dark:hover:bg-rose-500/15 transition-colors cursor-pointer"
                         >
                           <Trash2 size={13} />
                         </button>
@@ -962,7 +962,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                               type="button"
                               onClick={() => toggleRevealHistory(idx)}
                               aria-label={`${isItemRevealed ? t("detail.conceal") : t("detail.reveal")} ${item.field_label} #${idx + 1}`}
-                              className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                              className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                             >
                               {isItemRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
                             </button>
@@ -971,7 +971,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                             type="button"
                             onClick={() => onCopy(item.value, historyFieldId, true)}
                             aria-label={`${t("detail.copy")} ${item.field_label} #${idx + 1}`}
-                            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer ${
+                            className={`min-h-[44px] sm:min-h-0 flex items-center gap-1 px-2.5 sm:px-2 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer ${
                               isItemCopied
                                 ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
                                 : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white"

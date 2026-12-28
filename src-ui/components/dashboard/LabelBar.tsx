@@ -56,7 +56,7 @@ export const LabelBar: React.FC<LabelBarProps> = ({
 
   useEffect(() => {
     if (!isOverflowOpen) return;
-    const handleOutside = (e: MouseEvent) => {
+    const handleOutside = (e: PointerEvent) => {
       const target = e.target as Node;
       if (
         overflowBtnRef.current?.contains(target) ||
@@ -66,6 +66,9 @@ export const LabelBar: React.FC<LabelBarProps> = ({
       }
       setIsOverflowOpen(false);
     };
+    const handleViewportChange = () => {
+      setIsOverflowOpen(false);
+    };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
@@ -73,11 +76,15 @@ export const LabelBar: React.FC<LabelBarProps> = ({
         overflowBtnRef.current?.focus();
       }
     };
-    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("pointerdown", handleOutside);
     document.addEventListener("keydown", handleKey, true);
+    window.addEventListener("resize", handleViewportChange);
+    window.addEventListener("scroll", handleViewportChange, true);
     return () => {
-      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("pointerdown", handleOutside);
       document.removeEventListener("keydown", handleKey, true);
+      window.removeEventListener("resize", handleViewportChange);
+      window.removeEventListener("scroll", handleViewportChange, true);
     };
   }, [isOverflowOpen]);
 

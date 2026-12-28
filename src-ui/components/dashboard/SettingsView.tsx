@@ -69,6 +69,7 @@ import { Input } from "../common/Input";
 import { Modal } from "../common/Modal";
 import { FormErrorSlot } from "../common/FormErrorSlot";
 import { getErrorMessage } from "../../utils/error";
+import { isAndroidPlatform } from "../../utils/platform";
 import { saveTextFile } from "../../services/fileTransfer";
 import { ChangePasswordModal } from "./ChangePasswordModal";
 import { BackupImportModal } from "./BackupImportModal";
@@ -257,7 +258,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         if (active) setHwKeys(list);
       })
       .catch(() => {});
-    if (!isMobile) {
+    if (!isMobile && !isAndroidPlatform()) {
       getMinimizeToTray()
         .then((enabled) => {
           if (active) setMinimizeToTrayState(enabled);
@@ -272,18 +273,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         })
         .catch(() => {});
     }
-    const handleResume = () => {
+    const handleFocus = () => {
       refreshBiometric();
       refreshAutofill();
     };
-    window.addEventListener("focus", handleResume);
-    document.addEventListener("visibilitychange", handleResume);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        refreshBiometric();
+        refreshAutofill();
+      }
+    };
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       active = false;
-      window.removeEventListener("focus", handleResume);
-      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [propSyncStatus]);
+  }, [propSyncStatus, isMobile]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -445,8 +452,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleCopyRecoveryKey = async () => {
     if (!generatedKey) return;
     if (onCopy) {
-      await onCopy(generatedKey, "recovery-key", true);
-      setHasCopiedRecovery(true);
+      const ok = await onCopy(generatedKey, "recovery-key", true);
+      if (ok !== false) {
+        setHasCopiedRecovery(true);
+      }
+      return;
+    }
+    if (window.AndroidClipboard) {
+      if (window.AndroidClipboard.writeText(generatedKey, true)) {
+        setHasCopiedRecovery(true);
+        onNotify?.(t("recovery.copiedToast"), "info");
+      }
       return;
     }
     try {

@@ -88,6 +88,7 @@ export const TrayMenuPopup: React.FC = () => {
     window.addEventListener("keydown", onKeyDown);
 
     let unlisten: (() => void) | null = null;
+    let active = true;
     if (isTauri()) {
       import("@tauri-apps/api/event")
         .then(({ listen }) =>
@@ -96,12 +97,17 @@ export const TrayMenuPopup: React.FC = () => {
           })
         )
         .then((fn) => {
-          unlisten = fn;
+          if (active) {
+            unlisten = fn;
+          } else {
+            fn();
+          }
         })
         .catch(() => {});
     }
 
     return () => {
+      active = false;
       window.removeEventListener("keydown", onKeyDown);
       if (unlisten) unlisten();
     };
@@ -135,7 +141,11 @@ export const TrayMenuPopup: React.FC = () => {
   // - Restores and focuses the main PassVisor window on an optional target view.
   // --------------------------------------------------------------------------
   const handleOpenMain = async (view?: string) => {
-    await trayOpenMainWindow(view ?? null);
+    try {
+      await trayOpenMainWindow(view ?? null);
+    } catch {
+      // Ignore transient tray IPC errors
+    }
   };
 
   // --------------------------------------------------------------------------
@@ -160,9 +170,14 @@ export const TrayMenuPopup: React.FC = () => {
   // - Locks the vault immediately from the tray and clears cached sync status.
   // --------------------------------------------------------------------------
   const handleLock = async () => {
-    await trayLockVault();
-    setVaultStatus((prev) => ({ ...prev, is_unlocked: false }));
-    setSyncStatus(null);
+    try {
+      await trayLockVault();
+    } catch {
+      // Fall through to reflect locked UI state
+    } finally {
+      setVaultStatus((prev) => ({ ...prev, is_unlocked: false }));
+      setSyncStatus(null);
+    }
   };
 
   // --------------------------------------------------------------------------
@@ -170,7 +185,11 @@ export const TrayMenuPopup: React.FC = () => {
   // - Requests graceful application shutdown from the system tray menu.
   // --------------------------------------------------------------------------
   const handleQuit = async () => {
-    await trayQuitApp();
+    try {
+      await trayQuitApp();
+    } catch {
+      // Ignore transient tray IPC errors
+    }
   };
 
   const isUnlocked = vaultStatus.is_unlocked;

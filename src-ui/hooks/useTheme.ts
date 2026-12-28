@@ -23,9 +23,13 @@ const THEME_STORAGE_KEY = "passvisor_theme_preference";
 export function useTheme() {
   const [theme, setThemeState] = useState<ThemeMode>(() => {
     // Step 1. Check local storage preference
-    const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === "dark" || saved === "light" || saved === "system") {
-      return saved as ThemeMode;
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === "dark" || saved === "light" || saved === "system") {
+        return saved as ThemeMode;
+      }
+    } catch {
+      // Ignore storage errors in restricted WebView environments
     }
     return "system";
   });
@@ -54,7 +58,11 @@ export function useTheme() {
     };
 
     applyTheme();
-    localStorage.setItem(THEME_STORAGE_KEY, theme);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage errors in restricted WebView environments
+    }
 
     // Step 3. Listen to system preference changes when system mode is selected
     let mediaCleanup: (() => void) | undefined;

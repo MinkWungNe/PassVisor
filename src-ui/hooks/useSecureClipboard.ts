@@ -71,6 +71,12 @@ export function useSecureClipboard(): SecureClipboardState {
     if (!pending) return;
 
     if (window.AndroidClipboard) {
+      if (document.visibilityState !== "visible" && !forceClearMemory) {
+        // On Android 10+, ClipboardManager.primaryClip returns null while backgrounded.
+        // Keep sensitiveTargetRef intact so handleResume retries once the app regains focus.
+        return;
+      }
+
       if (clearTimerRef.current !== null) {
         window.clearTimeout(clearTimerRef.current);
         clearTimerRef.current = null;
@@ -169,8 +175,18 @@ export function useSecureClipboard(): SecureClipboardState {
       if (!text) return false;
 
       try {
-        const copiedByAndroid = window.AndroidClipboard?.writeText(text, isSensitive) === true;
-        if (!copiedByAndroid) {
+        if (window.AndroidClipboard) {
+          const copiedByAndroid = window.AndroidClipboard.writeText(text, isSensitive) === true;
+          if (!copiedByAndroid) {
+            if (isSensitive) {
+              // Fail closed on Android for sensitive values: Web Clipboard API omits EXTRA_IS_SENSITIVE.
+              setCopiedMessage(t("clip.failed"));
+              scheduleToastClear(3000);
+              return false;
+            }
+            await navigator.clipboard.writeText(text);
+          }
+        } else {
           await navigator.clipboard.writeText(text);
         }
 

@@ -89,7 +89,8 @@ function DevCrashPreview(): never {
 export function App() {
   const { t } = useI18n();
   const { theme, setTheme } = useTheme();
-  const { isMobile } = useResponsiveLayout();
+  const { isMobile, isMobilePlatform } = useResponsiveLayout();
+  const isMobileChrome = isMobile || isMobilePlatform;
   useSpotlight();
   const [mobileTab, setMobileTab] = useState<MobileTab>("vault");
   const [devScreen, setDevScreen] = useState<DevScreenTarget | null>(
@@ -119,7 +120,9 @@ export function App() {
     effectiveStatus?.is_initialized && effectiveStatus?.is_unlocked
   );
 
-  useActivityTracker(isUnlocked);
+  useActivityTracker(isUnlocked, () => {
+    void refreshStatus();
+  });
   const { copiedFieldId, copiedMessage, copyToClipboard, clearSensitiveClipboard } =
     useSecureClipboard();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -514,6 +517,7 @@ export function App() {
       setPurgeCandidateId(null);
       setIsEmptyTrashConfirmOpen(false);
       setIsCategoryModalOpen(false);
+      setRenameCategoryCandidate(null);
       setDeleteCategoryCandidate(null);
       setReauthPassword("");
       clearReauthError();
@@ -920,7 +924,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useMobileShellEffects(isMobile, () => {
+  useMobileShellEffects(isMobileChrome, () => {
     if (needsRemoteReauth) {
       if (isReauthBusy) return true;
       setReauthPassword("");
@@ -1024,8 +1028,8 @@ export function App() {
 
   if (import.meta.env.DEV && devScreen === "error-root") {
     return (
-      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobile ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
-        {!isMobile && <TitleBar />}
+      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobileChrome ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
+        {!isMobileChrome && <TitleBar />}
         <ErrorBoundary scope="root" resetKey={devScreen}>
           <DevCrashPreview />
         </ErrorBoundary>
@@ -1043,8 +1047,8 @@ export function App() {
   // --------------------------------------------------------------------------
   if ((!import.meta.env.DEV || devScreen === null) && isVaultLoading && !effectiveStatus) {
     return (
-      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobile ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
-        {!isMobile && <TitleBar />}
+      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobileChrome ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
+        {!isMobileChrome && <TitleBar />}
         <div className="flex-1 flex items-center justify-center text-zinc-500 dark:text-zinc-400 text-xs">
           {t("app.initializing")}
         </div>
@@ -1056,8 +1060,8 @@ export function App() {
   // Early Render: Vault Status Load Error (never misroute to SetupScreen)
   if ((!import.meta.env.DEV || devScreen === null) && !effectiveStatus && vaultError) {
     return (
-      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 ${isMobile ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
-        {!isMobile && <TitleBar />}
+      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 ${isMobileChrome ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
+        {!isMobileChrome && <TitleBar />}
         <div className="flex-1 flex flex-col items-center justify-center gap-4 p-6 text-center">
           <div className="max-w-sm border-y border-zinc-200 dark:border-zinc-800 py-3.5 px-2 text-xs text-zinc-800 dark:text-zinc-200">
             <p className="font-semibold mb-1 flex items-center justify-center gap-2">
@@ -1078,8 +1082,8 @@ export function App() {
   // Lifecycle Router: Uninitialized -> Setup Screen
   if (!effectiveStatus?.is_initialized) {
     return (
-      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobile ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
-        {!isMobile && <TitleBar />}
+      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobileChrome ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
+        {!isMobileChrome && <TitleBar />}
         <div className="flex-1 overflow-auto">
           <SetupScreen
             onInitialize={handleSetupInitialize}
@@ -1105,8 +1109,8 @@ export function App() {
   // Lifecycle Router: Locked -> Lock Screen
   if (!effectiveStatus?.is_unlocked) {
     return (
-      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobile ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
-        {!isMobile && <TitleBar />}
+      <div className={`flex flex-col h-full w-full overflow-hidden bg-zinc-100 dark:bg-zinc-950 ${isMobileChrome ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""}`}>
+        {!isMobileChrome && <TitleBar />}
         <div className="flex-1 overflow-auto">
           <LockScreen
             onUnlock={handleLockUnlock}

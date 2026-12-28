@@ -18,6 +18,7 @@ import { SecurityAuditView } from "../dashboard/SecurityAuditView";
 import { EntryFormModal } from "../dashboard/EntryFormModal";
 import { DesktopGeneratorView } from "../generator/DesktopGeneratorView";
 import { ErrorBoundary } from "../common/ErrorBoundary";
+import { isAndroidPlatform } from "../../utils/platform";
 
 export interface DesktopShellProps {
   theme: ThemeMode;
@@ -192,14 +193,19 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
     nudgeListWidth,
   } = useDesktopSplitters();
 
+  const isAndroid = isAndroidPlatform();
   const isFullCanvasView =
     isAuthenticatorOpen || isSecurityAuditOpen || isGeneratorViewOpen || isSettingsOpen;
 
   return (
     <>
-      <TitleBar onOpenShortcuts={onOpenShortcuts} />
+      {!isAndroid && <TitleBar onOpenShortcuts={onOpenShortcuts} />}
 
-      <div className="relative flex-1 flex overflow-hidden">
+      <div
+        className={`relative flex-1 flex overflow-hidden ${
+          isAndroid ? "pt-[var(--safe-top,env(safe-area-inset-top,0px))]" : ""
+        }`}
+      >
         <Sidebar
           width={sidebarWidth}
           isSnapping={isSnappingSidebar}

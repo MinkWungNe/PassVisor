@@ -46,6 +46,22 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   const submittingRef = useRef(false);
 
   const strength = calculatePasswordStrength(password);
+  const localizedStrengthLabel = (() => {
+    switch (strength.label) {
+      case "Very Weak":
+        return t("strength.veryWeak");
+      case "Weak":
+        return t("strength.weak");
+      case "Fair":
+        return t("strength.fair");
+      case "Strong":
+        return t("strength.strong");
+      case "Very Strong":
+        return t("strength.veryStrong");
+      default:
+        return t("strength.empty");
+    }
+  })();
 
   // --------------------------------------------------------------------------
   // Handler: handleSubmit (Zero-Retention Security Enforced)
@@ -131,7 +147,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
             <div className="flex justify-between text-xs min-h-[16px]">
               <span className="text-zinc-500 dark:text-zinc-400">
                 {password.length > 0
-                  ? t("strength.label", { label: strength.label })
+                  ? t("strength.label", { label: localizedStrengthLabel })
                   : t("setup.createPlaceholder")}
               </span>
               <span className="text-zinc-400 dark:text-zinc-500 font-mono tabular-nums">

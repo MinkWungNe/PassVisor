@@ -23,10 +23,16 @@ export interface SelectedImportFile {
 //   - string: Decoded filename segment, or the original input as fallback.
 // ----------------------------------------------------------------------------
 export function extractBaseName(pathOrUri: string): string {
-  const decoded = pathOrUri.startsWith("content://")
-    ? decodeURIComponent(pathOrUri)
-    : pathOrUri;
-  const parts = decoded.split(/[\\/]/);
+  let decoded = pathOrUri;
+  if (pathOrUri.startsWith("content://")) {
+    try {
+      decoded = decodeURIComponent(pathOrUri);
+    } catch {
+      decoded = pathOrUri;
+    }
+  }
+  const withoutQuery = decoded.split(/[?#]/)[0] || decoded;
+  const parts = withoutQuery.split(/[\\/]/);
   return parts[parts.length - 1] || pathOrUri;
 }
 
