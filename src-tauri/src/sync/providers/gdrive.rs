@@ -28,6 +28,8 @@ use super::super::{SyncError, SyncStorageProvider};
 pub const GOOGLE_DRIVE_API_BASE: &str = "https://www.googleapis.com/drive/v3";
 pub const GOOGLE_DRIVE_UPLOAD_BASE: &str = "https://www.googleapis.com/upload/drive/v3";
 const MAX_BLOB_BYTES: usize = 64 * 1024 * 1024;
+const MAX_LIST_BODY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_LIST_PAGES: usize = 200;
 
 #[derive(Deserialize)]
 struct DriveFilesListResponse {
@@ -216,6 +218,7 @@ impl GDriveProvider {
                     &guard.refresh_token,
                 )?
             };
+        guard.access_token.zeroize();
         guard.access_token = new_access.to_string();
         guard.expires_at = new_exp;
 
@@ -290,8 +293,15 @@ impl GDriveProvider {
 
         let mut map = HashMap::new();
         let mut page_token: Option<String> = None;
+        let mut page_count = 0usize;
 
         loop {
+            page_count += 1;
+            if page_count > MAX_LIST_PAGES {
+                return Err(SyncError::InvalidFormat(
+                    "Google Drive file listing exceeded maximum page limit".to_string(),
+                ));
+            }
             let mut url = format!(
                 "{}/files?spaces=appDataFolder&fields=nextPageToken,files(id,name)&pageSize=1000",
                 self.api_base_url
@@ -309,10 +319,12 @@ impl GDriveProvider {
                     .set("Authorization", auth.as_str())
                     .call()
                     .map_err(Self::map_ureq_err)?;
-                let body = resp.into_string().map_err(|e| {
-                    SyncError::Network(format!("Failed reading Drive file list: {}", e))
-                })?;
-                serde_json::from_str::<DriveFilesListResponse>(&body).map_err(|e| {
+                let body_bytes = crate::util::read_reader_bounded(
+                    resp.into_reader(),
+                    MAX_LIST_BODY_BYTES,
+                )
+                .map_err(|e| SyncError::Network(format!("Failed reading Drive file list: {}", e)))?;
+                serde_json::from_slice::<DriveFilesListResponse>(&body_bytes).map_err(|e| {
                     SyncError::InvalidFormat(format!("Invalid Drive file list JSON: {}", e))
                 })
             })?;

@@ -27,6 +27,8 @@ type HmacSha256 = Hmac<Sha256>;
 
 const S3_TIMEOUT_SECS: u64 = 30;
 const MAX_BLOB_BYTES: usize = 64 * 1024 * 1024;
+const MAX_LIST_BODY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_LIST_PAGES: usize = 200;
 const EMPTY_SHA256_HEX: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 #[derive(Zeroize, ZeroizeOnDrop)]
@@ -130,6 +132,14 @@ impl S3Provider {
             .trim_matches('/')
             .to_string();
 
+        if let Some(ref vid) = vault_id {
+            if !crate::util::is_safe_vault_id(vid) {
+                return Err(SyncError::InvalidConfig(
+                    "Invalid S3 vault identifier".to_string(),
+                ));
+            }
+        }
+
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(10))
             .timeout(Duration::from_secs(S3_TIMEOUT_SECS))
@@ -180,8 +190,8 @@ impl S3Provider {
         }
     }
 
-    fn map_ureq_err(err: ureq::Error) -> SyncError {
-        match err {
+    fn map_ureq_err(err: Box<ureq::Error>) -> SyncError {
+        match *err {
             ureq::Error::Status(401 | 403, resp) => SyncError::AuthExpired(format!(
                 "S3 authentication or permission rejected (HTTP {})",
                 resp.status()
@@ -217,7 +227,7 @@ impl S3Provider {
         query_params: &[(&str, &str)],
         payload: &[u8],
         content_type: Option<&str>,
-    ) -> Result<ureq::Response, ureq::Error> {
+    ) -> Result<ureq::Response, Box<ureq::Error>> {
         let (host, canonical_uri) = self.request_host_and_uri(object_key);
         let canonical_query = build_canonical_query(query_params);
         let url = if canonical_query.is_empty() {
@@ -264,9 +274,9 @@ impl S3Provider {
         }
 
         if payload.is_empty() {
-            req.call()
+            req.call().map_err(Box::new)
         } else {
-            req.send_bytes(payload)
+            req.send_bytes(payload).map_err(Box::new)
         }
     }
 
@@ -285,7 +295,7 @@ impl S3Provider {
                 }
                 Ok(Some(Zeroizing::new(buf)))
             }
-            Err(ureq::Error::Status(404 | 410, _)) => Ok(None),
+            Err(err) if matches!(*err, ureq::Error::Status(404 | 410, _)) => Ok(None),
             Err(e) => Err(Self::map_ureq_err(e)),
         }
     }
@@ -299,7 +309,7 @@ impl S3Provider {
     fn delete_object(&self, key: &str) -> Result<(), SyncError> {
         match self.execute_signed("DELETE", Some(key), &[], &[], None) {
             Ok(_) => Ok(()),
-            Err(ureq::Error::Status(404 | 410, _)) => Ok(()),
+            Err(err) if matches!(*err, ureq::Error::Status(404 | 410, _)) => Ok(()),
             Err(e) => Err(Self::map_ureq_err(e)),
         }
     }
@@ -319,8 +329,15 @@ impl S3Provider {
     fn list_objects(&self, key_prefix: &str, max_keys: Option<usize>) -> Result<Vec<String>, SyncError> {
         let mut all_keys = Vec::new();
         let mut continuation: Option<String> = None;
+        let mut page_count = 0usize;
 
         loop {
+            page_count += 1;
+            if page_count > MAX_LIST_PAGES {
+                return Err(SyncError::InvalidFormat(
+                    "S3 object listing exceeded maximum page limit".to_string(),
+                ));
+            }
             let mut params: Vec<(&str, String)> = vec![("list-type", "2".to_string())];
             if !key_prefix.is_empty() {
                 params.push(("prefix", key_prefix.to_string()));
@@ -338,9 +355,13 @@ impl S3Provider {
             let resp = self
                 .execute_signed("GET", None, &param_refs, &[], None)
                 .map_err(Self::map_ureq_err)?;
-            let xml = resp
-                .into_string()
-                .map_err(|e| SyncError::Network(format!("Failed reading S3 list XML: {}", e)))?;
+            let xml_bytes = crate::util::read_reader_bounded(
+                resp.into_reader(),
+                MAX_LIST_BODY_BYTES,
+            )
+            .map_err(|e| SyncError::Network(format!("Failed reading S3 list XML: {}", e)))?;
+            let xml = String::from_utf8(xml_bytes)
+                .map_err(|e| SyncError::InvalidFormat(format!("Invalid UTF-8 in S3 list XML: {}", e)))?;
 
             let page = parse_list_objects_v2_xml(&xml)?;
             all_keys.extend(page.keys);

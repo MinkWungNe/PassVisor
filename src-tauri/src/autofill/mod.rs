@@ -665,6 +665,7 @@ pub struct AutofillSaveOutcome {
     pub updated: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn save_autofill_credential_inner(
     conn: &Connection,
     master_key: &[u8; 32],
@@ -796,6 +797,7 @@ fn save_autofill_credential_inner(
 // 10. save_autofill_credential_with_raw_key / save_autofill_credential_with_password
 // - Headless vault credential create/update invoked by Android Autofill onSaveRequest.
 // ----------------------------------------------------------------------------
+#[allow(clippy::too_many_arguments)]
 pub fn save_autofill_credential_with_raw_key(
     db_path: &str,
     master_key: &[u8; 32],
@@ -825,6 +827,7 @@ pub fn save_autofill_credential_with_raw_key(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn save_autofill_credential_with_password(
     db_path: &str,
     master_password: Zeroizing<String>,
@@ -859,6 +862,7 @@ pub fn save_autofill_credential_with_password(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn create_passkey_with_raw_key(
     db_path: &str,
     master_key: &[u8; 32],
@@ -981,6 +985,7 @@ mod tests {
     use crate::db::{create_entry, init_schema, initialize_vault, soft_delete_entry};
     use crate::models::{CustomField, VaultEntry};
 
+    #[allow(clippy::too_many_arguments)]
     fn make_login_entry(
         id: &str,
         title: &str,

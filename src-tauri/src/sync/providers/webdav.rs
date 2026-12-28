@@ -22,6 +22,7 @@ use super::super::{SyncError, SyncStorageProvider};
 
 const WEBDAV_TIMEOUT_SECS: u64 = 30;
 const MAX_BLOB_BYTES: usize = 64 * 1024 * 1024;
+const MAX_PROPFIND_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct WebDavProvider {
@@ -58,6 +59,13 @@ impl WebDavProvider {
     ) -> Result<Self, SyncError> {
         let trimmed = url.trim().trim_end_matches('/').to_string();
         crate::util::validate_sync_url(&trimmed, "WebDAV").map_err(SyncError::InvalidConfig)?;
+        if let Some(ref vid) = vault_id {
+            if !crate::util::is_safe_vault_id(vid) {
+                return Err(SyncError::InvalidConfig(
+                    "Invalid WebDAV vault identifier".to_string(),
+                ));
+            }
+        }
 
         let creds = Zeroizing::new(format!("{}:{}", username.trim(), password.as_str()));
         let encoded = Zeroizing::new(base64_encode(creds.as_bytes()));
@@ -183,9 +191,14 @@ impl WebDavProvider {
             .send_string(body)
         {
             Ok(resp) => {
-                let xml = resp.into_string().map_err(|e| {
+                let xml_bytes = crate::util::read_reader_bounded(
+                    resp.into_reader(),
+                    MAX_PROPFIND_BYTES,
+                )
+                .map_err(|e| {
                     SyncError::Network(format!("Failed reading PROPFIND response: {}", e))
                 })?;
+                let xml = String::from_utf8_lossy(&xml_bytes);
                 Ok(parse_propfind_hrefs(&xml))
             }
             Err(ureq::Error::Status(404 | 410, _)) => Ok(Vec::new()),
@@ -226,7 +239,10 @@ impl WebDavProvider {
                 let Some(seg) = trimmed.rsplit('/').next() else {
                     continue;
                 };
-                if seg.is_empty() || seg.eq_ignore_ascii_case("PassVisorSync") {
+                if seg.is_empty()
+                    || seg.eq_ignore_ascii_case("PassVisorSync")
+                    || !crate::util::is_safe_vault_id(seg)
+                {
                     continue;
                 }
                 let prefix = format!("PassVisorSync/{}", seg);
@@ -405,7 +421,11 @@ impl SyncStorageProvider for WebDavProvider {
             let hrefs = self.propfind_depth1(&self.join_url("PassVisorSync"))?;
             for href in hrefs {
                 let seg = href.trim_end_matches('/').rsplit('/').next().unwrap_or("");
-                if seg.is_empty() || seg == vid || seg.eq_ignore_ascii_case("PassVisorSync") {
+                if seg.is_empty()
+                    || seg == vid
+                    || seg.eq_ignore_ascii_case("PassVisorSync")
+                    || !crate::util::is_safe_vault_id(seg)
+                {
                     continue;
                 }
                 let url = self.join_url(&format!("PassVisorSync/{}/manifest.json", seg));

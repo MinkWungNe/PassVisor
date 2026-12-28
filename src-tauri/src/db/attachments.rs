@@ -284,11 +284,13 @@ pub fn add_entry_attachment(
 //   - Result<Option<(AttachmentMeta, Zeroizing<Vec<u8>>)>, DbError>: Metadata
 //     and plaintext bytes, or None if not found.
 // ----------------------------------------------------------------------------
+pub type AttachmentWithBytes = (AttachmentMeta, Zeroizing<Vec<u8>>);
+
 pub fn get_entry_attachment_bytes(
     conn: &Connection,
     master_key: &[u8; 32],
     attachment_id: &str,
-) -> Result<Option<(AttachmentMeta, Zeroizing<Vec<u8>>)>, DbError> {
+) -> Result<Option<AttachmentWithBytes>, DbError> {
     let row_opt = conn
         .query_row(
             "SELECT id, entry_id, filename, mime_type, size_bytes, encrypted_blob, created_at, updated_at

@@ -102,6 +102,8 @@ pub fn spawn_native_host_server(app_handle: tauri::AppHandle) {
             let Ok(mut stream) = stream_res else {
                 continue;
             };
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(5)));
             if let Ok(Some(req_bytes)) = read_frame(&mut stream) {
                 let state = app_handle.state::<AppState>();
                 let show_handle = app_handle.clone();

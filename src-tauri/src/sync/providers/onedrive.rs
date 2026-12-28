@@ -263,16 +263,16 @@ impl OneDriveProvider {
 
     fn with_bearer_retry<T, F>(&self, mut op: F) -> Result<T, SyncError>
     where
-        F: FnMut(&str) -> Result<T, ureq::Error>,
+        F: FnMut(&str) -> Result<T, Box<ureq::Error>>,
     {
         let token = self.current_access_token(false)?;
         match op(token.as_str()) {
             Ok(v) => Ok(v),
-            Err(ureq::Error::Status(401, _)) => {
+            Err(err) if matches!(*err, ureq::Error::Status(401, _)) => {
                 let refreshed = self.current_access_token(true)?;
-                op(refreshed.as_str()).map_err(Self::map_ureq_err)
+                op(refreshed.as_str()).map_err(|e| Self::map_ureq_err(*e))
             }
-            Err(e) => Err(Self::map_ureq_err(e)),
+            Err(e) => Err(Self::map_ureq_err(*e)),
         }
     }
 
@@ -377,6 +377,7 @@ impl OneDriveProvider {
                     .set("Authorization", auth.as_str())
                     .set("Content-Type", "application/octet-stream")
                     .send_bytes(bytes)
+                    .map_err(Box::new)
             })?;
             return Ok(());
         }
@@ -391,6 +392,7 @@ impl OneDriveProvider {
                 .set("Authorization", auth.as_str())
                 .set("Content-Type", "application/json")
                 .send_string(session_body)
+                .map_err(Box::new)
         })?;
         let raw_session = crate::util::read_reader_bounded(resp.into_reader(), 64 * 1024)
             .map_err(|e| SyncError::Network(format!("Failed reading OneDrive upload session: {}", e)))?;
@@ -428,7 +430,7 @@ impl OneDriveProvider {
             match self.agent.get(&url).set("Authorization", auth.as_str()).call() {
                 Ok(resp) => Ok(Some(resp)),
                 Err(ureq::Error::Status(404 | 410, _)) => Ok(None),
-                Err(e) => Err(e),
+                Err(e) => Err(Box::new(e)),
             }
         })?;
 
@@ -465,7 +467,7 @@ impl OneDriveProvider {
                 match self.agent.get(&url).set("Authorization", auth.as_str()).call() {
                     Ok(resp) => Ok(Some(resp)),
                     Err(ureq::Error::Status(404 | 410, _)) => Ok(None),
-                    Err(e) => Err(e),
+                    Err(e) => Err(Box::new(e)),
                 }
             })?;
 
@@ -504,6 +506,7 @@ impl OneDriveProvider {
                 .set("Authorization", auth.as_str())
                 .set("Content-Type", "text/plain; charset=utf-8")
                 .send_bytes(ONEDRIVE_WARNING_README_BODY.as_bytes())
+                .map_err(Box::new)
         });
     }
 }
@@ -527,7 +530,11 @@ impl SyncStorageProvider for OneDriveProvider {
         let url = format!("{}?$select=id,name", self.approot_base_url);
         let _ = self.with_bearer_retry(|tok| {
             let auth = Zeroizing::new(format!("Bearer {}", tok));
-            self.agent.get(&url).set("Authorization", auth.as_str()).call()
+            self.agent
+                .get(&url)
+                .set("Authorization", auth.as_str())
+                .call()
+                .map_err(Box::new)
         })?;
         Ok(())
     }
@@ -573,6 +580,7 @@ impl SyncStorageProvider for OneDriveProvider {
                 .set("Authorization", auth.as_str())
                 .set("Content-Type", "application/json")
                 .send_bytes(&bytes)
+                .map_err(Box::new)
         })?;
         self.write_warning_readme_best_effort();
         Ok(())
@@ -682,7 +690,7 @@ impl SyncStorageProvider for OneDriveProvider {
                 match self.agent.delete(&url).set("Authorization", auth.as_str()).call() {
                     Ok(r) => Ok(Some(r)),
                     Err(ureq::Error::Status(404 | 410, _)) => Ok(None),
-                    Err(e) => Err(e),
+                    Err(e) => Err(Box::new(e)),
                 }
             });
         }

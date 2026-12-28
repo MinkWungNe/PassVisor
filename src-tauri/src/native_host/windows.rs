@@ -223,20 +223,30 @@ pub fn register_native_host(
     extension_id: &str,
 ) -> Result<String, String> {
     std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
-    let escaped_exe = exe_path.to_string_lossy().replace('%', "%%");
+    let exe_str = exe_path.to_string_lossy();
+    if exe_str.is_empty()
+        || exe_str.contains('"')
+        || exe_str.chars().any(|c| c.is_control())
+    {
+        return Err("Executable path contains unsupported characters for launcher".to_string());
+    }
+    let escaped_exe = exe_str.replace('%', "%%");
 
     let launcher_path = data_dir.join(LAUNCHER_FILENAME);
     let launcher_content = format!("@echo off\r\n\"{}\" {}\r\n", escaped_exe, NATIVE_HOST_ARG);
-    std::fs::write(&launcher_path, launcher_content).map_err(|e| e.to_string())?;
+    crate::util::atomic_write_file(&launcher_path, launcher_content.as_bytes(), true)
+        .map_err(|e| e.to_string())?;
 
     let manifest_path = data_dir.join(MANIFEST_FILENAME);
     let manifest_json = build_native_host_manifest(&launcher_path.to_string_lossy(), extension_id);
-    std::fs::write(&manifest_path, manifest_json).map_err(|e| e.to_string())?;
+    crate::util::atomic_write_file(&manifest_path, manifest_json.as_bytes(), true)
+        .map_err(|e| e.to_string())?;
 
     let firefox_manifest_path = data_dir.join(FIREFOX_MANIFEST_FILENAME);
     let firefox_manifest_json =
         build_firefox_native_host_manifest(&launcher_path.to_string_lossy());
-    std::fs::write(&firefox_manifest_path, firefox_manifest_json).map_err(|e| e.to_string())?;
+    crate::util::atomic_write_file(&firefox_manifest_path, firefox_manifest_json.as_bytes(), true)
+        .map_err(|e| e.to_string())?;
 
     let manifest_str = manifest_path.to_string_lossy().into_owned();
     let firefox_manifest_str = firefox_manifest_path.to_string_lossy().into_owned();

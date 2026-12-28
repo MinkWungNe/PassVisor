@@ -12,11 +12,13 @@ mod windows;
 #[cfg(all(unix, not(target_os = "android")))]
 mod unix;
 
+use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 use crate::autofill::{find_autofill_matches, parse_url_host_and_scheme, search_autofill_entries};
 use crate::commands::AppState;
@@ -102,7 +104,7 @@ pub struct ExtensionMatchItem {
 }
 
 /// Outgoing response envelope returned over local IPC / Native Messaging stdout.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct NativeResponse {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,17 +116,35 @@ pub struct NativeResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub username: Option<String>,
+    pub username: Option<Zeroizing<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub password: Option<String>,
+    pub password: Option<Zeroizing<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub totp_code: Option<String>,
+    pub totp_code: Option<Zeroizing<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub passkey_create: Option<PasskeyCreateResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub passkey_assertion: Option<PasskeyAssertionResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+impl fmt::Debug for NativeResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NativeResponse")
+            .field("ok", &self.ok)
+            .field("unlocked", &self.unlocked)
+            .field("matches_len", &self.matches.as_ref().map(|m| m.len()))
+            .field("entry_id", &self.entry_id)
+            .field("title", &self.title)
+            .field("username", &self.username.as_ref().map(|_| "[REDACTED]"))
+            .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
+            .field("totp_code", &self.totp_code.as_ref().map(|_| "[REDACTED]"))
+            .field("has_passkey_create", &self.passkey_create.is_some())
+            .field("has_passkey_assertion", &self.passkey_assertion.is_some())
+            .field("error", &self.error)
+            .finish()
+    }
 }
 
 impl NativeResponse {
@@ -251,15 +271,16 @@ pub fn write_frame<W: Write>(writer: &mut W, payload: &[u8]) -> io::Result<()> {
 fn match_url_entries(
     state: &AppState,
     url: &str,
-) -> Result<Vec<crate::autofill::AutofillCredential>, NativeResponse> {
+) -> Result<Vec<crate::autofill::AutofillCredential>, Box<NativeResponse>> {
     let master_key = state
         .get_active_session_key()
-        .map_err(|_| NativeResponse::locked())?;
-    let parsed = parse_url_host_and_scheme(url).ok_or_else(|| NativeResponse::err("INVALID_URL"))?;
+        .map_err(|_| Box::new(NativeResponse::locked()))?;
+    let parsed =
+        parse_url_host_and_scheme(url).ok_or_else(|| Box::new(NativeResponse::err("INVALID_URL")))?;
     let conn = state
         .db
         .lock()
-        .map_err(|_| NativeResponse::err("INTERNAL_ERROR"))?;
+        .map_err(|_| Box::new(NativeResponse::err("INTERNAL_ERROR")))?;
     find_autofill_matches(
         &conn,
         &master_key,
@@ -267,7 +288,7 @@ fn match_url_entries(
         parsed.scheme.as_deref(),
         None,
     )
-    .map_err(|_| NativeResponse::err("QUERY_FAILED"))
+    .map_err(|_| Box::new(NativeResponse::err("QUERY_FAILED")))
 }
 
 const MAX_SEARCH_RESULTS: usize = 25;
@@ -292,9 +313,9 @@ fn cred_response(c: &crate::autofill::AutofillCredential) -> NativeResponse {
         unlocked: Some(true),
         entry_id: Some(c.entry_id.clone()),
         title: Some(c.title.clone()),
-        username: Some(c.username.clone()),
-        password: Some(c.password.clone()),
-        totp_code: c.totp_code.clone(),
+        username: Some(Zeroizing::new(c.username.clone())),
+        password: Some(Zeroizing::new(c.password.clone())),
+        totp_code: c.totp_code.clone().map(Zeroizing::new),
         ..NativeResponse::default()
     }
 }
@@ -333,7 +354,7 @@ pub fn handle_native_request_json(
         NativeRequest::GetMatches { url } => {
             let creds = match match_url_entries(state, &url) {
                 Ok(list) => list,
-                Err(resp) => return resp,
+                Err(resp) => return *resp,
             };
             NativeResponse {
                 ok: true,
@@ -370,7 +391,7 @@ pub fn handle_native_request_json(
             if !allow_manual {
                 let creds = match match_url_entries(state, &url) {
                     Ok(list) => list,
-                    Err(resp) => return resp,
+                    Err(resp) => return *resp,
                 };
                 return match creds.iter().find(|c| c.entry_id == entry_id) {
                     Some(c) => cred_response(c),
@@ -419,9 +440,9 @@ pub fn handle_native_request_json(
                 unlocked: Some(true),
                 entry_id: Some(entry.id.clone()),
                 title: Some(entry.title.clone()),
-                username: Some(username),
-                password: Some(password),
-                totp_code,
+                username: Some(Zeroizing::new(username)),
+                password: Some(Zeroizing::new(password)),
+                totp_code: totp_code.map(Zeroizing::new),
                 ..NativeResponse::default()
             }
         }
@@ -440,6 +461,17 @@ pub fn handle_native_request_json(
             let clean_url = url.trim();
             if clean_title.is_empty() {
                 return NativeResponse::err("TITLE_REQUIRED");
+            }
+            if clean_title.chars().count() > 256
+                || clean_title.chars().any(|c| c.is_control())
+                || clean_user.len() > 4096
+                || clean_user.contains('\0')
+                || password.len() > 65_536
+                || password.contains('\0')
+                || clean_url.len() > 2048
+                || clean_url.chars().any(|c| c.is_control())
+            {
+                return NativeResponse::err("INVALID_INPUT");
             }
             if clean_user.is_empty() && password.is_empty() && clean_url.is_empty() {
                 return NativeResponse::err("EMPTY_ENTRY");
@@ -527,6 +559,9 @@ pub fn handle_native_request_json(
 
             if let Some(raw_user) = username {
                 let clean_user = raw_user.trim().to_string();
+                if clean_user.len() > 4096 || clean_user.contains('\0') {
+                    return NativeResponse::err("INVALID_INPUT");
+                }
                 if !clean_user.is_empty() {
                     if let Some(f) = entry
                         .fields
@@ -549,6 +584,9 @@ pub fn handle_native_request_json(
             }
 
             if let Some(new_pwd) = password {
+                if new_pwd.len() > 65_536 || new_pwd.contains('\0') {
+                    return NativeResponse::err("INVALID_INPUT");
+                }
                 if !new_pwd.is_empty() {
                     if let Some(f) = entry
                         .fields
@@ -569,6 +607,9 @@ pub fn handle_native_request_json(
 
             if let Some(raw_url) = url {
                 let clean_url = raw_url.trim().to_string();
+                if clean_url.len() > 2048 || clean_url.chars().any(|c| c.is_control()) {
+                    return NativeResponse::err("INVALID_INPUT");
+                }
                 if !clean_url.is_empty()
                     && !entry.fields.iter().any(|f| f.field_type == FieldType::Url)
                 {
@@ -1074,8 +1115,8 @@ mod tests {
             &|| {},
         );
         assert!(cred_resp.ok);
-        assert_eq!(cred_resp.username.as_deref(), Some("alice"));
-        assert_eq!(cred_resp.password.as_deref(), Some("SuperSecret!"));
+        assert_eq!(cred_resp.username.as_deref().map(String::as_str), Some("alice"));
+        assert_eq!(cred_resp.password.as_deref().map(String::as_str), Some("SuperSecret!"));
 
         let created = handle_native_request_json(
             &state,
@@ -1108,8 +1149,8 @@ mod tests {
             &|| {},
         );
         assert!(manual_resp.ok);
-        assert_eq!(manual_resp.username.as_deref(), Some("dev@local"));
-        assert_eq!(manual_resp.password.as_deref(), Some("LocalPassword!1"));
+        assert_eq!(manual_resp.username.as_deref().map(String::as_str), Some("dev@local"));
+        assert_eq!(manual_resp.password.as_deref().map(String::as_str), Some("LocalPassword!1"));
     }
 
     #[test]

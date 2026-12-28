@@ -175,11 +175,85 @@ extApi.commands?.onCommand?.addListener((command) => {
   }
 });
 
-extApi.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (!message) return false;
+function resolveSenderUrl(sender) {
+  const raw = sender?.url || sender?.tab?.url || "";
+  if (typeof raw !== "string") return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+extApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message || typeof message !== "object") return false;
+  if (sender?.id && extApi.runtime?.id && sender.id !== extApi.runtime.id) {
+    return false;
+  }
+
+  const isContentScript = Boolean(sender?.tab);
 
   if (message.type === "captured_login") {
-    void handleCapturedLogin(message.payload);
+    const senderUrl = resolveSenderUrl(sender);
+    if (!senderUrl || !message.payload || typeof message.payload !== "object") {
+      return false;
+    }
+    void handleCapturedLogin({
+      ...message.payload,
+      url: senderUrl.href,
+      title: senderUrl.hostname || message.payload.title || "Login",
+    });
+    return false;
+  }
+
+  if (message.type === "passkey_bridge") {
+    const senderUrl = resolveSenderUrl(sender);
+    const { action, payload } = message;
+    if (
+      !senderUrl ||
+      (action !== "passkey_create" && action !== "passkey_get") ||
+      !payload ||
+      typeof payload !== "object"
+    ) {
+      sendResponse({ ok: false, error: "INVALID_PASSKEY_REQUEST" });
+      return false;
+    }
+
+    const nativeRequest =
+      action === "passkey_create"
+        ? {
+            type: "passkey_create",
+            origin: senderUrl.origin,
+            rp_id: typeof payload.rp_id === "string" ? payload.rp_id : "",
+            rp_name: typeof payload.rp_name === "string" ? payload.rp_name : "",
+            user_handle: typeof payload.user_handle === "string" ? payload.user_handle : "",
+            user_name: typeof payload.user_name === "string" ? payload.user_name : "",
+            user_display_name:
+              typeof payload.user_display_name === "string" ? payload.user_display_name : "",
+            exclude_credentials: Array.isArray(payload.exclude_credentials)
+              ? payload.exclude_credentials.filter((x) => typeof x === "string")
+              : [],
+          }
+        : {
+            type: "passkey_get",
+            origin: senderUrl.origin,
+            rp_id: typeof payload.rp_id === "string" ? payload.rp_id : "",
+            client_data_json:
+              typeof payload.client_data_json === "string" ? payload.client_data_json : "",
+            allow_credentials: Array.isArray(payload.allow_credentials)
+              ? payload.allow_credentials.filter((x) => typeof x === "string")
+              : [],
+          };
+
+    void sendNativePromise(nativeRequest).then((resp) => sendResponse(resp));
+    return true;
+  }
+
+  // Privileged popup-only actions: never allow webpage content scripts to invoke them.
+  if (isContentScript) {
+    sendResponse({ ok: false, error: "FORBIDDEN_SENDER" });
     return false;
   }
 

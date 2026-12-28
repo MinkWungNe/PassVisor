@@ -190,11 +190,13 @@ pub fn build_onedrive_authorize_url(
 //   - Result<(Zeroizing<String>, Option<Zeroizing<String>>, i64), SyncError>:
 //     New access token, optional rotated refresh token, and expiry Unix timestamp.
 // ----------------------------------------------------------------------------
+pub type OneDriveTokenRefreshResult = (Zeroizing<String>, Option<Zeroizing<String>>, i64);
+
 pub fn refresh_onedrive_access_token_with_endpoint(
     token_url: &str,
     client_id: &str,
     refresh_token: &str,
-) -> Result<(Zeroizing<String>, Option<Zeroizing<String>>, i64), SyncError> {
+) -> Result<OneDriveTokenRefreshResult, SyncError> {
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(30))
         .build();

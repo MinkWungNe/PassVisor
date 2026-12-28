@@ -82,11 +82,27 @@ fn prune_after_checkpoint(
 //   - Result<(Option<SyncCheckpointPayload>, Vec<(String, SyncDeltaPayload)>, Vec<String>), SyncError>:
 //     Decrypted checkpoint, ordered delta payloads, and applied delta names.
 // ----------------------------------------------------------------------------
+type DownloadedRemoteState = (
+    Option<SyncCheckpointPayload>,
+    Vec<(String, SyncDeltaPayload)>,
+    Vec<String>,
+);
+
+type SyncRevisionList = Vec<(String, i64)>;
+
+type UploadedCheckpointSummary = (
+    String,
+    SyncRevisionList,
+    SyncRevisionList,
+    SyncRevisionList,
+    usize,
+);
+
 fn download_matching_remote_state(
     provider: &dyn SyncStorageProvider,
     manifest: &RemoteVaultManifest,
     key: &[u8; 32],
-) -> Result<(Option<SyncCheckpointPayload>, Vec<(String, SyncDeltaPayload)>, Vec<String>), SyncError> {
+) -> Result<DownloadedRemoteState, SyncError> {
     let ckpt_payload = if let Some(ref ckpt_id) = manifest.latest_checkpoint_id {
         let raw_ckpt = provider.download_blob(&format!("checkpoints/{}", ckpt_id))?;
         Some(open_checkpoint(
@@ -216,7 +232,7 @@ fn upload_full_checkpoint(
     provider: &dyn SyncStorageProvider,
     meta: &LocalSnapshotMeta,
     checkpoint_seq: u64,
-) -> Result<(String, Vec<(String, i64)>, Vec<(String, i64)>, Vec<(String, i64)>, usize), SyncError> {
+) -> Result<UploadedCheckpointSummary, SyncError> {
     let (entries, categories, attachments, entry_revs, cat_revs, att_revs) = {
         let conn = db
             .lock()

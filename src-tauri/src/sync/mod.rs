@@ -836,7 +836,8 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let base = format!("http://{}", addr);
 
-        let files_db: Arc<Mutex<Vec<(String, String, Vec<u8>)>>> = Arc::new(Mutex::new(Vec::new()));
+        type MockDriveFiles = Arc<Mutex<Vec<(String, String, Vec<u8>)>>>;
+        let files_db: MockDriveFiles = Arc::new(Mutex::new(Vec::new()));
         let files_srv = Arc::clone(&files_db);
 
         let handle = thread::spawn(move || {
