@@ -449,7 +449,7 @@ export const en = {
   "backup.importing": "Encrypting into vault...",
   "backup.importSuccess": "Imported {imported} new, updated {overwritten}, skipped {skipped}",
   "backup.errPwdMismatch": "Backup passwords do not match.",
-  "backup.errPwdShort": "Backup password must be at least 4 characters.",
+  "backup.errPwdShort": "Backup password must be at least 8 characters.",
   "backup.errWrongPwd": "Incorrect backup password or corrupted archive.",
   "backup.errInvalidFile": "Invalid or unsupported file format.",
   "backup.errGeneric": "Operation failed. Please check the file and try again.",

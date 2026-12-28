@@ -4,7 +4,7 @@
 //              with Zero-Retention form purging and Neutral Monochromatic styling.
 // ============================================================================
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { CloudDownload, Sparkles } from "lucide-react";
 import { Button } from "../common/Button";
 import { FormErrorSlot } from "../common/FormErrorSlot";
@@ -43,6 +43,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   const [confirmPassword, setConfirmPassword] = useState("");
   const { error, isShaking, triggerError, clearError } = useFormError();
   const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
+  const submittingRef = useRef(false);
 
   const strength = calculatePasswordStrength(password);
 
@@ -52,10 +53,11 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
+    if (submittingRef.current || isLoading) return;
     clearError();
 
-    // Step 1. Validate password equality and minimal criteria
-    if (password.length < 8) {
+    // Step 1. Validate password equality and minimal criteria (Unicode scalar count, non-whitespace)
+    if (!password.trim() || Array.from(password).length < 8) {
       triggerError(t("setup.errMinLength"));
       return;
     }
@@ -70,9 +72,14 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
     setConfirmPassword("");
 
     // Step 3. Dispatch initialization request to Tauri IPC backend
-    const success = await onInitialize(passwordToSubmit);
-    if (!success) {
-      triggerError(t("setup.errFailed"));
+    submittingRef.current = true;
+    try {
+      const success = await onInitialize(passwordToSubmit);
+      if (!success) {
+        triggerError(t("setup.errFailed"));
+      }
+    } finally {
+      submittingRef.current = false;
     }
   };
 

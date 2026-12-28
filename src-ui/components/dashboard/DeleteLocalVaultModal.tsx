@@ -4,11 +4,11 @@
 //              permanently erasing all local vault data on this device.
 // ============================================================================
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { deleteLocalVault } from "../../services/tauriApi";
 import { clearAllLabelStyles } from "../../services/labelStyles";
-import { getErrorCode, getErrorMessage } from "../../utils/error";
+import { getErrorCode } from "../../utils/error";
 import { useFormError } from "../../hooks/useFormError";
 import { useI18n } from "../../i18n";
 import { Modal } from "../common/Modal";
@@ -33,17 +33,19 @@ export const DeleteLocalVaultModal: React.FC<DeleteLocalVaultModalProps> = ({
   const [password, setPassword] = useState("");
   const { error, isShaking, triggerError, clearError } = useFormError();
   const [isBusy, setIsBusy] = useState(false);
+  const busyRef = useRef(false);
 
   useEffect(() => {
     if (!isOpen) {
       setPassword("");
       clearError();
+      busyRef.current = false;
       setIsBusy(false);
     }
   }, [isOpen, clearError]);
 
   const handleClose = () => {
-    if (isBusy) return;
+    if (busyRef.current || isBusy) return;
     setPassword("");
     clearError();
     onClose();
@@ -51,8 +53,9 @@ export const DeleteLocalVaultModal: React.FC<DeleteLocalVaultModalProps> = ({
 
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    if (!password || isBusy) return;
+    if (!password || busyRef.current || isBusy) return;
     clearError();
+    busyRef.current = true;
     setIsBusy(true);
 
     const pwd = password;
@@ -67,9 +70,10 @@ export const DeleteLocalVaultModal: React.FC<DeleteLocalVaultModalProps> = ({
       if (code === "INVALID_MASTER_PASSWORD") {
         triggerError(t("settings.deleteVaultErrWrongPwd"));
       } else {
-        triggerError(getErrorMessage(err, t("settings.deleteVaultErrGeneric")));
+        triggerError(t("settings.deleteVaultErrGeneric"));
       }
     } finally {
+      busyRef.current = false;
       setIsBusy(false);
     }
   };

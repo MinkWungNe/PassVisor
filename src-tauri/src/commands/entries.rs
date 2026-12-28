@@ -16,11 +16,13 @@ use super::state::{ensure_window_label, AppState};
 const MAX_ENTRY_ID_CHARS: usize = 128;
 const MAX_ENTRY_TITLE_CHARS: usize = 256;
 const MAX_ENTRY_CATEGORY_CHARS: usize = 128;
+const MAX_ENTRY_CATEGORIES: usize = 64;
 const MAX_ENTRY_FIELDS: usize = 256;
 const MAX_FIELD_LABEL_CHARS: usize = 256;
 const MAX_FIELD_VALUE_BYTES: usize = 64 * 1024;
 const MAX_ENTRY_NOTES_BYTES: usize = 256 * 1024;
 const MAX_ENTRY_ANDROID_PACKAGES: usize = 64;
+const MAX_ANDROID_PACKAGE_CHARS: usize = 255;
 const MAX_BULK_ENTRY_IDS: usize = 5_000;
 const MAX_FUTURE_TIMESTAMP_DRIFT_SECS: i64 = 86_400;
 
@@ -34,11 +36,12 @@ fn validate_entry_input(entry: &VaultEntry) -> Result<(), CommandError> {
             "Invalid entry ID.".to_string(),
         ));
     }
-    if entry.title.chars().count() > MAX_ENTRY_TITLE_CHARS
+    if entry.title.trim().is_empty()
+        || entry.title.chars().count() > MAX_ENTRY_TITLE_CHARS
         || entry.title.chars().any(|c| c.is_control())
     {
         return Err(CommandError::InvalidInput(
-            "Entry title exceeds maximum length or contains control characters.".to_string(),
+            "Entry title is empty, exceeds maximum length, or contains control characters.".to_string(),
         ));
     }
     if entry.category.chars().count() > MAX_ENTRY_CATEGORY_CHARS
@@ -48,6 +51,30 @@ fn validate_entry_input(entry: &VaultEntry) -> Result<(), CommandError> {
             "Entry category exceeds maximum length or contains control characters.".to_string(),
         ));
     }
+    if entry.categories.len() > MAX_ENTRY_CATEGORIES {
+        return Err(CommandError::InvalidInput(format!(
+            "Entry cannot exceed {} categories.",
+            MAX_ENTRY_CATEGORIES
+        )));
+    }
+    for cat in &entry.categories {
+        if cat.chars().count() > MAX_ENTRY_CATEGORY_CHARS
+            || cat.chars().any(|c| c.is_control())
+        {
+            return Err(CommandError::InvalidInput(
+                "Entry category exceeds maximum length or contains control characters.".to_string(),
+            ));
+        }
+    }
+    if let Some(ref tpl) = entry.template {
+        if tpl.chars().count() > MAX_ENTRY_CATEGORY_CHARS
+            || tpl.chars().any(|c| c.is_control())
+        {
+            return Err(CommandError::InvalidInput(
+                "Entry template exceeds maximum length or contains control characters.".to_string(),
+            ));
+        }
+    }
     if entry.fields.len() > MAX_ENTRY_FIELDS {
         return Err(CommandError::InvalidInput(format!(
             "Entry cannot exceed {} fields.",
@@ -55,21 +82,23 @@ fn validate_entry_input(entry: &VaultEntry) -> Result<(), CommandError> {
         )));
     }
     for f in &entry.fields {
-        if f.label.chars().count() > MAX_FIELD_LABEL_CHARS {
+        if f.label.chars().count() > MAX_FIELD_LABEL_CHARS
+            || f.label.chars().any(|c| c.is_control())
+        {
             return Err(CommandError::InvalidInput(
-                "Field label exceeds maximum length.".to_string(),
+                "Field label exceeds maximum length or contains control characters.".to_string(),
             ));
         }
-        if f.value.len() > MAX_FIELD_VALUE_BYTES {
+        if f.value.len() > MAX_FIELD_VALUE_BYTES || f.value.contains('\0') {
             return Err(CommandError::InvalidInput(
-                "Field value exceeds maximum size.".to_string(),
+                "Field value exceeds maximum size or contains invalid null bytes.".to_string(),
             ));
         }
     }
     if let Some(ref notes) = entry.notes {
-        if notes.len() > MAX_ENTRY_NOTES_BYTES {
+        if notes.len() > MAX_ENTRY_NOTES_BYTES || notes.contains('\0') {
             return Err(CommandError::InvalidInput(
-                "Entry notes exceed maximum size.".to_string(),
+                "Entry notes exceed maximum size or contain invalid null bytes.".to_string(),
             ));
         }
     }
@@ -84,6 +113,15 @@ fn validate_entry_input(entry: &VaultEntry) -> Result<(), CommandError> {
             "Android package list cannot exceed {} items.",
             MAX_ENTRY_ANDROID_PACKAGES
         )));
+    }
+    for pkg in &entry.android_packages {
+        if pkg.chars().count() > MAX_ANDROID_PACKAGE_CHARS
+            || pkg.chars().any(|c| c.is_control())
+        {
+            return Err(CommandError::InvalidInput(
+                "Android package name exceeds maximum length or contains control characters.".to_string(),
+            ));
+        }
     }
     let max_ts = unix_now_secs().saturating_add(MAX_FUTURE_TIMESTAMP_DRIFT_SECS);
     if entry.created_at < 0
@@ -593,6 +631,53 @@ mod tests {
                 exec_bulk_soft_delete_entries(&state, too_many_ids).await,
                 Err(CommandError::InvalidInput(_))
             ));
+        });
+    }
+
+    #[test]
+    fn test_create_entry_rejects_whitespace_title_null_bytes_and_accepts_unicode_emoji() {
+        let state = unlocked_state();
+        tauri::async_runtime::block_on(async {
+            // Whitespace-only title rejected
+            let mut entry = VaultEntry::default();
+            entry.id = "entry-ws".to_string();
+            entry.title = "   \t  ".to_string();
+            entry.category = "login".to_string();
+            entry.categories = vec!["login".to_string()];
+            entry.template = Some("login".to_string());
+            entry.created_at = 1000;
+            entry.updated_at = 1000;
+            assert!(matches!(
+                exec_create_entry(&state, entry.clone()).await,
+                Err(CommandError::InvalidInput(_))
+            ));
+
+            // Null byte in field value rejected
+            entry.title = "Valid Title".to_string();
+            entry.fields = vec![CustomField {
+                id: "pwd".to_string(),
+                label: "Password".to_string(),
+                field_type: FieldType::Concealed,
+                value: "abc\0def".to_string(),
+            }];
+            assert!(matches!(
+                exec_create_entry(&state, entry.clone()).await,
+                Err(CommandError::InvalidInput(_))
+            ));
+
+            // Null byte in notes rejected
+            entry.fields[0].value = "SafePass!123".to_string();
+            entry.notes = Some("note\0hidden".to_string());
+            assert!(matches!(
+                exec_create_entry(&state, entry.clone()).await,
+                Err(CommandError::InvalidInput(_))
+            ));
+
+            // Unicode + emoji title, field, and notes accepted cleanly
+            entry.id = "entry-emoji".to_string();
+            entry.title = "🔐 Tài khoản Ngân hàng Việt Nam 🚀".to_string();
+            entry.notes = Some("Ghi chú có tiếng Việt & emoji ✅\nLine 2".to_string());
+            assert!(exec_create_entry(&state, entry).await.is_ok());
         });
     }
 }

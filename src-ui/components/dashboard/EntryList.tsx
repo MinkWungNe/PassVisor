@@ -189,6 +189,8 @@ export const EntryList: React.FC<EntryListProps> = ({
   const [isSelectMode, setIsSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [moveTarget, setMoveTarget] = useState("");
+  const [isBulkBusy, setIsBulkBusy] = useState(false);
+  const bulkBusyRef = useRef(false);
 
   useEffect(() => {
     setSelectedIds((prev) => prev.filter((id) => headers.some((h) => h.id === id)));
@@ -375,12 +377,20 @@ export const EntryList: React.FC<EntryListProps> = ({
                       align="right"
                       menuMinWidth={170}
                       onChange={async (target) => {
-                        if (!target) return;
-                        await onBulkMoveCategory(selectedIds, target);
-                        setMoveTarget("");
-                        setSelectedIds([]);
-                        setIsSelectMode(false);
+                        if (!target || bulkBusyRef.current) return;
+                        bulkBusyRef.current = true;
+                        setIsBulkBusy(true);
+                        try {
+                          await onBulkMoveCategory(selectedIds, target);
+                          setMoveTarget("");
+                          setSelectedIds([]);
+                          setIsSelectMode(false);
+                        } finally {
+                          bulkBusyRef.current = false;
+                          setIsBulkBusy(false);
+                        }
                       }}
+                      disabled={isBulkBusy}
                       options={[
                         { value: "login", label: t("cat.login"), group: t("cat.heading") },
                         { value: "card", label: t("cat.card"), group: t("cat.heading") },
@@ -402,12 +412,21 @@ export const EntryList: React.FC<EntryListProps> = ({
                   {isTrashMode && onBulkRestore ? (
                     <button
                       type="button"
+                      disabled={isBulkBusy}
                       onClick={async () => {
-                        await onBulkRestore(selectedIds);
-                        setSelectedIds([]);
-                        setIsSelectMode(false);
+                        if (bulkBusyRef.current) return;
+                        bulkBusyRef.current = true;
+                        setIsBulkBusy(true);
+                        try {
+                          await onBulkRestore(selectedIds);
+                          setSelectedIds([]);
+                          setIsSelectMode(false);
+                        } finally {
+                          bulkBusyRef.current = false;
+                          setIsBulkBusy(false);
+                        }
                       }}
-                      className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer ${
+                      className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                         isMobile ? "min-h-[44px] px-3" : "px-2 py-1"
                       }`}
                     >
@@ -419,12 +438,21 @@ export const EntryList: React.FC<EntryListProps> = ({
                     onBulkSoftDelete && (
                       <button
                         type="button"
+                        disabled={isBulkBusy}
                         onClick={async () => {
-                          await onBulkSoftDelete(selectedIds);
-                          setSelectedIds([]);
-                          setIsSelectMode(false);
+                          if (bulkBusyRef.current) return;
+                          bulkBusyRef.current = true;
+                          setIsBulkBusy(true);
+                          try {
+                            await onBulkSoftDelete(selectedIds);
+                            setSelectedIds([]);
+                            setIsSelectMode(false);
+                          } finally {
+                            bulkBusyRef.current = false;
+                            setIsBulkBusy(false);
+                          }
                         }}
-                        className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 cursor-pointer ${
+                        className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                           isMobile ? "min-h-[44px] px-3" : "px-2 py-1"
                         }`}
                       >

@@ -5,7 +5,7 @@
 //              1-click secure copy with feedback, and tactile obsidian elevation.
 // ============================================================================
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Tooltip } from "../common/Tooltip";
 import {
@@ -54,6 +54,7 @@ import { useRubberBand } from "../../hooks/useRubberBand";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { TotpFieldView } from "./TotpFieldView";
 import { getTrashDaysLeft } from "../../utils/trash";
+import { logSafeError } from "../../utils/error";
 import logoBlack from "../../../assets/brand/PassVisor_Logo-Detail-Black.svg";
 import logoWhite from "../../../assets/brand/PassVisor_Logo-Detail-White.svg";
 
@@ -162,8 +163,10 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
   const [revealedHistory, setRevealedHistory] = useState<Record<number, boolean>>({});
   const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
   const [isAttBusy, setIsAttBusy] = useState(false);
+  const attBusyRef = useRef(false);
   const [passkeys, setPasskeys] = useState<PasskeySummary[]>([]);
   const [isPasskeyBusy, setIsPasskeyBusy] = useState(false);
+  const passkeyBusyRef = useRef(false);
   const copiedNotes = copiedFieldId === "entry_notes";
   const {
     scrollRef,
@@ -219,7 +222,8 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
     });
 
   const handleAddAttachment = async () => {
-    if (!entry || isAttBusy) return;
+    if (!entry || attBusyRef.current || isAttBusy) return;
+    attBusyRef.current = true;
     setIsAttBusy(true);
     try {
       if (isTauri()) {
@@ -239,12 +243,14 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
     } catch {
       onToast?.(t("att.errAction"), "error");
     } finally {
+      attBusyRef.current = false;
       setIsAttBusy(false);
     }
   };
 
   const handleDownloadAttachment = async (att: AttachmentMeta) => {
-    if (isAttBusy) return;
+    if (attBusyRef.current || isAttBusy) return;
+    attBusyRef.current = true;
     setIsAttBusy(true);
     try {
       if (isTauri()) {
@@ -260,12 +266,14 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
     } catch {
       onToast?.(t("att.errAction"), "error");
     } finally {
+      attBusyRef.current = false;
       setIsAttBusy(false);
     }
   };
 
   const handleDeleteAttachment = async (attId: string) => {
-    if (isAttBusy) return;
+    if (attBusyRef.current || isAttBusy) return;
+    attBusyRef.current = true;
     setIsAttBusy(true);
     try {
       const ok = await deleteEntryAttachment(attId);
@@ -276,6 +284,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
     } catch {
       onToast?.(t("att.errAction"), "error");
     } finally {
+      attBusyRef.current = false;
       setIsAttBusy(false);
     }
   };
@@ -303,7 +312,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
         window.open(safeUrl, "_blank", "noopener,noreferrer");
       }
     } catch (err) {
-      console.error("Failed to open external URL:", err);
+      logSafeError("Failed to open external URL:", err);
     }
   };
 
@@ -795,7 +804,8 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                     type="button"
                     disabled={isPasskeyBusy}
                     onClick={async () => {
-                      if (!entry) return;
+                      if (!entry || passkeyBusyRef.current || isPasskeyBusy) return;
+                      passkeyBusyRef.current = true;
                       setIsPasskeyBusy(true);
                       try {
                         await deleteEntryPasskey(entry.id, pk.credential_id);
@@ -803,7 +813,11 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                           prev.filter((item) => item.credential_id !== pk.credential_id)
                         );
                         onToast?.(t("passkey.deletedToast"), "success");
+                      } catch (err) {
+                        logSafeError("Failed to delete passkey:", err);
+                        onToast?.(t("backup.errGeneric"), "error");
                       } finally {
+                        passkeyBusyRef.current = false;
                         setIsPasskeyBusy(false);
                       }
                     }}

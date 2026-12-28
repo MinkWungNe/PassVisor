@@ -142,4 +142,41 @@ describe("useSecureClipboard", () => {
     expect(readTextMock).not.toHaveBeenCalled();
     expect(writeTextMock).not.toHaveBeenCalled();
   });
+
+  it("does not cancel newer secret auto-clear when an older readText resolves late", async () => {
+    let resolveFirstRead!: (v: string) => void;
+    readTextMock.mockImplementationOnce(
+      () => new Promise<string>((resolve) => { resolveFirstRead = resolve; })
+    );
+
+    const { result } = renderHook(() => useSecureClipboard());
+
+    await act(async () => {
+      await result.current.copyToClipboard("OldSecret!1", "password", true);
+    });
+
+    // Trigger 30s auto-clear for OldSecret!1; readText hangs in-flight
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000);
+    });
+
+    // User copies a newer secret while the old readText is still pending
+    await act(async () => {
+      await result.current.copyToClipboard("NewSecret!2", "password", true);
+    });
+    expect(clipboardContent).toBe("NewSecret!2");
+
+    // Old readText resolves late — must NOT wipe NewSecret!2 or cancel its 30s timer
+    await act(async () => {
+      resolveFirstRead("OldSecret!1");
+      await Promise.resolve();
+    });
+    expect(clipboardContent).toBe("NewSecret!2");
+
+    // NewSecret!2 must still auto-clear after its own 30s timeout
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000);
+    });
+    expect(clipboardContent).toBe("");
+  });
 });

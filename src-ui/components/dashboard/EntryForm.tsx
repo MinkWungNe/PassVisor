@@ -36,6 +36,15 @@ import { LabelBar } from "./LabelBar";
 const ANDROID_PACKAGE_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
 
 export const MAX_FIELDS_PER_ENTRY = 30;
+const MAX_TITLE_CHARS = 256;
+const MAX_FIELD_LABEL_CHARS = 256;
+const MAX_FIELD_VALUE_BYTES = 64 * 1024;
+const MAX_NOTES_BYTES = 256 * 1024;
+const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
+
+function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).length;
+}
 
 export interface EntryFormProps {
   initialEntry?: VaultEntry | null;
@@ -122,9 +131,18 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   const [newPackageInput, setNewPackageInput] = useState("");
   const [packageError, setPackageError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
+  const isMountedRef = useRef(true);
   const { error, isShaking, triggerError, clearError } = useFormError();
   const promotedAccountRef = useRef<string>("");
   const [scanTargetFieldId, setScanTargetFieldId] = useState<string | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const handleReorderField = useCallback((fromIndex: number, toIndex: number) => {
     setFields((prev) => {
@@ -417,15 +435,38 @@ export const EntryForm: React.FC<EntryFormProps> = ({
 
   // --------------------------------------------------------------------------
   // Handler: handleSubmit
-  // - Validates the entry title, builds the VaultEntry payload, and submits it via onSave.
+  // - Validates the entry title & field bounds, builds VaultEntry, and submits it via onSave.
   // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    if (!title.trim()) {
+    if (savingRef.current) return;
+
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
       triggerError(t("form.errTitleRequired"));
       return;
     }
+    if (Array.from(trimmedTitle).length > MAX_TITLE_CHARS || CONTROL_CHAR_REGEX.test(trimmedTitle)) {
+      triggerError(t("form.errSave"));
+      return;
+    }
+    for (const f of fields) {
+      if (
+        Array.from(f.label).length > MAX_FIELD_LABEL_CHARS ||
+        CONTROL_CHAR_REGEX.test(f.label) ||
+        f.value.includes("\0") ||
+        utf8ByteLength(f.value) > MAX_FIELD_VALUE_BYTES
+      ) {
+        triggerError(t("form.errSave"));
+        return;
+      }
+    }
+    if (notes.includes("\0") || utf8ByteLength(notes) > MAX_NOTES_BYTES) {
+      triggerError(t("form.errSave"));
+      return;
+    }
 
+    savingRef.current = true;
     setIsSaving(true);
     clearError();
 
@@ -434,7 +475,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     const now = Math.floor(Date.now() / 1000);
     const entryPayload: VaultEntry = {
       id: initialEntry ? initialEntry.id : crypto.randomUUID(),
-      title: title.trim(),
+      title: trimmedTitle,
       category: template,
       categories: finalCategories,
       template,
@@ -446,12 +487,19 @@ export const EntryForm: React.FC<EntryFormProps> = ({
       updated_at: now,
     };
 
-    const success = await onSave(entryPayload, !initialEntry);
-    setIsSaving(false);
-    if (success) {
-      (onSaved ?? onCancel)();
-    } else {
-      triggerError(t("form.errSave"));
+    try {
+      const success = await onSave(entryPayload, !initialEntry);
+      if (!isMountedRef.current) return;
+      if (success) {
+        (onSaved ?? onCancel)();
+      } else {
+        triggerError(t("form.errSave"));
+      }
+    } finally {
+      savingRef.current = false;
+      if (isMountedRef.current) {
+        setIsSaving(false);
+      }
     }
   };
 
@@ -480,6 +528,10 @@ export const EntryForm: React.FC<EntryFormProps> = ({
               if (error) clearError();
             }}
             placeholder={t("form.titlePlaceholder")}
+            maxLength={MAX_TITLE_CHARS}
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
             spotlight
             autoFocus
             required
@@ -627,6 +679,10 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                     onChange={(e) => handleLabelChange(field.id, e.target.value)}
                     placeholder={t("form.fieldLabelPlaceholder")}
                     aria-label={t("form.fieldLabelPlaceholder")}
+                    maxLength={MAX_FIELD_LABEL_CHARS}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
                     className="flex-1 min-w-[100px] bg-transparent text-xs font-semibold text-zinc-700 dark:text-zinc-300 focus:outline-none focus:text-zinc-950 dark:focus:text-white truncate"
                   />
                 </div>
@@ -732,6 +788,10 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                 isPassword={field.field_type === "concealed" || field.field_type === "totp"}
                 value={field.value}
                 onChange={(e) => handleFieldChange(field.id, e.target.value)}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 placeholder={
                   field.field_type === "totp"
                     ? t("form.totpPlaceholder")
@@ -792,6 +852,10 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                   }}
                   placeholder={t("form.androidAppsPlaceholder")}
                   aria-label={t("form.androidAppsPlaceholder")}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   className="flex-1 min-w-0 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:border-zinc-800 dark:focus:border-zinc-400"
                 />
                 <Button

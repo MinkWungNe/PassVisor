@@ -4,7 +4,7 @@
 //              full-screen page creation/editing, linking, and QR scanning.
 // ============================================================================
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { KeyRound, Link2, PlusSquare, QrCode, ShieldCheck } from "lucide-react";
 import { VaultEntry, VaultEntryHeader } from "../../types";
 import { getEntry, linkTotpToEntry, parseTotpUri } from "../../services/tauriApi";
@@ -27,6 +27,7 @@ export interface TotpFormProps {
   onVaultChanged: () => Promise<void> | void;
   onNotify: (message: string, type?: "info" | "error") => void;
   onCancel: () => void;
+  onSaved?: () => void;
   isMobilePage?: boolean;
   formId?: string;
   hideFooterActions?: boolean;
@@ -60,6 +61,7 @@ export const TotpForm: React.FC<TotpFormProps> = ({
   onVaultChanged,
   onNotify,
   onCancel,
+  onSaved,
   isMobilePage = false,
   formId,
   hideFooterActions = false,
@@ -74,9 +76,18 @@ export const TotpForm: React.FC<TotpFormProps> = ({
   const [linkCardId, setLinkCardId] = useState("");
   const [isQrOpen, setIsQrOpen] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
+  const busyRef = useRef(false);
+  const isMountedRef = useRef(true);
   const { error, isShaking, triggerError, clearError } = useFormError();
 
   const isEditing = Boolean(editingEntry);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -103,19 +114,30 @@ export const TotpForm: React.FC<TotpFormProps> = ({
       setSaveTarget("standalone");
     }
 
-    const defaultCardId = vaultHeaders[0]?.id ?? "";
-    setSelectedCardId(defaultCardId);
-    setLinkCardId(defaultCardId);
     clearError();
     return () => {
       active = false;
     };
-  }, [editingEntry, initialSecret, vaultHeaders, clearError]);
+  }, [editingEntry, initialSecret, clearError]);
 
-  const handleClose = () => {
-    if (isBusy) return;
+  useEffect(() => {
+    const defaultCardId = vaultHeaders[0]?.id ?? "";
+    setSelectedCardId((prev) =>
+      prev && vaultHeaders.some((h) => h.id === prev) ? prev : defaultCardId
+    );
+    setLinkCardId((prev) =>
+      prev && vaultHeaders.some((h) => h.id === prev) ? prev : defaultCardId
+    );
+  }, [vaultHeaders]);
+
+  const handleClose = (force = false) => {
+    if (!force && (isBusy || busyRef.current)) return;
     setSecretInput("");
-    onCancel();
+    if (force && onSaved) {
+      onSaved();
+    } else {
+      onCancel();
+    }
   };
 
   // --------------------------------------------------------------------------
@@ -144,32 +166,23 @@ export const TotpForm: React.FC<TotpFormProps> = ({
   // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    if (isBusy) return;
+    if (busyRef.current || isBusy) return;
     clearError();
 
     const cleanSecret = secretInput.trim();
-    if (!cleanSecret) {
+    if (!cleanSecret || cleanSecret.includes("\0")) {
       triggerError(t("auth2fa.errInvalidSecret"));
       return;
     }
 
-    let resolvedTitle = editingEntry?.title ?? "";
-    let parsedAccountFromUri = "";
-    if (!isEditing) {
-      let parsedUri;
-      try {
-        parsedUri = await parseTotpUri(cleanSecret);
-      } catch {
-        triggerError(t("auth2fa.errInvalidSecret"));
-        return;
-      }
-
-      resolvedTitle = serviceName.trim() || parsedUri.issuer || "";
-      if (!resolvedTitle) {
-        triggerError(t("auth2fa.errServiceRequired"));
-        return;
-      }
-      parsedAccountFromUri = parsedUri.account ?? "";
+    if (
+      /[\u0000-\u001F\u007F]/.test(serviceName) ||
+      Array.from(serviceName.trim()).length > 256 ||
+      accountName.includes("\0") ||
+      Array.from(accountName.trim()).length > 256
+    ) {
+      triggerError(t("form.errSave"));
+      return;
     }
 
     if (!isEditing && saveTarget === "existing" && !selectedCardId) {
@@ -177,12 +190,34 @@ export const TotpForm: React.FC<TotpFormProps> = ({
       return;
     }
 
+    busyRef.current = true;
     setIsBusy(true);
     try {
+      let resolvedTitle = editingEntry?.title ?? "";
+      let parsedAccountFromUri = "";
+      if (!isEditing) {
+        let parsedUri;
+        try {
+          parsedUri = await parseTotpUri(cleanSecret);
+        } catch {
+          if (isMountedRef.current) triggerError(t("auth2fa.errInvalidSecret"));
+          return;
+        }
+        if (!isMountedRef.current) return;
+
+        resolvedTitle = serviceName.trim() || parsedUri.issuer || "";
+        if (!resolvedTitle) {
+          triggerError(t("auth2fa.errServiceRequired"));
+          return;
+        }
+        parsedAccountFromUri = parsedUri.account ?? "";
+      }
+
       const now = Math.floor(Date.now() / 1000);
 
       if (!isEditing && saveTarget === "existing") {
         const target = await getEntry(selectedCardId);
+        if (!isMountedRef.current) return;
         if (!target) {
           triggerError(t("auth2fa.errSelectCard"));
           return;
@@ -206,10 +241,10 @@ export const TotpForm: React.FC<TotpFormProps> = ({
           },
           false
         );
-        if (ok) {
+        if (ok && isMountedRef.current) {
           await onVaultChanged();
           onNotify(t("auth2fa.addedToast"), "info");
-          handleClose();
+          handleClose(true);
         }
         return;
       }
@@ -265,13 +300,16 @@ export const TotpForm: React.FC<TotpFormProps> = ({
       };
 
       const ok = await onSaveEntry(payload, !editingEntry);
-      if (ok) {
+      if (ok && isMountedRef.current) {
         await onVaultChanged();
         onNotify(editingEntry ? t("auth2fa.updatedToast") : t("auth2fa.addedToast"), "info");
-        handleClose();
+        handleClose(true);
       }
     } finally {
-      setIsBusy(false);
+      busyRef.current = false;
+      if (isMountedRef.current) {
+        setIsBusy(false);
+      }
     }
   };
 
@@ -280,18 +318,23 @@ export const TotpForm: React.FC<TotpFormProps> = ({
   // - Moves a standalone TOTP entry onto the selected existing vault card.
   // --------------------------------------------------------------------------
   const handleLinkToExisting = async () => {
-    if (!editingEntry || !linkCardId || isBusy) return;
+    if (!editingEntry || !linkCardId || busyRef.current || isBusy) return;
     clearError();
+    busyRef.current = true;
     setIsBusy(true);
     try {
       await linkTotpToEntry(editingEntry.id, linkCardId);
+      if (!isMountedRef.current) return;
       await onVaultChanged();
       onNotify(t("auth2fa.linkedToast"), "info");
-      handleClose();
+      handleClose(true);
     } catch {
-      triggerError(t("backup.errGeneric"));
+      if (isMountedRef.current) triggerError(t("backup.errGeneric"));
     } finally {
-      setIsBusy(false);
+      busyRef.current = false;
+      if (isMountedRef.current) {
+        setIsBusy(false);
+      }
     }
   };
 
@@ -316,6 +359,10 @@ export const TotpForm: React.FC<TotpFormProps> = ({
             if (error) clearError();
           }}
           placeholder={t("auth2fa.servicePlaceholder")}
+          maxLength={256}
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
           disabled={isBusy}
           spotlight
           autoFocus={!isMobilePage}
@@ -330,6 +377,11 @@ export const TotpForm: React.FC<TotpFormProps> = ({
           if (error) clearError();
         }}
         placeholder={t("auth2fa.accountPlaceholder")}
+        maxLength={256}
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
         disabled={isBusy}
         spotlight
         autoFocus={isEditing && !isMobilePage}
@@ -508,7 +560,7 @@ export const TotpForm: React.FC<TotpFormProps> = ({
 
       {!hideFooterActions && (
         <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-          <Button type="button" variant="secondary" size="sm" onClick={handleClose} disabled={isBusy}>
+          <Button type="button" variant="secondary" size="sm" onClick={() => handleClose()} disabled={isBusy}>
             {t("common.cancel")}
           </Button>
           <Button

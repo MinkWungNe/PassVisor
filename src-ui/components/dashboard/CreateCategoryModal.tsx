@@ -4,10 +4,9 @@
 //              with isolated input state to prevent root App re-renders on typing.
 // ============================================================================
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { CustomCategory } from "../../types";
 import { validateCategoryName } from "../../services/categoryValidation";
-import { getErrorMessage } from "../../utils/error";
 import { useFormError } from "../../hooks/useFormError";
 import { useI18n } from "../../i18n";
 import { Modal } from "../common/Modal";
@@ -51,16 +50,31 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
   const [name, setName] = useState("");
   const [labelStyle, setLabelStyle] = useState<LabelStyle>(DEFAULT_LABEL_STYLE);
   const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
+  const isMountedRef = useRef(true);
   const { error, isShaking, triggerError, clearError } = useFormError();
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
       setName("");
       setLabelStyle(DEFAULT_LABEL_STYLE);
       clearError();
+      savingRef.current = false;
       setIsSaving(false);
     }
   }, [isOpen, clearError]);
+
+  const handleClose = () => {
+    if (savingRef.current || isSaving) return;
+    onClose();
+  };
 
   // --------------------------------------------------------------------------
   // Handler: handleSubmit
@@ -68,31 +82,39 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
   // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current || isSaving) return;
     const check = validateCategoryName(name, existingNames);
     if (!check.ok) {
       triggerError(t(check.errorKey, check.params));
       return;
     }
 
+    savingRef.current = true;
     setIsSaving(true);
     clearError();
     try {
       const created = await onCreateCategory(check.name);
+      if (!isMountedRef.current) return;
       saveLabelStyle(created.name, labelStyle);
       onClose();
       setName("");
       onCreated(created);
-    } catch (err: unknown) {
-      triggerError(getErrorMessage(err, t("cat.errSave")));
+    } catch {
+      if (isMountedRef.current) {
+        triggerError(t("cat.errSave"));
+      }
     } finally {
-      setIsSaving(false);
+      savingRef.current = false;
+      if (isMountedRef.current) {
+        setIsSaving(false);
+      }
     }
   };
 
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleClose}
       title={t("cat.modalTitle")}
       maxWidth="sm"
       dismissible={!isSaving}
@@ -102,7 +124,7 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
             type="button"
             variant="secondary"
             size="sm"
-            onClick={onClose}
+            onClick={handleClose}
             disabled={isSaving}
           >
             {t("common.cancel")}

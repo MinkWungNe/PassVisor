@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
+import { logSafeError } from "../utils/error";
 
 const CLEAR_TIMEOUT_MS = 30000;
 
@@ -83,7 +84,7 @@ export function useSecureClipboard(): SecureClipboardState {
           scheduleToastClear(3000);
         }
       } catch (err) {
-        console.warn("Failed to clear Android clipboard automatically:", err);
+        logSafeError("Failed to clear Android clipboard automatically:", err);
       }
       return;
     }
@@ -92,7 +93,7 @@ export function useSecureClipboard(): SecureClipboardState {
     try {
       currentClipboard = await navigator.clipboard.readText();
     } catch {
-      if (forceClearMemory) {
+      if (forceClearMemory && sensitiveTargetRef.current === pending) {
         if (clearTimerRef.current !== null) {
           window.clearTimeout(clearTimerRef.current);
           clearTimerRef.current = null;
@@ -102,7 +103,11 @@ export function useSecureClipboard(): SecureClipboardState {
         return;
       }
       // Keep sensitiveTargetRef intact when unfocused/denied so resume clears it once focused.
-      console.debug("Clipboard read permission denied or unfocused; deferring auto-clear.");
+      return;
+    }
+
+    // Abort if a newer copy occurred while readText() was awaiting.
+    if (sensitiveTargetRef.current !== pending) {
       return;
     }
 
@@ -119,7 +124,7 @@ export function useSecureClipboard(): SecureClipboardState {
         setCopiedMessage(t("clip.cleared"));
         scheduleToastClear(3000);
       } catch (err) {
-        console.warn("Failed to clear clipboard automatically:", err);
+        logSafeError("Failed to clear clipboard automatically:", err);
       }
     }
   }, [scheduleToastClear, t]);
@@ -151,6 +156,7 @@ export function useSecureClipboard(): SecureClipboardState {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
+      sensitiveTargetRef.current = null;
     };
   }, []);
 
@@ -191,7 +197,7 @@ export function useSecureClipboard(): SecureClipboardState {
 
         return true;
       } catch (err) {
-        console.error("Clipboard copy failed:", err);
+        logSafeError("Clipboard copy failed:", err);
         setCopiedMessage(t("clip.failed"));
         scheduleToastClear(3000);
         return false;

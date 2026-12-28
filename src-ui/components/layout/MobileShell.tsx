@@ -195,11 +195,18 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   sharedOverlays,
 }) => {
   const { t } = useI18n();
+  const [isMobileFormBusy, setIsMobileFormBusy] = useState(false);
   const [pickedTemplate, setPickedTemplate] = useState<BuiltinTemplate | null>(() =>
     isFormOpen && !editingEntry && !isPromotingFromTotp && newEntryCategory && isBuiltinTemplate(newEntryCategory)
       ? (newEntryCategory as BuiltinTemplate)
       : null
   );
+
+  useEffect(() => {
+    if (!isFormOpen && !isTotpFormOpen) {
+      setIsMobileFormBusy(false);
+    }
+  }, [isFormOpen, isTotpFormOpen]);
 
   useEffect(() => {
     if (!isFormOpen) {
@@ -278,8 +285,10 @@ export const MobileShell: React.FC<MobileShellProps> = ({
         showBack={showBack}
         onBack={() => {
           if (isFormOpen) {
+            if (isMobileFormBusy) return;
             onCloseForm();
           } else if (isTotpFormOpen) {
+            if (isMobileFormBusy) return;
             onCloseTotpForm();
           } else if (selectedEntry) {
             onClearSelectedEntry();
@@ -327,6 +336,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               onConsumeGeneratedPassword={onConsumeGeneratedPassword}
               isMobilePage={true}
               isPromotingFromTotp={isPromotingFromTotp}
+              onSavingChange={setIsMobileFormBusy}
             />
           </div>
         ) : isTotpFormOpen ? (
@@ -340,6 +350,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               onVaultChanged={onVaultChanged}
               onNotify={onNotify}
               onCancel={onCloseTotpForm}
+              onBusyChange={setIsMobileFormBusy}
               isMobilePage={true}
             />
           </div>

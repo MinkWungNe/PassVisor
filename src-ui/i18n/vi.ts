@@ -451,7 +451,7 @@ export const vi: Record<TranslationKey, string> = {
   "backup.importing": "Đang mã hóa vào kho...",
   "backup.importSuccess": "Đã thêm {imported}, ghi đè {overwritten}, bỏ qua {skipped}",
   "backup.errPwdMismatch": "Mật khẩu sao lưu không khớp.",
-  "backup.errPwdShort": "Mật khẩu sao lưu cần tối thiểu 4 ký tự.",
+  "backup.errPwdShort": "Mật khẩu sao lưu cần tối thiểu 8 ký tự.",
   "backup.errWrongPwd": "Mật khẩu sao lưu không đúng hoặc tệp đã bị hỏng.",
   "backup.errInvalidFile": "Định dạng tệp không hợp lệ hoặc không được hỗ trợ.",
   "backup.errGeneric": "Thao tác thất bại. Vui lòng kiểm tra tệp và thử lại.",

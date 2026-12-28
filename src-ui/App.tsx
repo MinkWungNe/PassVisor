@@ -38,7 +38,7 @@ import { Button } from "./components/common/Button";
 import { FormErrorSlot } from "./components/common/FormErrorSlot";
 import { Input } from "./components/common/Input";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
-import { getErrorCode, getErrorMessage } from "./utils/error";
+import { getErrorCode } from "./utils/error";
 import {
   getHardwareKeyStatus,
   getRecoveryKeyStatus,
@@ -141,7 +141,6 @@ export function App() {
     selectedTrashedDeletedAt,
     searchQuery,
     isLoading: isListLoading,
-    error: entriesError,
     setSelectedCategory,
     setSortBy,
     setSearchQuery,
@@ -202,6 +201,8 @@ export function App() {
     useState<CustomCategory | null>(null);
   const [deleteCategoryCandidate, setDeleteCategoryCandidate] =
     useState<CustomCategory | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const deletingRef = useRef(false);
   const [recoveryKeyAvailable, setRecoveryKeyAvailable] = useState(false);
   const [hardwareKeyAvailable, setHardwareKeyAvailable] = useState(false);
   const [reauthPassword, setReauthPassword] = useState("");
@@ -212,6 +213,7 @@ export function App() {
     clearError: clearReauthError,
   } = useFormError();
   const [isReauthBusy, setIsReauthBusy] = useState(false);
+  const reauthBusyRef = useRef(false);
   const [appNotice, setAppNotice] = useState<{
     message: string;
     type: "info" | "error";
@@ -363,8 +365,9 @@ export function App() {
 
   const handleSubmitRemoteReauth = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    if (!reauthPassword) return;
+    if (!reauthPassword || reauthBusyRef.current || isReauthBusy) return;
     clearReauthError();
+    reauthBusyRef.current = true;
     setIsReauthBusy(true);
     const pwd = reauthPassword;
     setReauthPassword("");
@@ -376,9 +379,10 @@ export function App() {
       triggerReauthError(
         code === "INVALID_MASTER_PASSWORD"
           ? t("sync.errWrongPassword")
-          : getErrorMessage(err, t("sync.errGeneric"))
+          : t("sync.errGeneric")
       );
     } finally {
+      reauthBusyRef.current = false;
       setIsReauthBusy(false);
     }
   };
@@ -680,13 +684,20 @@ export function App() {
   // - Executes soft-delete, restore, purge, empty-trash, bulk, and label actions.
   // --------------------------------------------------------------------------
   const confirmDelete = async () => {
-    if (deleteCandidate) {
-      const deleted = await removeEntry(deleteCandidate.id);
+    if (!deleteCandidate || deletingRef.current) return;
+    deletingRef.current = true;
+    setIsDeleting(true);
+    const candidateId = deleteCandidate.id;
+    try {
+      const deleted = await removeEntry(candidateId);
       setDeleteCandidate(null);
       if (deleted) {
         notify(t("trash.movedToast"), "info");
         scheduleSync();
       }
+    } finally {
+      deletingRef.current = false;
+      setIsDeleting(false);
     }
   };
 
@@ -734,32 +745,54 @@ export function App() {
   };
 
   const confirmPurgeEntry = async () => {
-    if (purgeCandidateId) {
-      const purged = await purgeTrashedEntry(purgeCandidateId);
+    if (!purgeCandidateId || deletingRef.current) return;
+    deletingRef.current = true;
+    setIsDeleting(true);
+    const targetId = purgeCandidateId;
+    try {
+      const purged = await purgeTrashedEntry(targetId);
       setPurgeCandidateId(null);
       if (purged) {
         notify(t("trash.purgedToast"), "info");
         scheduleSync();
       }
+    } finally {
+      deletingRef.current = false;
+      setIsDeleting(false);
     }
   };
 
   const confirmEmptyTrash = async () => {
-    const purgedCount = await emptyAllTrash();
-    setIsEmptyTrashConfirmOpen(false);
-    if (purgedCount > 0) {
-      notify(t("trash.emptiedToast"), "info");
-      scheduleSync();
+    if (deletingRef.current) return;
+    deletingRef.current = true;
+    setIsDeleting(true);
+    try {
+      const purgedCount = await emptyAllTrash();
+      setIsEmptyTrashConfirmOpen(false);
+      if (purgedCount > 0) {
+        notify(t("trash.emptiedToast"), "info");
+        scheduleSync();
+      }
+    } finally {
+      deletingRef.current = false;
+      setIsDeleting(false);
     }
   };
 
   const confirmDeleteCategory = async () => {
-    if (deleteCategoryCandidate) {
-      const deleted = await removeCategory(deleteCategoryCandidate.id);
+    if (!deleteCategoryCandidate || deletingRef.current) return;
+    deletingRef.current = true;
+    setIsDeleting(true);
+    const targetId = deleteCategoryCandidate.id;
+    try {
+      const deleted = await removeCategory(targetId);
       setDeleteCategoryCandidate(null);
       if (deleted) {
         scheduleSync();
       }
+    } finally {
+      deletingRef.current = false;
+      setIsDeleting(false);
     }
   };
 
@@ -888,24 +921,29 @@ export function App() {
 
   useMobileShellEffects(isMobile, () => {
     if (needsRemoteReauth) {
+      if (isReauthBusy) return true;
       setReauthPassword("");
       clearReauthError();
       dismissRemoteReauth();
       return true;
     }
     if (isEmptyTrashConfirmOpen) {
+      if (isDeleting) return true;
       setIsEmptyTrashConfirmOpen(false);
       return true;
     }
     if (purgeCandidateId) {
+      if (isDeleting) return true;
       setPurgeCandidateId(null);
       return true;
     }
     if (deleteCategoryCandidate) {
+      if (isDeleting) return true;
       setDeleteCategoryCandidate(null);
       return true;
     }
     if (deleteCandidate) {
+      if (isDeleting) return true;
       setDeleteCandidate(null);
       return true;
     }
@@ -1283,18 +1321,27 @@ export function App() {
 
       <Modal
         isOpen={Boolean(deleteCandidate)}
-        onClose={() => setDeleteCandidate(null)}
+        onClose={() => {
+          if (!isDeleting) setDeleteCandidate(null);
+        }}
         title={deleteCandidate?.standaloneTitle ? t("auth2fa.deleteAction") : t("delete.title")}
         maxWidth="sm"
         variant="danger"
+        dismissible={!isDeleting}
         ariaDescribedBy="delete-entry-confirm-desc"
         initialFocusRef={deleteCancelRef}
         footer={
           <div className="flex justify-end gap-2">
-            <Button ref={deleteCancelRef} variant="secondary" size="sm" onClick={() => setDeleteCandidate(null)}>
+            <Button
+              ref={deleteCancelRef}
+              variant="secondary"
+              size="sm"
+              disabled={isDeleting}
+              onClick={() => setDeleteCandidate(null)}
+            >
               {t("common.cancel")}
             </Button>
-            <Button variant="danger" size="sm" onClick={confirmDelete}>
+            <Button variant="danger" size="sm" isLoading={isDeleting} onClick={() => void confirmDelete()}>
               {t("delete.submit")}
             </Button>
           </div>
@@ -1325,18 +1372,27 @@ export function App() {
 
       <Modal
         isOpen={Boolean(purgeCandidateId)}
-        onClose={() => setPurgeCandidateId(null)}
+        onClose={() => {
+          if (!isDeleting) setPurgeCandidateId(null);
+        }}
         title={t("trash.purgeTitle")}
         maxWidth="sm"
         variant="danger"
+        dismissible={!isDeleting}
         ariaDescribedBy="purge-entry-confirm-desc"
         initialFocusRef={purgeCancelRef}
         footer={
           <div className="flex justify-end gap-2">
-            <Button ref={purgeCancelRef} variant="secondary" size="sm" onClick={() => setPurgeCandidateId(null)}>
+            <Button
+              ref={purgeCancelRef}
+              variant="secondary"
+              size="sm"
+              disabled={isDeleting}
+              onClick={() => setPurgeCandidateId(null)}
+            >
               {t("common.cancel")}
             </Button>
-            <Button variant="danger" size="sm" onClick={confirmPurgeEntry}>
+            <Button variant="danger" size="sm" isLoading={isDeleting} onClick={() => void confirmPurgeEntry()}>
               {t("trash.deleteForever")}
             </Button>
           </div>
@@ -1357,10 +1413,13 @@ export function App() {
 
       <Modal
         isOpen={isEmptyTrashConfirmOpen}
-        onClose={() => setIsEmptyTrashConfirmOpen(false)}
+        onClose={() => {
+          if (!isDeleting) setIsEmptyTrashConfirmOpen(false);
+        }}
         title={t("trash.emptyConfirmTitle")}
         maxWidth="sm"
         variant="danger"
+        dismissible={!isDeleting}
         ariaDescribedBy="empty-trash-confirm-desc"
         initialFocusRef={emptyTrashCancelRef}
         footer={
@@ -1369,11 +1428,12 @@ export function App() {
               ref={emptyTrashCancelRef}
               variant="secondary"
               size="sm"
+              disabled={isDeleting}
               onClick={() => setIsEmptyTrashConfirmOpen(false)}
             >
               {t("common.cancel")}
             </Button>
-            <Button variant="danger" size="sm" onClick={confirmEmptyTrash}>
+            <Button variant="danger" size="sm" isLoading={isDeleting} onClick={() => void confirmEmptyTrash()}>
               {t("trash.emptyConfirmBtn")}
             </Button>
           </div>
@@ -1402,10 +1462,13 @@ export function App() {
 
       <Modal
         isOpen={Boolean(deleteCategoryCandidate)}
-        onClose={() => setDeleteCategoryCandidate(null)}
+        onClose={() => {
+          if (!isDeleting) setDeleteCategoryCandidate(null);
+        }}
         title={t("cat.deleteTitle")}
         maxWidth="sm"
         variant="danger"
+        dismissible={!isDeleting}
         ariaDescribedBy="delete-category-confirm-desc"
         initialFocusRef={deleteCategoryCancelRef}
         footer={
@@ -1414,11 +1477,12 @@ export function App() {
               ref={deleteCategoryCancelRef}
               variant="secondary"
               size="sm"
+              disabled={isDeleting}
               onClick={() => setDeleteCategoryCandidate(null)}
             >
               {t("common.cancel")}
             </Button>
-            <Button variant="danger" size="sm" onClick={confirmDeleteCategory}>
+            <Button variant="danger" size="sm" isLoading={isDeleting} onClick={() => void confirmDeleteCategory()}>
               {t("cat.deleteBtn")}
             </Button>
           </div>
@@ -1654,7 +1718,7 @@ export function App() {
       )}
 
       <Toast
-        message={copiedMessage ?? appNotice?.message ?? entriesError}
+        message={copiedMessage ?? appNotice?.message ?? null}
         type={copiedMessage ? "info" : appNotice?.type ?? "error"}
       />
       {devSwitcher}

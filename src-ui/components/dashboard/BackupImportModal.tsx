@@ -214,6 +214,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
   // Status
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
+  const busyRef = useRef(false);
   const inspectIdRef = useRef(0);
 
   const resetFlowState = () => {
@@ -271,7 +272,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
   // --------------------------------------------------------------------------
   const handleExport = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    if (isBusy) return;
+    if (busyRef.current || isBusy) return;
     setError(null);
 
     const requiresMasterReauth = exportFormat !== "pv_backup";
@@ -281,7 +282,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
     }
 
     if (exportFormat !== "plaintext_csv" && useCustomPassword) {
-      if (customPassword.length < 4) {
+      if (!customPassword.trim() || Array.from(customPassword).length < 8) {
         setError(t("backup.errPwdShort"));
         return;
       }
@@ -291,6 +292,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
       }
     }
 
+    busyRef.current = true;
     setIsBusy(true);
     try {
       const targetPath =
@@ -300,7 +302,6 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
             ? await pickSaveBackupPath("passvisor-plaintext.csv", "Plaintext CSV", ["csv"])
             : await pickSaveBackupPath("passvisor-backup.pvbackup");
       if (!targetPath) {
-        setIsBusy(false);
         return;
       }
 
@@ -323,6 +324,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
     } catch (err) {
       setError(mapBackendError(err));
     } finally {
+      busyRef.current = false;
       setIsBusy(false);
     }
   };
@@ -427,8 +429,9 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
   // - Commits the inspected backup or third-party file into the vault using the chosen conflict mode.
   // --------------------------------------------------------------------------
   const handleExecuteImport = async () => {
-    if (!selectedFile || isBusy || isInspecting) return;
+    if (!selectedFile || busyRef.current || isBusy || isInspecting) return;
     setError(null);
+    busyRef.current = true;
     setIsBusy(true);
     try {
       const result =
@@ -460,6 +463,7 @@ export const BackupImportModal: React.FC<BackupImportModalProps> = ({
     } catch (err) {
       setError(mapBackendError(err));
     } finally {
+      busyRef.current = false;
       setIsBusy(false);
     }
   };

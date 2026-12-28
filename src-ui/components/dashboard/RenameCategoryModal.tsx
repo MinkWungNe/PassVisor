@@ -4,7 +4,7 @@
 //              reusing shared category validation and error-shake feedback.
 // ============================================================================
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Pencil } from "lucide-react";
 import { CustomCategory } from "../../types";
 import { validateCategoryName } from "../../services/categoryValidation";
@@ -53,15 +53,31 @@ export const RenameCategoryModal: React.FC<RenameCategoryModalProps> = ({
   const [name, setName] = useState("");
   const [labelStyle, setLabelStyle] = useState<LabelStyle>(DEFAULT_LABEL_STYLE);
   const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
+  const isMountedRef = useRef(true);
   const { error, isShaking, triggerError, clearError } = useFormError();
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (category) {
       setName(category.name);
       setLabelStyle(getLabelStyle(category.name));
       clearError();
+      savingRef.current = false;
+      setIsSaving(false);
     }
   }, [category, clearError]);
+
+  const handleClose = () => {
+    if (savingRef.current || isSaving) return;
+    onClose();
+  };
 
   // --------------------------------------------------------------------------
   // Handler: handleSubmit
@@ -69,7 +85,7 @@ export const RenameCategoryModal: React.FC<RenameCategoryModalProps> = ({
   // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    if (!category) return;
+    if (!category || savingRef.current || isSaving) return;
     clearError();
 
     const otherNames = existingCategories
@@ -81,12 +97,14 @@ export const RenameCategoryModal: React.FC<RenameCategoryModalProps> = ({
       return;
     }
 
+    savingRef.current = true;
     setIsSaving(true);
     try {
       const ok =
         validation.name === category.name
           ? true
           : await onRename(category.id, validation.name);
+      if (!isMountedRef.current) return;
       if (ok) {
         renameLabelStyle(category.name, validation.name, labelStyle);
         onClose();
@@ -94,20 +112,23 @@ export const RenameCategoryModal: React.FC<RenameCategoryModalProps> = ({
         triggerError(t("cat.errDuplicate", { name: validation.name }));
       }
     } finally {
-      setIsSaving(false);
+      savingRef.current = false;
+      if (isMountedRef.current) {
+        setIsSaving(false);
+      }
     }
   };
 
   return (
     <Modal
       isOpen={Boolean(category)}
-      onClose={onClose}
+      onClose={handleClose}
       title={t("cat.renameTitle")}
       maxWidth="sm"
       dismissible={!isSaving}
       footer={
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={isSaving}>
+          <Button type="button" variant="secondary" size="sm" onClick={handleClose} disabled={isSaving}>
             {t("common.cancel")}
           </Button>
           <Button

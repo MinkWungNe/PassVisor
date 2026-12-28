@@ -27,7 +27,7 @@ describe("CreateCategoryModal", () => {
     expect(onCreateCategory).not.toHaveBeenCalled();
   });
 
-  it("displays backend error message via getErrorMessage on rejection and resets on reopen", async () => {
+  it("displays sanitized localized error on rejection without leaking raw backend message and resets on reopen", async () => {
     const onCreateCategory = vi.fn().mockRejectedValue({ code: "INVALID_INPUT", message: "Duplicate category on server" });
     const onClose = vi.fn();
 
@@ -46,7 +46,8 @@ describe("CreateCategoryModal", () => {
     fireEvent.submit(input.closest("form")!);
 
     await waitFor(() => {
-      expect(screen.getByText("Duplicate category on server")).toBeTruthy();
+      expect(screen.queryByText("Duplicate category on server")).toBeNull();
+      expect(screen.getByRole("alert")).toBeTruthy();
     });
     expect(onClose).not.toHaveBeenCalled();
 
@@ -70,7 +71,7 @@ describe("CreateCategoryModal", () => {
     );
 
     expect((screen.getByPlaceholderText("e.g. Banking, DevOps_Prod, Wi-Fi+Home") as HTMLInputElement).value).toBe("");
-    expect(screen.queryByText("Duplicate category on server")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("calls onCreateCategory with trimmed name, closes modal, and notifies onCreated", async () => {

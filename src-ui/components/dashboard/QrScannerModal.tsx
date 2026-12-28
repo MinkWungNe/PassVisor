@@ -57,6 +57,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraSessionRef = useRef(0);
 
   const [status, setStatus] = useState<"loading" | "streaming" | "denied" | "native">("loading");
   const [error, setError] = useState<string | null>(null);
@@ -67,6 +68,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   // - Clears the frame-polling interval and releases all active MediaStream tracks.
   // --------------------------------------------------------------------------
   const stopCamera = useCallback(() => {
+    cameraSessionRef.current += 1;
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
@@ -107,6 +109,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
   const startDesktopCamera = useCallback(async () => {
     stopCamera();
+    const sessionId = ++cameraSessionRef.current;
     setError(null);
     setStatus("loading");
 
@@ -124,11 +127,19 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "environment" },
       });
+      if (sessionId !== cameraSessionRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
 
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play().catch(() => {});
+      }
+      if (sessionId !== cameraSessionRef.current) {
+        stopCamera();
+        return;
       }
       setStatus("streaming");
 

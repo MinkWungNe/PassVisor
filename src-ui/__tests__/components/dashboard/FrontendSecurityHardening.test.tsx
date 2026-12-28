@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { EntryForm } from "../../../components/dashboard/EntryForm";
 import { EntryDetail } from "../../../components/dashboard/EntryDetail";
+import { TotpForm } from "../../../components/dashboard/TotpForm";
 import { DeleteLocalVaultModal } from "../../../components/dashboard/DeleteLocalVaultModal";
 import { SyncProviderFields } from "../../../components/common/SyncProviderFields";
 import { I18nProvider } from "../../../i18n";
@@ -177,5 +178,150 @@ describe("Frontend Security Hardening Regressions", () => {
       </I18nProvider>
     );
     expect(screen.queryByText(/github\.com/)).toBeNull();
+  });
+
+  it("prevents duplicate EntryForm saves on rapid double-submit and rejects null-byte inputs (FORM-01, FORM-02)", async () => {
+    let resolveSave!: (ok: boolean) => void;
+    const onSave = vi.fn(() => new Promise<boolean>((r) => { resolveSave = r; }));
+
+    render(
+      <I18nProvider>
+        <EntryForm
+          onSave={onSave}
+          onCancel={vi.fn()}
+          onOpenGeneratorForField={vi.fn()}
+        />
+      </I18nProvider>
+    );
+
+    const titleInput = screen.getByLabelText(/Item Title/i) as HTMLInputElement;
+    const form = titleInput.closest("form")!;
+
+    // Null byte in field value must be blocked client-side before calling onSave
+    fireEvent.change(titleInput, { target: { value: "🔐 Emoji Vault Card" } });
+    const pwdInput = screen.getByPlaceholderText(/Enter password/i) as HTMLInputElement;
+    fireEvent.change(pwdInput, { target: { value: "bad\0secret" } });
+    fireEvent.submit(form);
+    expect(onSave).not.toHaveBeenCalled();
+
+    // Valid value + rapid double-submit must invoke onSave only once
+    fireEvent.change(pwdInput, { target: { value: "ValidSecret!123" } });
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(onSave).toHaveBeenCalledTimes(1);
+
+    resolveSave(true);
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  });
+
+  it("preserves TotpForm inputs when vaultHeaders refreshes mid-edit and blocks double-submit (FORM-01, FORM-03)", async () => {
+    let resolveParse!: (v: { secret: string; issuer: string | null; account: string | null; digits: number; period: number; algorithm: "SHA1" | "SHA256" | "SHA512" }) => void;
+    vi.mocked(tauriApi.parseTotpUri).mockImplementation(
+      () => new Promise((r) => { resolveParse = r; })
+    );
+    const onSaveEntry = vi.fn(async () => true);
+
+    const headers1 = [{ id: "h1", title: "GitHub", category: "login", is_favorite: false, updated_at: 100 }];
+    const headers2 = [
+      ...headers1,
+      { id: "h2", title: "Synced Card", category: "login", is_favorite: false, updated_at: 200 },
+    ];
+
+    const { rerender } = render(
+      <I18nProvider>
+        <TotpForm
+          editingEntry={null}
+          vaultHeaders={headers1}
+          onSaveEntry={onSaveEntry}
+          onPromoteToCard={vi.fn()}
+          onVaultChanged={vi.fn()}
+          onNotify={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      </I18nProvider>
+    );
+
+    const serviceInput = screen.getByLabelText(/Service Name/i) as HTMLInputElement;
+    const secretInput = document.querySelector("input[type='password']") as HTMLInputElement;
+    fireEvent.change(serviceInput, { target: { value: "Cloudflare" } });
+    fireEvent.change(secretInput, { target: { value: "JBSWY3DPEHPK3PXP" } });
+
+    // Simulate background sync updating vaultHeaders reference while user is typing
+    rerender(
+      <I18nProvider>
+        <TotpForm
+          editingEntry={null}
+          vaultHeaders={headers2}
+          onSaveEntry={onSaveEntry}
+          onPromoteToCard={vi.fn()}
+          onVaultChanged={vi.fn()}
+          onNotify={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      </I18nProvider>
+    );
+
+    expect(serviceInput.value).toBe("Cloudflare");
+    expect(secretInput.value).toBe("JBSWY3DPEHPK3PXP");
+
+    // Rapid double-submit while parseTotpUri is pending must only invoke parseTotpUri once
+    const form = serviceInput.closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(tauriApi.parseTotpUri).toHaveBeenCalledTimes(1);
+
+    resolveParse({
+      secret: "JBSWY3DPEHPK3PXP",
+      issuer: "Cloudflare",
+      account: "admin@example.com",
+      digits: 6,
+      period: 30,
+      algorithm: "SHA1",
+    });
+
+    await waitFor(() => {
+      expect(onSaveEntry).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("disables keyboard caching on EntryForm field values and sanitizes DeleteLocalVaultModal raw errors (FORM-04, ERR-01)", async () => {
+    render(
+      <I18nProvider>
+        <EntryForm
+          onSave={vi.fn(async () => true)}
+          onCancel={vi.fn()}
+          onOpenGeneratorForField={vi.fn()}
+        />
+      </I18nProvider>
+    );
+
+    const usernameInput = screen.getByPlaceholderText(/Enter username/i);
+    expect(usernameInput.getAttribute("autocomplete")).toBe("off");
+    expect(usernameInput.getAttribute("autocorrect")).toBe("off");
+    expect(usernameInput.getAttribute("autocapitalize")).toBe("none");
+    expect(usernameInput.getAttribute("spellcheck")).toBe("false");
+
+    cleanup();
+
+    vi.mocked(tauriApi.deleteLocalVault).mockRejectedValueOnce({
+      code: "DATABASE_ERROR",
+      message: "SQLITE_CANTOPEN: C:\\Users\\secret\\vault.db",
+    });
+
+    render(
+      <I18nProvider>
+        <DeleteLocalVaultModal isOpen={true} onClose={vi.fn()} onDeleted={vi.fn()} />
+      </I18nProvider>
+    );
+
+    const pwdInput = document.querySelector("input[type='password']") as HTMLInputElement;
+    fireEvent.change(pwdInput, { target: { value: "SomePass123!" } });
+    fireEvent.submit(pwdInput.closest("form")!);
+
+    await waitFor(() => {
+      expect(screen.queryByText(/SQLITE_CANTOPEN/)).toBeNull();
+      expect(screen.queryByText(/vault\.db/)).toBeNull();
+      expect(screen.getByRole("alert")).toBeTruthy();
+    });
   });
 });

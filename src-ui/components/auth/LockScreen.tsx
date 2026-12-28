@@ -4,7 +4,7 @@
 //              with Zero-Retention form purging and Neutral Monochromatic styling.
 // ============================================================================
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Fingerprint, KeyRound, Unlock } from "lucide-react";
 import { Button } from "../common/Button";
 import { FormErrorSlot } from "../common/FormErrorSlot";
@@ -57,6 +57,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   const [isBioPending, setIsBioPending] = useState(false);
   const [isHwKeyPending, setIsHwKeyPending] = useState(false);
   const [isRecoveryOpen, setIsRecoveryOpen] = useState(false);
+  const submittingRef = useRef(false);
 
   const biometricButtonLabel =
     biometricPlatform === "windows"
@@ -71,6 +72,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
+    if (submittingRef.current || isLoading || isBioPending || isHwKeyPending) return;
     clearError();
 
     if (!password) {
@@ -82,9 +84,14 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     // Immediately clear state to prevent hanging password in Virtual DOM
     setPassword("");
 
-    const success = await onUnlock(passwordToSubmit);
-    if (!success) {
-      triggerError(t("lock.errInvalid"));
+    submittingRef.current = true;
+    try {
+      const success = await onUnlock(passwordToSubmit);
+      if (!success) {
+        triggerError(t("lock.errInvalid"));
+      }
+    } finally {
+      submittingRef.current = false;
     }
   };
 

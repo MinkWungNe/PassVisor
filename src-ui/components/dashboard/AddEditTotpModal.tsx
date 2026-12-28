@@ -81,6 +81,7 @@ export const AddEditTotpModal: React.FC<AddEditTotpModalProps> = ({
         onVaultChanged={onVaultChanged}
         onNotify={onNotify}
         onCancel={handleClose}
+        onSaved={onClose}
         onBusyChange={setIsBusy}
         isMobilePage={false}
       />

@@ -4,7 +4,7 @@
 //              with Zero-Retention input clearing and password strength meter.
 // ============================================================================
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Info, KeyRound } from "lucide-react";
 import { changeMasterPassword } from "../../services/tauriApi";
 import { useFormError } from "../../hooks/useFormError";
@@ -62,6 +62,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   const [confirmPassword, setConfirmPassword] = useState("");
   const { error, isShaking, triggerError, clearError } = useFormError();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   const clearSecrets = () => {
     setCurrentPassword("");
@@ -73,12 +74,13 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
     if (!isOpen) {
       clearSecrets();
       clearError();
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   }, [isOpen, clearError]);
 
   const handleClose = () => {
-    if (isSubmitting) return;
+    if (submittingRef.current || isSubmitting) return;
     clearSecrets();
     onClose();
   };
@@ -89,14 +91,14 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (submittingRef.current || isSubmitting) return;
     clearError();
 
     if (!currentPassword) {
       triggerError(t("settings.changePwdErrWrongCurrent"));
       return;
     }
-    if (newPassword.length < 8) {
+    if (!newPassword.trim() || Array.from(newPassword).length < 8) {
       triggerError(t("setup.errMinLength"));
       return;
     }
@@ -111,6 +113,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
 
     const cur = currentPassword;
     const next = newPassword;
+    submittingRef.current = true;
     setIsSubmitting(true);
 
     try {
@@ -126,6 +129,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
           : t("settings.changePwdErrFailed")
       );
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };

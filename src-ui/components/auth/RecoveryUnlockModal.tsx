@@ -4,7 +4,7 @@
 //              their Master Password using a one-time offline Recovery Key.
 // ============================================================================
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { KeyRound } from "lucide-react";
 import { recoverVaultWithKey } from "../../services/tauriApi";
 import { useFormError } from "../../hooks/useFormError";
@@ -33,6 +33,7 @@ export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const { error, isShaking, triggerError, clearError } = useFormError();
 
   useEffect(() => {
@@ -41,12 +42,13 @@ export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
       setNewPassword("");
       setConfirmPassword("");
       clearError();
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   }, [isOpen, clearError]);
 
   const handleClose = () => {
-    if (isSubmitting) return;
+    if (submittingRef.current || isSubmitting) return;
     setRecoveryKey("");
     setNewPassword("");
     setConfirmPassword("");
@@ -56,14 +58,14 @@ export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
 
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (submittingRef.current || isSubmitting) return;
     clearError();
 
     if (!recoveryKey.trim()) {
       triggerError(t("recovery.errEmptyKey"));
       return;
     }
-    if (Array.from(newPassword).length < 8) {
+    if (!newPassword.trim() || Array.from(newPassword).length < 8) {
       triggerError(t("recovery.errPwdShort"));
       return;
     }
@@ -72,6 +74,7 @@ export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
       return;
     }
 
+    submittingRef.current = true;
     setIsSubmitting(true);
     try {
       await recoverVaultWithKey(recoveryKey.trim(), newPassword);
@@ -83,6 +86,7 @@ export const RecoveryUnlockModal: React.FC<RecoveryUnlockModalProps> = ({
     } catch {
       triggerError(t("recovery.errInvalidKey"));
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
