@@ -1736,7 +1736,7 @@ mod tests {
         link_totp_to_entry(&conn, &key, "solo-sync", "card-sync").unwrap();
 
         // Standalone TOTP row must become a scrubbed purged tombstone rather than vanishing
-        let (solo_purged, solo_blob_len, solo_rev): (Option<i64>, usize, i64) = conn
+        let (solo_purged, solo_blob_len, solo_rev): (Option<i64>, i64, i64) = conn
             .query_row(
                 "SELECT purged_at, length(encrypted_data), revision FROM entries WHERE id = 'solo-sync'",
                 [],
