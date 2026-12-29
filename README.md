@@ -12,7 +12,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Android](https://img.shields.io/badge/Android-API_26%2B-3DDC84?logo=android&logoColor=000)](https://developer.android.com/)
-[![Release](https://img.shields.io/badge/Release-v0.8.0-2ea44f)](https://github.com/PassVisor/PassVisor/releases/tag/v0.8.0)
+[![Release](https://img.shields.io/badge/Release-v0.9.0-2ea44f)](https://github.com/PassVisor/PassVisor/releases/tag/v0.9.0)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
 [Overview](#overview--key-features) · [Architecture](#system-architecture) · [Security](#security-architecture) · [Tech Stack](#tech-stack) · [Structure](#project-structure) · [Docs](#documentation) · [Getting Started](#getting-started) · [Testing & Builds](#testing--production-builds) · [Contributing](#contributing--community)
@@ -133,7 +133,7 @@ For vulnerability reporting instructions and release verification steps, see [SE
 | **Local Database** | SQLite (`rusqlite` bundled, WAL mode, Schema `v2`) | Encrypted entry BLOB storage, `key_slots`, 30-day Trash tombstones, `sync_state`, categories, atomic backup & key rotation |
 | **Android Native** | Kotlin, `androidx.biometric:biometric`, `AndroidKeyStore`, CameraX + MLKit, Google Play Services Auth, `AutofillService` (API 26+) | Class 3 BiometricPrompt key wrapping, native `QrScannerActivity`, `GoogleDriveAuthManager`, `PassVisorAutofillService`, `AutofillAuthActivity` (`FLAG_SECURE`), AssistStructure parser |
 | **Frontend UI** | React 19, TypeScript 6, Tailwind CSS v4, Lucide Icons, `jsqr`, Vite 8 | Full-canvas Desktop workspace, 2-tier Mobile shell, Google Auth-style 2FA Hub, Security Audit, Cloud Sync modals, Biometric & Autofill settings, EN/VI i18n, SVG spotlight |
-| **Testing** | Cargo Test (`104` unit tests), Vitest + Testing Library + Happy DOM (`104` tests across `31` files) | Crypto/TOTP/Recovery vectors, BYOS delta/checkpoint/merge sync, AAD attachments, `.pvbackup` & KeePass/1PUX/CSV importers, Trash/history/bulk/duplicate, health/date expiry/k-Anonymity, biometric slots, `eTLD+1`/autofill save & Native Messaging matching, passphrase generator, shortcuts, custom `Select`, hooks & UI components |
+| **Testing** | Cargo Test (`171` unit tests), Vitest + Testing Library + Happy DOM (`159` tests across `48` files) | Crypto/TOTP/Recovery vectors, golden format compat & 1,000-entry benchmark, BYOS delta/checkpoint/merge sync, AAD attachments, `.pvbackup` & KeePass/1PUX/CSV importers, Trash/history/bulk/duplicate, health/date expiry/k-Anonymity, biometric slots, `eTLD+1`/autofill save & Native Messaging matching, virtualized list, updater, hooks & UI components |
 
 ---
 
@@ -192,6 +192,7 @@ PassVisor/
 
 | Document | Audience | What it covers |
 | :--- | :--- | :--- |
+| [docs/FORMAT_SPEC.md](docs/FORMAT_SPEC.md) | Developers & security reviewers | Frozen `v1.x` binary & JSON format specification for SQLite `Schema v2`, `XChaCha20-Poly1305` envelopes, `.pvbackup`, `.pvsync`/`.pvdelta`, `key_slots`, and Passkeys E2E |
 | [docs/PASSKEYS_AND_SECURITY_KEYS.md](docs/PASSKEYS_AND_SECURITY_KEYS.md) | All users | Using E2E encrypted **Passkeys** (Browser Extension & Android 14+) and unlocking your vault with **Physical Security Keys** (YubiKey / FIDO2) |
 | [docs/ADVANCED_SYNC_GUIDE.md](docs/ADVANCED_SYNC_GUIDE.md) | Self-hosters & power users | Step-by-step setup and troubleshooting for **S3-Compatible** (Cloudflare R2, MinIO, AWS S3, Backblaze B2), **WebDAV** (Nextcloud, Synology NAS), and **Synced Folder** (Syncthing, Dropbox, NAS) |
 | [docs/OAUTH_BUILD_SETUP.md](docs/OAUTH_BUILD_SETUP.md) | Developers & self-builders | How to create **Google Drive** and **OneDrive** OAuth 2.0 Client IDs and populate `.env` when compiling PassVisor from source |
@@ -247,10 +248,10 @@ Run the full verification suite before opening a PR or cutting a release:
 # 1. Type-check frontend
 npx tsc --noEmit
 
-# 2. Run Vitest frontend test suite (137 tests across 43 files)
+# 2. Run Vitest frontend test suite (159 tests across 48 files)
 npm test
 
-# 3. Run Rust backend crypto, db, sync, health, biometric, hardware_key, autofill, native_host & IPC tests (114 tests)
+# 3. Run Rust backend crypto, db, sync, health, biometric, hardware_key, autofill, native_host, updater & format compat tests (171 tests)
 cargo test --manifest-path src-tauri/Cargo.toml
 
 # 4. Build frontend bundle and verify mockApi is excluded from dist/
@@ -266,10 +267,12 @@ npm run build:release
 # Automated full 5-artifact build into .builds/ (NSIS .exe + MSI + Portable folder & .zip + Android APK)
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Targets all
 
-# Build specific targets only (e.g. Windows Setup + Portable, or Android APK only)
+# Build specific targets only (e.g. Windows Setup + Portable, or Android APK / Play Store AAB)
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Targets nsis,portable
-powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Targets apk
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Targets apk,aab
 ```
+
+> **Optional Ed25519 Auto-Updater Signing:** Self-builders do not need signing keys to build PassVisor. To emit signed NSIS updater artifacts (`.sig` + `latest.json`), generate a keypair via `npx tauri signer generate`, set `PASSVISOR_UPDATER_PUBKEY` in `.env` (and `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`), and export `TAURI_SIGNING_PRIVATE_KEY` + `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in your build shell before running `scripts/build.ps1`.
 
 ---
 

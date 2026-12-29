@@ -416,7 +416,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 disabled={!isCollapsed}
               >
                 <button
+                  type="button"
                   onClick={() => onSelectCategory(cat.id)}
+                  aria-label={isCollapsed ? cat.label : undefined}
                   aria-current={isActive ? "page" : undefined}
                   className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer min-w-0 ${
                     isActive
@@ -548,6 +550,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         type="button"
                         data-sidebar-row-btn="true"
                         onClick={() => onSelectCategory(cat.name)}
+                        aria-label={isCollapsed ? cat.name : undefined}
                         aria-current={isActive ? "page" : undefined}
                         className="flex items-center gap-2.5 flex-1 min-w-0 h-full text-left cursor-pointer"
                       >
@@ -748,7 +751,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="flex flex-col gap-1">
         <Tooltip content={t("nav.authenticator")} placement="right" disabled={!isCollapsed}>
           <button
+            type="button"
             onClick={onOpenAuthenticator}
+            aria-label={isCollapsed ? t("nav.authenticator") : undefined}
             aria-current={isAuthenticatorActive ? "page" : undefined}
             className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
               isAuthenticatorActive
@@ -773,6 +778,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={onOpenSecurityAudit}
+            aria-label={isCollapsed ? t("nav.health") : undefined}
             aria-current={isSecurityAuditActive ? "page" : undefined}
             className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
               isSecurityAuditActive
@@ -797,6 +803,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={onOpenGenerator}
+            aria-label={isCollapsed ? t("nav.generator") : undefined}
             aria-current={isGeneratorActive ? "page" : undefined}
             className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
               isGeneratorActive
@@ -819,7 +826,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <Tooltip content={t("nav.settings")} placement="right" disabled={!isCollapsed}>
           <button
+            type="button"
             onClick={onOpenSettings}
+            aria-label={isCollapsed ? t("nav.settings") : undefined}
             aria-current={isSettingsActive ? "page" : undefined}
             className={`relative group spotlight-card flex items-center h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border transition-colors duration-150 cursor-pointer ${
               isSettingsActive
@@ -849,6 +858,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={onSyncNow}
               disabled={isSyncing}
+              aria-label={isCollapsed ? t("sync.syncNowBtn") : undefined}
               className="relative group spotlight-card flex items-center justify-between h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border border-transparent bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900 transition-colors duration-150 cursor-pointer disabled:opacity-60"
             >
               <SpotlightBorder radius={12} />
@@ -881,7 +891,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <Tooltip content={t("nav.lockVault")} shortcut="Ctrl+L" placement="right" disabled={!isCollapsed}>
           <button
+            type="button"
             onClick={onLock}
+            aria-label={isCollapsed ? t("nav.lockVault") : undefined}
             className="relative group spotlight-card spotlight-danger flex items-center justify-between h-9 w-full px-3 gap-2.5 min-w-0 rounded-xl text-xs font-medium border border-transparent hover:border-rose-300/80 dark:hover:border-rose-500/35 bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 dark:hover:bg-rose-500/15 transition-colors duration-150 cursor-pointer"
           >
             <SpotlightBorder radius={12} />

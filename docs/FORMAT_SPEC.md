@@ -62,4 +62,4 @@ Serialized as UTF-8 JSON (`BackupEnvelope`):
 
 ## 5. Future Format Evolution Policy (`v1.x` → `v2.0`)
 - Additive fields in JSON payloads MUST use `#[serde(default)]`.
-- Any future AEAD AAD expansion for `entries.encrypted_data` or `BackupEnvelope` (tracked as `CRYPTO-06` in `AUDIT_LOG.md`) MUST bump the envelope byte to `0x02` while retaining full read support for `0x01`.
+- Any future AEAD AAD expansion for `entries.encrypted_data` or `BackupEnvelope` (tracked as `CRYPTO-06`) MUST bump the envelope byte to `0x02` while retaining full read support for `0x01`.
