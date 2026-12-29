@@ -32,11 +32,20 @@ export function useAnimatedPresence(
       setShouldRender(true);
       return;
     }
+    if (!shouldRender) {
+      return;
+    }
     const timer = window.setTimeout(() => {
-      setShouldRender(false);
+      if (typeof window !== "undefined") {
+        setShouldRender(false);
+      }
     }, exitDurationMs);
-    return () => window.clearTimeout(timer);
-  }, [isOpen, exitDurationMs]);
+    return () => {
+      if (typeof window !== "undefined") {
+        window.clearTimeout(timer);
+      }
+    };
+  }, [isOpen, shouldRender, exitDurationMs]);
 
   return { shouldRender: isOpen || shouldRender };
 }

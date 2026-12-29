@@ -89,7 +89,7 @@ jobs:
         uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          cargo-lock: src-tauri/Cargo.lock
+          working-directory: src-tauri
 
   android-check:
     name: Android Cross-Compile Check (aarch64)
@@ -112,8 +112,11 @@ jobs:
         run: mkdir -p dist && echo "<!doctype html>" > dist/index.html
 
       - name: Check Rust Android compilation (aarch64-linux-android)
-        env:
-          CC_aarch64_linux_android: ${{ env.ANDROID_NDK_LATEST_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
-          AR_aarch64_linux_android: ${{ env.ANDROID_NDK_LATEST_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
-          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ env.ANDROID_NDK_LATEST_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
-        run: cargo check --manifest-path src-tauri/Cargo.toml --lib --target aarch64-linux-android
+        shell: bash
+        run: |
+          NDK_ROOT="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+          NDK_BIN="${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="${NDK_BIN}/aarch64-linux-android26-clang"
+          export AR_aarch64_linux_android="${NDK_BIN}/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android26-clang"
+          cargo check --manifest-path src-tauri/Cargo.toml --lib --target aarch64-linux-android
