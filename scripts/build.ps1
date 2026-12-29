@@ -399,12 +399,17 @@ try {
       }
       $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content $resolvedKeyPath -Raw
       if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) {
-        $secPwd = Read-Host "Updater signing key password" -AsSecureString
-        $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secPwd)
-        try {
-          $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
-        } finally {
-          [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+        $dotEnvPwd = Get-DotEnvValue "PASSVISOR_UPDATER_KEY_PASSWORD"
+        if (-not [string]::IsNullOrWhiteSpace($dotEnvPwd)) {
+          $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $dotEnvPwd
+        } else {
+          $secPwd = Read-Host "Updater signing key password" -AsSecureString
+          $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secPwd)
+          try {
+            $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
+          } finally {
+            [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+          }
         }
       }
       $scriptLoadedUpdaterKey = $true
