@@ -12,7 +12,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Android](https://img.shields.io/badge/Android-API_26%2B-3DDC84?logo=android&logoColor=000)](https://developer.android.com/)
-[![Release](https://img.shields.io/badge/Release-v0.8.0-2ea44f)](https://github.com/MinkWungNe/PassVisor/releases/tag/v0.8.0)
+[![Release](https://img.shields.io/badge/Release-v0.8.0-2ea44f)](https://github.com/PassVisor/PassVisor/releases/tag/v0.8.0)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
 [Overview](#overview--key-features) · [Architecture](#system-architecture) · [Security](#security-architecture) · [Tech Stack](#tech-stack) · [Structure](#project-structure) · [Docs](#documentation) · [Getting Started](#getting-started) · [Testing & Builds](#testing--production-builds) · [Contributing](#contributing--community)
@@ -215,7 +215,7 @@ PassVisor/
 
 ```bash
 # Clone the repository
-git clone https://github.com/MinkWungNe/PassVisor.git
+git clone https://github.com/PassVisor/PassVisor.git
 cd PassVisor
 
 # Install frontend dependencies

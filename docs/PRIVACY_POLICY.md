@@ -110,5 +110,5 @@ If you have any questions, privacy requests, or security concerns regarding Pass
 
 - **Developer:** MinkWungNe Studio
 - **Support Email:** `minkwungne.support@gmail.com`
-- **Source Code & Issue Tracker:** https://github.com/MinkWungNe/PassVisor
-- **Security Vulnerability Reporting:** See [`SECURITY.md`](https://github.com/MinkWungNe/PassVisor/blob/main/SECURITY.md)
+- **Source Code & Issue Tracker:** https://github.com/PassVisor/PassVisor
+- **Security Vulnerability Reporting:** See [`SECURITY.md`](https://github.com/PassVisor/PassVisor/blob/main/SECURITY.md)

@@ -26,7 +26,7 @@ const SIGNED_UPDATE: updater.AppUpdateInfo = {
   latest_version: "0.9.0",
   notes: "- Added automated CI/CD\n- Improved large vault performance",
   published_at: "2026-12-28T00:00:00Z",
-  release_url: "https://github.com/MinkWungNe/PassVisor/releases/tag/v0.9.0",
+  release_url: "https://github.com/PassVisor/PassVisor/releases/tag/v0.9.0",
   can_auto_install: true,
   is_portable: false,
 };

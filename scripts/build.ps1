@@ -425,7 +425,7 @@ try {
           platforms = [ordered]@{
             "windows-x86_64" = [ordered]@{
               signature = $sigContent
-              url       = "https://github.com/MinkWungNe/PassVisor/releases/download/v${Version}/PassVisor_${Version}_x64-setup.exe"
+              url       = "https://github.com/PassVisor/PassVisor/releases/download/v${Version}/PassVisor_${Version}_x64-setup.exe"
             }
           }
         } | ConvertTo-Json -Depth 5

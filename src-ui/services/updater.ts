@@ -103,7 +103,7 @@ export async function checkAppUpdate(): Promise<AppUpdateInfo> {
       latest_version: typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.0.0",
       notes: "",
       published_at: null,
-      release_url: "https://github.com/MinkWungNe/PassVisor/releases/latest",
+      release_url: "https://github.com/PassVisor/PassVisor/releases/latest",
       can_auto_install: false,
       is_portable: false,
     };

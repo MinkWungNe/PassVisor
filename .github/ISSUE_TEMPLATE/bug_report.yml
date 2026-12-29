@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Thank you for reporting an issue! **Never attach real passwords, screenshots of unlocked sensitive entries, or personal `vault.db` files.**
-        For security vulnerabilities, please use [Private Security Advisories](https://github.com/MinkWungNe/PassVisor/security/advisories/new) instead.
+        For security vulnerabilities, please use [Private Security Advisories](https://github.com/PassVisor/PassVisor/security/advisories/new) instead.
 
   - type: dropdown
     id: platform

@@ -24,7 +24,7 @@ PassVisor follows semantic versioning during active MVP and `0.x` development. S
 
 Because PassVisor handles sensitive user credentials, please report suspected vulnerabilities privately through **GitHub Private Security Advisories**:
 
-- Submit a private report: <https://github.com/MinkWungNe/PassVisor/security/advisories/new>
+- Submit a private report: <https://github.com/PassVisor/PassVisor/security/advisories/new>
 
 ### What to Include
 - Clear description of the vulnerability and affected component (Rust crypto/db/commands, Tauri IPC/CSP, React frontend, or Android native shell).
@@ -62,7 +62,7 @@ Because PassVisor handles sensitive user credentials, please report suspected vu
 
 ## Verifying Official Releases
 
-Always download binaries only from [GitHub Releases](https://github.com/MinkWungNe/PassVisor/releases) and verify checksums before running or installing:
+Always download binaries only from [GitHub Releases](https://github.com/PassVisor/PassVisor/releases) and verify checksums before running or installing:
 
 ```powershell
 # Windows: compare SHA-256 of installer/portable artifacts against release notes

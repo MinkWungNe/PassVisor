@@ -22,15 +22,15 @@ use crate::storage::StorageMode;
 use super::error::CommandError;
 use super::state::{ensure_window_label, AppState};
 
-pub const GITHUB_RELEASES_PAGE: &str = "https://github.com/MinkWungNe/PassVisor/releases/latest";
+pub const GITHUB_RELEASES_PAGE: &str = "https://github.com/PassVisor/PassVisor/releases/latest";
 pub const UPDATER_LATEST_JSON_URL: &str =
-    "https://github.com/MinkWungNe/PassVisor/releases/latest/download/latest.json";
+    "https://github.com/PassVisor/PassVisor/releases/latest/download/latest.json";
 pub const GITHUB_LATEST_API_URL: &str =
-    "https://api.github.com/repos/MinkWungNe/PassVisor/releases/latest";
+    "https://api.github.com/repos/PassVisor/PassVisor/releases/latest";
 
 const MAX_UPDATE_METADATA_BYTES: usize = 512 * 1024;
 const ALLOWED_RELEASE_HOST: &str = "github.com";
-const ALLOWED_RELEASE_PATH_PREFIX: &str = "/MinkWungNe/PassVisor/releases";
+const ALLOWED_RELEASE_PATH_PREFIX: &str = "/PassVisor/PassVisor/releases";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppUpdateInfo {
@@ -192,7 +192,7 @@ fn fetch_release_metadata_http(
                 let latest = parsed.version.trim().trim_start_matches(['v', 'V']).to_string();
                 let available = is_newer_version(current_version, &latest);
                 let tag_url = format!(
-                    "https://github.com/MinkWungNe/PassVisor/releases/tag/v{}",
+                    "https://github.com/PassVisor/PassVisor/releases/tag/v{}",
                     latest
                 );
                 return Ok(AppUpdateInfo {
@@ -292,7 +292,7 @@ pub async fn check_app_update(
                     Ok(Some(update)) => {
                         let latest = update.version.trim_start_matches(['v', 'V']).to_string();
                         let tag_url = format!(
-                            "https://github.com/MinkWungNe/PassVisor/releases/tag/v{}",
+                            "https://github.com/PassVisor/PassVisor/releases/tag/v{}",
                             latest
                         );
                         return Ok(AppUpdateInfo {
@@ -443,11 +443,11 @@ mod tests {
     #[test]
     fn test_sanitize_release_url_restricts_to_official_github_releases() {
         assert_eq!(
-            sanitize_release_url("https://github.com/MinkWungNe/PassVisor/releases/tag/v0.9.0"),
-            "https://github.com/MinkWungNe/PassVisor/releases/tag/v0.9.0"
+            sanitize_release_url("https://github.com/PassVisor/PassVisor/releases/tag/v0.9.0"),
+            "https://github.com/PassVisor/PassVisor/releases/tag/v0.9.0"
         );
         assert_eq!(
-            sanitize_release_url("https://evil.example.com/MinkWungNe/PassVisor/releases/tag/v0.9.0"),
+            sanitize_release_url("https://evil.example.com/PassVisor/PassVisor/releases/tag/v0.9.0"),
             GITHUB_RELEASES_PAGE
         );
         assert_eq!(
@@ -455,7 +455,7 @@ mod tests {
             GITHUB_RELEASES_PAGE
         );
         assert_eq!(
-            sanitize_release_url("http://github.com/MinkWungNe/PassVisor/releases/tag/v0.9.0"),
+            sanitize_release_url("http://github.com/PassVisor/PassVisor/releases/tag/v0.9.0"),
             GITHUB_RELEASES_PAGE
         );
     }
