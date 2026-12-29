@@ -21,6 +21,7 @@ import {
   isBuiltinTemplate,
   JoinSyncResult,
   ParsedTotpUri,
+  PasskeySummary,
   QrScanResponse,
   RemoteProviderInput,
   RemoteVaultInspectResult,
@@ -54,6 +55,293 @@ const TRASH_RETENTION_SECS = 30 * 24 * 60 * 60;
 const MAX_PASSWORD_HISTORY_ITEMS = 10;
 
 type MockEntryRecord = VaultEntry & { deleted_at?: number | null };
+
+function isShowcaseMode(): boolean {
+  try {
+    return (
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("showcase") === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+const SHOWCASE_DEMO_CATEGORIES: CustomCategory[] = [
+  { id: "cat-personal", name: "Personal", created_at: 1766000000, updated_at: 1766000000 },
+  { id: "cat-work", name: "Work", created_at: 1766000100, updated_at: 1766000100 },
+  { id: "cat-finance", name: "Finance", created_at: 1766000200, updated_at: 1766000200 },
+];
+
+const SHOWCASE_DEMO_ENTRIES: VaultEntry[] = [
+  {
+    id: "showcase-github",
+    title: "GitHub",
+    category: "login",
+    categories: ["login", "Work"],
+    template: "login",
+    is_favorite: true,
+    fields: [
+      { id: "sc-gh-1", label: "Username", field_type: "text", value: "minh.tran" },
+      { id: "sc-gh-2", label: "Password", field_type: "concealed", value: "K9#vL2!mP84@xQ7wR5nB" },
+      { id: "sc-gh-3", label: "Website", field_type: "url", value: "https://github.com" },
+      {
+        id: "sc-gh-totp",
+        label: "2FA Authenticator",
+        field_type: "totp",
+        value: "otpauth://totp/GitHub:minh.tran?secret=JBSWY3DPEHPK3PXP&issuer=GitHub",
+      },
+    ],
+    notes: "Primary developer account with Passkey and 2FA enabled.",
+    password_updated_at: 1766800000,
+    created_at: 1765000000,
+    updated_at: 1766900000,
+  },
+  {
+    id: "showcase-apple",
+    title: "Apple Account",
+    category: "login",
+    categories: ["login", "Personal"],
+    template: "login",
+    is_favorite: true,
+    fields: [
+      { id: "sc-ap-1", label: "Email", field_type: "text", value: "minh.tran@icloud.com" },
+      { id: "sc-ap-2", label: "Password", field_type: "concealed", value: "R4$tN9&bV2!cX7mK3pL8" },
+      { id: "sc-ap-3", label: "Website", field_type: "url", value: "https://account.apple.com" },
+      {
+        id: "sc-ap-totp",
+        label: "2FA Authenticator",
+        field_type: "totp",
+        value: "otpauth://totp/Apple:minh.tran%40icloud.com?secret=NB2W45DFOIZAU43P&issuer=Apple",
+      },
+    ],
+    notes: "Synced across MacBook and iPhone.",
+    password_updated_at: 1766700000,
+    created_at: 1765100000,
+    updated_at: 1766880000,
+  },
+  {
+    id: "showcase-google",
+    title: "Google",
+    category: "login",
+    categories: ["login", "Personal"],
+    template: "login",
+    is_favorite: true,
+    fields: [
+      { id: "sc-gg-1", label: "Email", field_type: "text", value: "minh.tran@gmail.com" },
+      { id: "sc-gg-2", label: "Password", field_type: "concealed", value: "M7!qW3#zX8$vC2nB6jH9" },
+      { id: "sc-gg-3", label: "Website", field_type: "url", value: "https://accounts.google.com" },
+      {
+        id: "sc-gg-totp",
+        label: "2FA Authenticator",
+        field_type: "totp",
+        value: "otpauth://totp/Google:minh.tran%40gmail.com?secret=MFRGGZDFMZTWQ2LK&issuer=Google",
+      },
+    ],
+    notes: "Personal email, Drive sync, and Calendar.",
+    password_updated_at: 1766600000,
+    created_at: 1765200000,
+    updated_at: 1766850000,
+  },
+  {
+    id: "showcase-cloudflare",
+    title: "Cloudflare",
+    category: "login",
+    categories: ["login", "Work"],
+    template: "login",
+    is_favorite: true,
+    fields: [
+      { id: "sc-cf-1", label: "Email", field_type: "text", value: "ops@studio.dev" },
+      { id: "sc-cf-2", label: "Password", field_type: "concealed", value: "T6@pL9#kM4!wQ2zX8nV5" },
+      { id: "sc-cf-3", label: "Dashboard", field_type: "url", value: "https://dash.cloudflare.com" },
+      {
+        id: "sc-cf-totp",
+        label: "2FA Authenticator",
+        field_type: "totp",
+        value: "otpauth://totp/Cloudflare:ops%40studio.dev?secret=KRSXG5CTMVRXEZLU&issuer=Cloudflare",
+      },
+    ],
+    notes: "DNS and R2 storage buckets.",
+    password_updated_at: 1766500000,
+    created_at: 1765300000,
+    updated_at: 1766820000,
+  },
+  {
+    id: "showcase-proton",
+    title: "Proton Mail",
+    category: "login",
+    categories: ["login", "Personal"],
+    template: "login",
+    is_favorite: false,
+    fields: [
+      { id: "sc-pm-1", label: "Email", field_type: "text", value: "minh.tran@proton.me" },
+      { id: "sc-pm-2", label: "Password", field_type: "concealed", value: "Z3!xC7@vB9#nM4kL2pQ8" },
+      { id: "sc-pm-3", label: "Website", field_type: "url", value: "https://account.proton.me" },
+      {
+        id: "sc-pm-totp",
+        label: "2FA Authenticator",
+        field_type: "totp",
+        value: "otpauth://totp/Proton:minh.tran%40proton.me?secret=GEZDGNBVGY3TQOJQ&issuer=Proton",
+      },
+    ],
+    created_at: 1765400000,
+    updated_at: 1766780000,
+  },
+  {
+    id: "showcase-spotify",
+    title: "Spotify",
+    category: "login",
+    categories: ["login", "Personal"],
+    template: "login",
+    is_favorite: false,
+    fields: [
+      { id: "sc-sp-1", label: "Email", field_type: "text", value: "minh.tran@gmail.com" },
+      { id: "sc-sp-2", label: "Password", field_type: "concealed", value: "W5#eR8$tY2!uI9oP4aS7" },
+      { id: "sc-sp-3", label: "Website", field_type: "url", value: "https://accounts.spotify.com" },
+    ],
+    created_at: 1765500000,
+    updated_at: 1766740000,
+  },
+  {
+    id: "showcase-figma",
+    title: "Figma",
+    category: "login",
+    categories: ["login", "Work"],
+    template: "login",
+    is_favorite: false,
+    fields: [
+      { id: "sc-fg-1", label: "Work Email", field_type: "text", value: "minh.tran@studio.design" },
+      { id: "sc-fg-2", label: "Password", field_type: "concealed", value: "D8@fG3#hJ6!kL9zX2cV5" },
+      { id: "sc-fg-3", label: "Website", field_type: "url", value: "https://www.figma.com" },
+    ],
+    created_at: 1765600000,
+    updated_at: 1766700000,
+  },
+  {
+    id: "showcase-discord",
+    title: "Discord",
+    category: "login",
+    categories: ["login", "Personal"],
+    template: "login",
+    is_favorite: false,
+    fields: [
+      { id: "sc-dc-1", label: "Username", field_type: "text", value: "minhtran" },
+      { id: "sc-dc-2", label: "Password", field_type: "concealed", value: "B4!nM7@qW2#eR5tY8uI3" },
+      { id: "sc-dc-3", label: "Website", field_type: "url", value: "https://discord.com/login" },
+      {
+        id: "sc-dc-totp",
+        label: "2FA Authenticator",
+        field_type: "totp",
+        value: "otpauth://totp/Discord:minhtran?secret=MZXW6YTBOI5GC43T&issuer=Discord",
+      },
+    ],
+    created_at: 1765700000,
+    updated_at: 1766660000,
+  },
+  {
+    id: "showcase-card",
+    title: "Visa Platinum",
+    category: "card",
+    categories: ["card", "Finance"],
+    template: "card",
+    is_favorite: false,
+    fields: [
+      { id: "sc-cd-1", label: "Cardholder Name", field_type: "text", value: "MINH TRAN" },
+      { id: "sc-cd-2", label: "Card Number", field_type: "concealed", value: "4532 8910 2345 8841" },
+      { id: "sc-cd-3", label: "Expiration Date", field_type: "text", value: "09/29" },
+      { id: "sc-cd-4", label: "Security Code (CVV)", field_type: "concealed", value: "742" },
+      { id: "sc-cd-5", label: "PIN", field_type: "concealed", value: "4829" },
+    ],
+    notes: "Primary everyday card for travel and online subscriptions.",
+    created_at: 1765800000,
+    updated_at: 1766620000,
+  },
+  {
+    id: "showcase-wifi",
+    title: "Studio Wi-Fi 6E",
+    category: "wifi",
+    categories: ["wifi", "Personal"],
+    template: "wifi",
+    is_favorite: false,
+    fields: [
+      { id: "sc-wf-1", label: "Network Name (SSID)", field_type: "text", value: "Studio-Fiber-6E" },
+      { id: "sc-wf-2", label: "Password", field_type: "concealed", value: "S7ud10-F1b3r-2026-WPA3!" },
+      { id: "sc-wf-3", label: "Router Admin", field_type: "url", value: "http://192.168.1.1" },
+    ],
+    created_at: 1765900000,
+    updated_at: 1766580000,
+  },
+  {
+    id: "showcase-aws",
+    title: "AWS Console",
+    category: "totp",
+    categories: ["totp", "Work"],
+    template: "totp",
+    is_favorite: false,
+    fields: [
+      { id: "sc-aw-1", label: "Account", field_type: "text", value: "admin@studio.dev" },
+      {
+        id: "sc-aw-totp",
+        label: "2FA Authenticator",
+        field_type: "totp",
+        value: "otpauth://totp/AWS:admin%40studio.dev?secret=ORSXG5A5MF3XG5DM&issuer=AWS",
+      },
+    ],
+    created_at: 1766000000,
+    updated_at: 1766540000,
+  },
+  {
+    id: "showcase-recovery",
+    title: "Emergency Recovery Note",
+    category: "note",
+    categories: ["note", "Personal"],
+    template: "note",
+    is_favorite: false,
+    fields: [
+      { id: "sc-rc-1", label: "Backup Drive", field_type: "text", value: "USB Vault Key — Desk Safe" },
+      { id: "sc-rc-2", label: "Last Verified", field_type: "date", value: "2026-12-20" },
+    ],
+    notes: "Encrypted .pvbackup archive and printed 256-bit recovery key stored offline.",
+    created_at: 1766100000,
+    updated_at: 1766500000,
+  },
+];
+
+const SHOWCASE_PASSKEYS: Record<string, PasskeySummary[]> = {
+  "showcase-github": [
+    {
+      credential_id: "pk-github-demo-01",
+      rp_id: "github.com",
+      rp_name: "GitHub",
+      user_name: "minh.tran",
+      user_display_name: "Minh Tran",
+      created_at: 1766400000,
+      last_used_at: 1766895000,
+    },
+  ],
+  "showcase-apple": [
+    {
+      credential_id: "pk-apple-demo-01",
+      rp_id: "apple.com",
+      rp_name: "Apple",
+      user_name: "minh.tran@icloud.com",
+      user_display_name: "Minh Tran",
+      created_at: 1766450000,
+      last_used_at: 1766870000,
+    },
+  ],
+  "showcase-google": [
+    {
+      credential_id: "pk-google-demo-01",
+      rp_id: "google.com",
+      rp_name: "Google",
+      user_name: "minh.tran@gmail.com",
+      user_display_name: "Minh Tran",
+      created_at: 1766480000,
+      last_used_at: 1766840000,
+    },
+  ],
+};
 
 const INITIAL_DEMO_ENTRIES: VaultEntry[] = [
   {
@@ -178,6 +466,12 @@ class MockVaultService {
   }
 
   private loadState() {
+    if (isShowcaseMode()) {
+      this.entries = JSON.parse(JSON.stringify(SHOWCASE_DEMO_ENTRIES));
+      this.categories = JSON.parse(JSON.stringify(SHOWCASE_DEMO_CATEGORIES));
+      this.isUnlocked = true;
+      return;
+    }
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
@@ -227,6 +521,7 @@ class MockVaultService {
   }
 
   private persist() {
+    if (isShowcaseMode()) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.entries));
       localStorage.setItem(CATEGORIES_STORAGE_KEY, JSON.stringify(this.categories));
@@ -1126,6 +1421,18 @@ class MockVaultService {
   // - Simulated sync configuration, OAuth flows, join inspection, and syncNow.
   // --------------------------------------------------------------------------
   private loadMockSync(): SyncStatus {
+    if (isShowcaseMode()) {
+      const now = Math.floor(Date.now() / 1000);
+      return {
+        configured: true,
+        provider_type: "g_drive",
+        provider_label: "Google Drive (App Data)",
+        last_synced_at: now - 45,
+        last_error: null,
+        is_syncing: false,
+        pending_changes: 0,
+      };
+    }
     const raw = localStorage.getItem(SYNC_STORAGE_KEY);
     if (raw) {
       try {
@@ -1443,9 +1750,12 @@ class MockVaultService {
     this.isUnlocked = true;
   }
 
-  async listEntryPasskeys(_entryId: string) {
+  async listEntryPasskeys(entryId: string): Promise<PasskeySummary[]> {
     if (!this.isUnlocked) {
       throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    if (isShowcaseMode()) {
+      return SHOWCASE_PASSKEYS[entryId] ?? [];
     }
     return [];
   }

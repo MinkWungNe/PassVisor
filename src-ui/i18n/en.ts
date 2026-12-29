@@ -498,6 +498,8 @@ export const en = {
   "settings.licenseLabel": "License",
   "settings.licenseValue": "GPL-3.0 (Open Source)",
   "settings.cryptoLabel": "Encryption",
+  "settings.privacyPolicy": "Privacy Policy",
+  "settings.viewOnline": "View online",
 
   // Multi-Device Cloud Sync
   "sync.settingsHeading": "Cloud Sync",

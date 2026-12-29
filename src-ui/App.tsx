@@ -1088,9 +1088,14 @@ export function App() {
     return res;
   };
 
-  const devSwitcher = import.meta.env.DEV ? (
-    <DevScreenSwitcher activeScreen={devScreen} onSelect={applyDevScreen} />
-  ) : null;
+  const isShowcasePreview =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("showcase") === "1";
+
+  const devSwitcher =
+    import.meta.env.DEV && !isShowcasePreview ? (
+      <DevScreenSwitcher activeScreen={devScreen} onSelect={applyDevScreen} />
+    ) : null;
 
   if (import.meta.env.DEV && devScreen === "error-root") {
     return (

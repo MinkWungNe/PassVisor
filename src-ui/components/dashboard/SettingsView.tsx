@@ -27,7 +27,10 @@ import {
   Monitor,
   Shield,
   Trash2,
+  ExternalLink,
 } from "lucide-react";
+import { isTauri } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { ThemeMode } from "../../hooks/useTheme";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { Language, TranslationKey, useI18n } from "../../i18n";
@@ -1368,9 +1371,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <span className="text-zinc-500 dark:text-zinc-400">{t("settings.cryptoLabel")}</span>
             <span className="font-mono text-zinc-700 dark:text-zinc-300 text-right">XChaCha20-Poly1305 • Argon2id</span>
           </div>
-          <div className="pt-2.5 flex items-center justify-between gap-4">
+          <div className="py-2.5 flex items-center justify-between gap-4">
             <span className="text-zinc-500 dark:text-zinc-400">{t("settings.licenseLabel")}</span>
             <span className="font-medium text-zinc-700 dark:text-zinc-300 text-right">{t("settings.licenseValue")}</span>
+          </div>
+          <div className="pt-2.5 flex items-center justify-between gap-4">
+            <span className="text-zinc-500 dark:text-zinc-400">{t("settings.privacyPolicy")}</span>
+            <button
+              type="button"
+              onClick={async () => {
+                const url =
+                  lang === "vi"
+                    ? "https://passvisor.github.io/vi/privacy"
+                    : "https://passvisor.github.io/privacy";
+                try {
+                  if (isTauri()) {
+                    await openUrl(url);
+                  } else {
+                    window.open(url, "_blank", "noopener,noreferrer");
+                  }
+                } catch {
+                  window.open(url, "_blank", "noopener,noreferrer");
+                }
+              }}
+              className="inline-flex items-center gap-1.5 font-medium text-zinc-900 dark:text-zinc-100 hover:underline cursor-pointer"
+            >
+              <span>{t("settings.viewOnline")}</span>
+              <ExternalLink size={12} />
+            </button>
           </div>
         </div>
       </div>

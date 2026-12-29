@@ -500,6 +500,8 @@ export const vi: Record<TranslationKey, string> = {
   "settings.licenseLabel": "Giấy phép",
   "settings.licenseValue": "GPL-3.0 (Mã nguồn mở)",
   "settings.cryptoLabel": "Mã hóa",
+  "settings.privacyPolicy": "Chính sách Quyền riêng tư",
+  "settings.viewOnline": "Xem trực tuyến",
 
   // Multi-Device Cloud Sync
   "sync.settingsHeading": "Đồng bộ Đám mây",

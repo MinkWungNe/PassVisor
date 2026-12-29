@@ -1,7 +1,7 @@
 # Privacy Policy — PassVisor
 
 **Effective Date:** December 25, 2026  
-**Last Updated:** December 25, 2026  
+**Last Updated:** December 29, 2026  
 **Developer:** MinkWungNe Studio  
 **Applications Covered:** PassVisor Desktop (Windows / Linux / macOS), PassVisor for Android (`com.minkwungne.passvisor`), and the PassVisor Browser Extension (Chrome, Edge, Brave, Firefox MV3)
 
@@ -66,6 +66,12 @@ When you explicitly click **Check for Breaches** in the Security Audit view, Pas
 - Only the **first 5 hexadecimal characters** of each password's SHA-1 hash are transmitted over HTTPS TLS.
 - Your plaintext passwords and full hashes **never** leave your device.
 - This check never runs automatically in the background.
+
+### 4.3 Application Update Checks
+When enabled in **Settings → About**, PassVisor checks for newer official releases without transmitting any vault data or personal identifiers:
+
+- **Windows Desktop:** Reads release metadata (`latest.json` or GitHub Releases API) exclusively from `https://github.com/PassVisor/PassVisor/releases` over Rust TLS, and verifies installer updates with an Ed25519 signature.
+- **Android:** Uses the native **Google Play In-App Updates** API when installed from Google Play.
 
 ---
 
