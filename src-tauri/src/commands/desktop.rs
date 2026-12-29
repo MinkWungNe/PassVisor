@@ -9,11 +9,15 @@ use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
 
 use crate::db;
-use crate::storage::{resolve_desktop_storage_location, StorageMode};
+use crate::storage::resolve_desktop_storage_location;
+#[cfg(not(mobile))]
+use crate::storage::StorageMode;
 use super::error::CommandError;
 use super::state::{ensure_window_label, AppState};
 
+#[cfg(not(mobile))]
 const SETTING_BROWSER_EXT_ID: &str = "browser_extension_id";
+#[cfg(not(mobile))]
 const SETTING_BROWSER_HOST_REGISTERED: &str = "browser_host_registered";
 const ALLOWED_TRAY_VIEWS: &[&str] = &["generator"];
 

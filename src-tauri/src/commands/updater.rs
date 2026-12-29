@@ -12,6 +12,7 @@
 // ============================================================================
 
 use std::cmp::Ordering;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,7 @@ pub const UPDATER_LATEST_JSON_URL: &str =
 pub const GITHUB_LATEST_API_URL: &str =
     "https://api.github.com/repos/PassVisor/PassVisor/releases/latest";
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MAX_UPDATE_METADATA_BYTES: usize = 512 * 1024;
 const ALLOWED_RELEASE_HOST: &str = "github.com";
 const ALLOWED_RELEASE_PATH_PREFIX: &str = "/PassVisor/PassVisor/releases";
@@ -52,6 +54,7 @@ struct UpdateProgressPayload {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 struct TauriLatestJson {
     version: String,
     #[serde(default)]
@@ -61,6 +64,7 @@ struct TauriLatestJson {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 struct GitHubReleaseApi {
     tag_name: String,
     #[serde(default)]
@@ -162,6 +166,7 @@ pub fn sanitize_release_url(candidate: &str) -> String {
     GITHUB_RELEASES_PAGE.to_string()
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn sanitize_notes(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.chars().count() <= 4000 {
@@ -173,6 +178,7 @@ fn sanitize_notes(raw: &str) -> String {
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn fetch_release_metadata_http(
     current_version: &str,
     is_portable: bool,

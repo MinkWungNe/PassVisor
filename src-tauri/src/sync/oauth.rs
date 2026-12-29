@@ -5,7 +5,9 @@
 //              Google Account Picker via Play Services AuthorizationClient JNI).
 // ============================================================================
 
-use std::io::{BufRead, Read};
+#[cfg(not(target_os = "android"))]
+use std::io::BufRead;
+use std::io::Read;
 use std::time::Duration;
 
 use rand::rngs::OsRng;
@@ -115,6 +117,7 @@ struct DriveUser {
 }
 
 #[derive(Deserialize)]
+#[cfg(not(target_os = "android"))]
 struct GraphMeResponse {
     mail: Option<String>,
     #[serde(rename = "userPrincipalName")]
@@ -241,6 +244,7 @@ pub fn refresh_onedrive_access_token_with_endpoint(
     Ok((access, new_refresh, expires_at))
 }
 
+#[cfg(not(target_os = "android"))]
 fn fetch_onedrive_account_email(agent: &ureq::Agent, access_token: &str) -> Option<String> {
     let auth = Zeroizing::new(format!("Bearer {}", access_token));
     let resp = agent
