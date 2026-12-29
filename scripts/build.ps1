@@ -25,6 +25,7 @@ param(
   [ValidateSet("aarch64", "universal")]
   [string]$AndroidTarget = "aarch64",
   [switch]$Checksums,
+  [string]$UpdaterKeyPath,
   [switch]$DryRun,
   [switch]$Help
 )
@@ -62,6 +63,7 @@ function Show-Usage {
   Write-Host "  -SetVersion X.Y.Z Update version in package.json and sync Cargo.toml before build"
   Write-Host "  -AndroidTarget    'aarch64' (default) or 'universal'"
   Write-Host "  -Checksums        Generate .builds\SHA256SUMS.txt after build"
+  Write-Host "  -UpdaterKeyPath   Optional path to Tauri Ed25519 private key (or set PASSVISOR_UPDATER_KEY_PATH in .env)"
   Write-Host "  -DryRun           Validate environment and print build plan without compiling"
   Write-Host "  -Help             Show this help message"
   Write-Host ""
@@ -227,12 +229,32 @@ function Invoke-CheckedCommand([string]$Label, [scriptblock]$Command) {
   return $sw.Elapsed
 }
 
+function Get-DotEnvValue([string]$Key) {
+  $envPath = Join-Path $RepoRoot ".env"
+  if (-not (Test-Path $envPath)) { return $null }
+  foreach ($rawLine in (Get-Content $envPath)) {
+    $line = $rawLine.Trim()
+    if ([string]::IsNullOrWhiteSpace($line) -or $line.StartsWith("#")) { continue }
+    $idx = $line.IndexOf("=")
+    if ($idx -le 0) { continue }
+    if ($line.Substring(0, $idx).Trim() -eq $Key) {
+      $val = $line.Substring($idx + 1).Trim()
+      if (($val.StartsWith('"') -and $val.EndsWith('"')) -or ($val.StartsWith("'") -and $val.EndsWith("'"))) {
+        if ($val.Length -ge 2) { $val = $val.Substring(1, $val.Length - 2) }
+      }
+      return $val
+    }
+  }
+  return $null
+}
+
 if ($Help) {
   Show-Usage
   exit 0
 }
 
 Push-Location $RepoRoot
+$scriptLoadedUpdaterKey = $false
 try {
   # 1. Optional version update across Single Source of Truth (package.json)
   if (-not [string]::IsNullOrWhiteSpace($SetVersion)) {
@@ -362,6 +384,32 @@ try {
     Write-Host ""
     Write-Ok "DryRun complete. No compilers or clean actions were executed."
     exit 0
+  }
+
+  # Prompt for updater signing key password upfront so full builds can run unattended
+  if ($buildNsis -and [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+    $resolvedKeyPath = if (-not [string]::IsNullOrWhiteSpace($UpdaterKeyPath)) {
+      $UpdaterKeyPath
+    } else {
+      Get-DotEnvValue "PASSVISOR_UPDATER_KEY_PATH"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($resolvedKeyPath)) {
+      if (-not (Test-Path $resolvedKeyPath)) {
+        throw "Updater signing key not found at '$resolvedKeyPath'"
+      }
+      $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content $resolvedKeyPath -Raw
+      if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) {
+        $secPwd = Read-Host "Updater signing key password" -AsSecureString
+        $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secPwd)
+        try {
+          $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
+        } finally {
+          [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+        }
+      }
+      $scriptLoadedUpdaterKey = $true
+      Write-Ok "Loaded Ed25519 updater signing key for NSIS build"
+    }
   }
 
   $totalStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -555,5 +603,9 @@ catch {
   exit 1
 }
 finally {
+  if ($scriptLoadedUpdaterKey) {
+    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
+    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+  }
   Pop-Location
 }
