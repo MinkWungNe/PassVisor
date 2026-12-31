@@ -56,6 +56,7 @@ function Show-Usage {
   Write-Host "  portable-dir  Windows Portable folder only (faster local testing)"
   Write-Host "  apk           Android Release APK (signed, aarch64 by default)"
   Write-Host "  aab           Android Play Store AAB (signed, universal with native debug symbols)"
+  Write-Host "  extension     Browser Extension ZIPs for Edge/Chrome and Firefox AMO"
   Write-Host ""
   Write-Host "Options:"
   Write-Host "  -Clean            Remove existing files in .builds\ before building (default for 'all')"
@@ -142,8 +143,42 @@ function Set-CargoPackageVersion([string]$TargetVersion) {
   [System.IO.File]::WriteAllText($CargoTomlPath, ($out -join "`r`n") + "`r`n", $utf8NoBom)
 }
 
+function Sync-ExtensionManifestVersion([string]$ManifestPath, [string]$TargetVersion) {
+  if (-not (Test-Path $ManifestPath)) {
+    throw "Missing extension manifest: $ManifestPath"
+  }
+  $raw = Get-Content $ManifestPath -Raw
+  $pattern = '(?m)^(\s*"version"\s*:\s*)"[^"]+"'
+  if ($raw -notmatch $pattern) {
+    throw "Could not locate version line in $ManifestPath"
+  }
+  $updated = [regex]::Replace($raw, $pattern, "`$1`"$TargetVersion`"", 1)
+  if ($updated -ne $raw) {
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($ManifestPath, $updated, $utf8NoBom)
+    return $true
+  }
+  return $false
+}
+
+function New-ExtensionStoreZip([string]$SourceDir, [string]$ZipPath, [string]$ManifestFile, [string[]]$ExcludeFiles) {
+  Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+  if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
+  $zip = [System.IO.Compression.ZipFile]::Open($ZipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+  try {
+    Get-ChildItem $SourceDir -Recurse -File | ForEach-Object {
+      $rel = $_.FullName.Substring($SourceDir.Length + 1).Replace('\', '/')
+      if ($ExcludeFiles -contains $rel) { return }
+      $entryName = if ($rel -eq $ManifestFile) { "manifest.json" } else { $rel }
+      [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    }
+  } finally {
+    $zip.Dispose()
+  }
+}
+
 function Resolve-TargetTokens([string[]]$RawInputs) {
-  $valid = @("all", "windows", "nsis", "msi", "portable", "portable-dir", "apk", "aab")
+  $valid = @("all", "windows", "nsis", "msi", "portable", "portable-dir", "apk", "aab", "extension")
   $tokens = New-Object System.Collections.Generic.List[string]
   foreach ($entry in $RawInputs) {
     if ([string]::IsNullOrWhiteSpace($entry)) { continue }
@@ -174,6 +209,7 @@ function Show-InteractiveMenu([string]$Version) {
   Write-Host "  [6] Android Release   (Signed APK: PassVisor-v${Version}-android-release.apk)"
   Write-Host "  [7] Desktop Suite     (NSIS + MSI + Portable folder & .zip)"
   Write-Host "  [8] Play Store AAB    (Signed AAB with native debug symbols)"
+  Write-Host "  [9] Browser Extension (Edge/Chrome + Firefox AMO .zip packages)"
   Write-Host ""
 
   $rawChoice = Read-Host "Select one or more numbers (e.g. 1 or 2,4 or 4,6), or Enter to cancel"
@@ -190,6 +226,7 @@ function Show-InteractiveMenu([string]$Version) {
     "6" = "apk"
     "7" = "windows"
     "8" = "aab"
+    "9" = "extension"
   }
 
   $selected = New-Object System.Collections.Generic.List[string]
@@ -197,7 +234,7 @@ function Show-InteractiveMenu([string]$Version) {
     $k = $part.Trim()
     if ([string]::IsNullOrWhiteSpace($k)) { continue }
     if (-not $map.ContainsKey($k)) {
-      throw "Invalid menu selection '$k'. Choose numbers 1 through 8."
+      throw "Invalid menu selection '$k'. Choose numbers 1 through 9."
     }
     $targetName = $map[$k]
     if (-not $selected.Contains($targetName)) {
@@ -299,6 +336,7 @@ try {
   $buildPortableDir = $buildPortableZip -or $tokens.Contains("portable-dir")
   $buildApk = $isFullAll -or $tokens.Contains("apk")
   $buildAab = $tokens.Contains("aab")
+  $buildExtension = $tokens.Contains("extension")
   $aabTarget = if ($PSBoundParameters.ContainsKey("AndroidTarget")) { $AndroidTarget } else { "universal" }
   $shouldCleanBuilds = [bool]$Clean -or $isFullAll
 
@@ -368,6 +406,9 @@ try {
   }
   if ($buildAab) {
     $plannedSteps.Add("Build Android Play Store AAB (--target $aabTarget, with native debug symbols)")
+  }
+  if ($buildExtension) {
+    $plannedSteps.Add("Sync extension manifests & package Edge/Chrome + Firefox AMO .zip archives")
   }
   if ($Checksums) {
     $plannedSteps.Add("Generate .builds\SHA256SUMS.txt")
@@ -546,6 +587,27 @@ try {
     }
     Copy-Item $aabSrc (Join-Path $BuildsDir "PassVisor-v${Version}-android-release.aab") -Force
     $timings.Add([PSCustomObject]@{ Step = "Android AAB"; Duration = $dAab })
+  }
+
+  # Step E: Browser Extension Store Packages (Edge/Chrome + Firefox AMO)
+  if ($buildExtension) {
+    Write-Step "Packaging Browser Extension store ZIPs (v$Version)"
+    $extSw = [System.Diagnostics.Stopwatch]::StartNew()
+    $extDir = Join-Path $RepoRoot "browser-extension"
+    $extVer = ($Version -split '-')[0]
+    foreach ($mf in @("manifest.json", "manifest.firefox.json")) {
+      $changed = Sync-ExtensionManifestVersion (Join-Path $extDir $mf) $extVer
+      if ($changed) {
+        Write-Ok "Synced browser-extension/$mf version -> $extVer"
+      }
+    }
+    $edgeZip = Join-Path $BuildsDir "PassVisor-Extension-v${extVer}-edge.zip"
+    $ffZip   = Join-Path $BuildsDir "PassVisor-Extension-v${extVer}-firefox.zip"
+    New-ExtensionStoreZip $extDir $edgeZip "manifest.json" @("manifest.firefox.json", "README.md")
+    New-ExtensionStoreZip $extDir $ffZip "manifest.firefox.json" @("manifest.json", "passkey_bridge.js", "README.md")
+    $extSw.Stop()
+    Write-Ok "Created .builds\PassVisor-Extension-v${extVer}-edge.zip & -firefox.zip"
+    $timings.Add([PSCustomObject]@{ Step = "Browser Extension"; Duration = $extSw.Elapsed })
   }
 
   # Optional SHA-256 checksum manifest
