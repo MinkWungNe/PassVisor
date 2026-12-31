@@ -25,6 +25,7 @@ fn default_payload_version() -> u32 {
 pub enum FieldType {
     Text,
     Concealed,
+    Pin,
     Note,
     Url,
     Totp,
@@ -49,7 +50,10 @@ pub struct CustomField {
 
 impl std::fmt::Debug for CustomField {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let display_val = if matches!(self.field_type, FieldType::Concealed | FieldType::Totp) {
+        let display_val = if matches!(
+            self.field_type,
+            FieldType::Concealed | FieldType::Pin | FieldType::Totp
+        ) {
             "[REDACTED]"
         } else {
             &self.value

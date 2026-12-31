@@ -18,6 +18,7 @@ export interface SearchBarProps {
   inputRef?: React.RefObject<HTMLInputElement | null>;
   isMobile?: boolean;
   shortcutHint?: string;
+  endSlot?: React.ReactNode;
 }
 
 // ----------------------------------------------------------------------------
@@ -33,6 +34,7 @@ export interface SearchBarProps {
 //   - inputRef: Optional ref forwarded to the underlying input element.
 //   - isMobile: Enables mobile padding/font sizing and hides shortcut badge.
 //   - shortcutHint: Optional keyboard shortcut hint displayed on desktop.
+//   - endSlot: Optional trailing action rendered inside the search frame.
 //
 // Return:
 //   - JSX.Element: Styled search bar container.
@@ -46,15 +48,14 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   inputRef,
   isMobile = false,
   shortcutHint,
+  endSlot,
 }) => {
-  const desktopRightPad = shortcutHint ? "pr-16" : "pr-9";
-
   return (
     <div className="spotlight-card relative flex items-center rounded-xl border border-zinc-200/90 dark:border-zinc-800 focus-within:border-zinc-500 dark:focus-within:border-zinc-500 focus-within:shadow-[0_0_0_3px_rgba(113,113,122,0.14)] dark:focus-within:shadow-[0_0_0_3px_rgba(161,161,170,0.16)] bg-zinc-100/80 dark:bg-zinc-900/90 transition-[border-color,box-shadow] duration-150 shadow-xs">
       <SpotlightBorder radius={12} glowSize={200} />
       <Search
         size={14}
-        className="absolute left-3 text-zinc-400 dark:text-zinc-500 pointer-events-none"
+        className="ml-3 shrink-0 text-zinc-400 dark:text-zinc-500 pointer-events-none"
       />
       <input
         ref={inputRef}
@@ -67,31 +68,34 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         autoCorrect="off"
         autoCapitalize="none"
         spellCheck={false}
-        className={`w-full bg-transparent border-0 rounded-xl pl-9 ${
-          isMobile ? "pr-11 min-h-[44px] py-2.5 text-sm" : `${desktopRightPad} py-1.5 text-xs`
+        className={`flex-1 min-w-0 bg-transparent border-0 pl-2 pr-1 ${
+          isMobile ? "h-9 py-1.5 text-sm" : "py-1.5 text-xs"
         } text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none`}
       />
-      {value ? (
-        <Tooltip content={clearAriaLabel} placement="top">
-          <button
-            type="button"
-            onClick={() => onChange("")}
-            aria-label={clearAriaLabel}
-            className={`absolute right-0.5 flex items-center justify-center rounded-lg text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer transition-colors ${
-              isMobile ? "w-11 h-11" : "right-1.5 p-1"
-            }`}
-          >
-            <X size={13} />
-          </button>
-        </Tooltip>
-      ) : (
-        !isMobile &&
-        shortcutHint && (
-          <kbd className="absolute right-3 text-[10px] font-mono text-zinc-400 dark:text-zinc-500 pointer-events-none select-none">
-            {shortcutHint}
-          </kbd>
-        )
-      )}
+      <div className="flex items-center shrink-0 pr-1 gap-0.5">
+        {value ? (
+          <Tooltip content={clearAriaLabel} placement="top">
+            <button
+              type="button"
+              onClick={() => onChange("")}
+              aria-label={clearAriaLabel}
+              className={`touch-target-compact flex items-center justify-center rounded-lg text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer transition-colors ${
+                isMobile ? "w-7 h-7" : "p-1 mr-0.5"
+              }`}
+            >
+              <X size={13} />
+            </button>
+          </Tooltip>
+        ) : (
+          !isMobile &&
+          shortcutHint && (
+            <kbd className="pr-2 text-[10px] font-mono text-zinc-400 dark:text-zinc-500 pointer-events-none select-none">
+              {shortcutHint}
+            </kbd>
+          )
+        )}
+        {endSlot}
+      </div>
     </div>
   );
 };

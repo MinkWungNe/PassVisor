@@ -5,22 +5,24 @@
 // ============================================================================
 
 import React from "react";
-import { calculatePasswordStrength } from "../../services/passwordGen";
+import { calculatePasswordStrength, StrengthResult } from "../../services/passwordGen";
 import { useI18n } from "../../i18n";
 
 export interface PasswordStrengthMeterProps {
-  password: string;
+  password?: string;
+  strength?: StrengthResult;
   className?: string;
 }
 
 export const PasswordStrengthMeter: React.FC<PasswordStrengthMeterProps> = ({
-  password,
+  password = "",
+  strength: providedStrength,
   className = "",
 }) => {
   const { t } = useI18n();
-  if (!password) return null;
+  if (!providedStrength && !password) return null;
 
-  const strength = calculatePasswordStrength(password);
+  const strength = providedStrength ?? calculatePasswordStrength(password);
   const localizedLabel = (() => {
     switch (strength.label) {
       case "Very Weak":

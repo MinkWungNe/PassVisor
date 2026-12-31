@@ -1303,6 +1303,80 @@ pub async fn replace_local_vault_with_pending_sync(
 }
 
 // ----------------------------------------------------------------------------
+// 21b. exec_overwrite_remote_vault_with_pending_sync
+// - Permanently deletes the mismatched remote vault on the staged sync provider,
+//   resets local sync cursors so all local records are marked dirty, and binds
+//   the staged provider to the current local vault.
+//
+// Args:
+//   - state: Shared application state holding a staged `pending_replace_sync` config.
+//
+// Return:
+//   - Result<SyncStatus, CommandError>: Updated sync status bound to the local vault.
+// ----------------------------------------------------------------------------
+pub async fn exec_overwrite_remote_vault_with_pending_sync(
+    state: &AppState,
+) -> Result<SyncStatus, CommandError> {
+    let key = state.get_active_session_key()?;
+    let _sync_guard = state.acquire_sync_guard()?;
+
+    let cfg = {
+        let pending = state
+            .pending_replace_sync
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        pending.clone().ok_or(CommandError::SyncNotConfigured)?
+    };
+
+    let vault_id = {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        db::get_vault_id(&conn)?
+    };
+
+    let cfg_exec = cfg.clone();
+    let effective_cfg = tauri::async_runtime::spawn_blocking(move || {
+        let provider = sync::build_provider(&cfg_exec, Some(vault_id))?;
+        provider.delete_all_remote_data()?;
+        let updated = provider
+            .take_updated_config()
+            .map(Zeroizing::new)
+            .unwrap_or(cfg_exec);
+        Ok::<_, SyncError>(updated)
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))??;
+
+    if let Ok(mut pending) = state.pending_replace_sync.lock() {
+        pending.take();
+    }
+
+    {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        // Clear any prior sync state so save_sync_config always resets cursors and marks all local rows dirty.
+        db::clear_sync_state(&conn)?;
+        db::save_sync_config(&conn, &key, &effective_cfg)?;
+    }
+
+    build_status_for_key(state, Some(&key))
+}
+
+/// Tauri IPC wrapper deleting the mismatched remote vault and binding the local vault to it.
+#[tauri::command]
+pub async fn overwrite_remote_vault_with_pending_sync(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<SyncStatus, CommandError> {
+    ensure_window_label(window.label(), "main")?;
+    exec_overwrite_remote_vault_with_pending_sync(&state).await
+}
+
+// ----------------------------------------------------------------------------
 // 22. exec_cancel_pending_replace_sync
 // - Clears any staged `pending_replace_sync` configuration without modifying the local vault.
 //
@@ -1579,6 +1653,60 @@ mod tests {
             )
             .await;
             assert!(matches!(s3_err, Err(super::CommandError::InvalidInput(_))));
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_overwrite_remote_vault_with_pending_sync_deletes_old_remote_and_binds_local() {
+        let dir = std::env::temp_dir().join(format!(
+            "passvisor_sync_overwrite_{}_{:016x}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest_path = dir.join("manifest.json");
+        std::fs::write(
+            &manifest_path,
+            r#"{"format_version":1,"vault_id":"other-remote-vault","key_version":1,"kdf_salt":"AAAAAAAAAAAAAAAAAAAAAA==","kdf_params":{"mem_cost_kib":65536,"time_cost":3,"parallelism":4},"latest_checkpoint":null,"latest_checkpoint_seq":0,"updated_at":1700000000}"#,
+        )
+        .unwrap();
+
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::init_schema(&conn).unwrap();
+        let master_key = zeroize::Zeroizing::new([0x55u8; 32]);
+        crate::db::initialize_vault(
+            &conn,
+            &master_key,
+            &[0x11u8; 16],
+            &crate::crypto::KdfParams::default(),
+        )
+        .unwrap();
+        let state = super::AppState::new(conn);
+        {
+            let mut session = state.write_session().unwrap();
+            session.unlock(master_key);
+        }
+
+        tauri::async_runtime::block_on(async {
+            // Connecting to a folder with another vault_id should stage pending_replace_sync
+            let err = super::exec_configure_sync_local_folder(
+                &state,
+                dir.to_string_lossy().into_owned(),
+            )
+            .await;
+            assert!(matches!(err, Err(super::CommandError::SyncVaultMismatch(_))));
+            assert!(state.pending_replace_sync.lock().unwrap().is_some());
+
+            // Overwriting remote should remove old manifest.json and bind sync config to local vault
+            let status = super::exec_overwrite_remote_vault_with_pending_sync(&state)
+                .await
+                .unwrap();
+            assert!(status.configured);
+            assert_eq!(status.provider_type, crate::db::SyncProviderType::LocalFolder);
+            assert!(!manifest_path.exists());
+            assert!(state.pending_replace_sync.lock().unwrap().is_none());
         });
 
         let _ = std::fs::remove_dir_all(&dir);

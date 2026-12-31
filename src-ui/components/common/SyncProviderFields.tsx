@@ -406,7 +406,7 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
                       spotlight
                       disabled={isBusy}
                     />
-                    <label className="flex items-start gap-2.5 min-h-[44px] sm:min-h-0 py-1 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer select-none">
+                    <label className="touch-target flex items-start gap-2.5 py-1.5 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer select-none">
                       <input
                         type="checkbox"
                         checked={s3PathStyle}

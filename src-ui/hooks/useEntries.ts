@@ -399,7 +399,9 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
           await updateEntry(entry);
         }
         await reloadHeaders();
-        await selectEntryById(entry.id);
+        if (entry.category !== "totp") {
+          await selectEntryById(entry.id);
+        }
         return true;
       } catch (err: unknown) {
         logSafeError("Failed to save entry:", err);

@@ -12,6 +12,7 @@ import {
   Layers,
   Trash2,
   ArrowUpDown,
+  Check,
   CheckSquare,
   Square,
   RotateCcw,
@@ -190,7 +191,56 @@ export const EntryList: React.FC<EntryListProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [moveTarget, setMoveTarget] = useState("");
   const [isBulkBusy, setIsBulkBusy] = useState(false);
+  const [isMobileSortOpen, setIsMobileSortOpen] = useState(false);
   const bulkBusyRef = useRef(false);
+  const mobileSortRef = useRef<HTMLDivElement | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  const cancelEntryLongPress = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  };
+
+  useEffect(() => cancelEntryLongPress, []);
+
+  const startEntryLongPress = (entryId: string, touch: React.Touch) => {
+    if (!isMobile || !canBulk || isSelectMode) return;
+    cancelEntryLongPress();
+    longPressTriggeredRef.current = false;
+    longPressStartRef.current = { x: touch.clientX, y: touch.clientY };
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      longPressTimerRef.current = null;
+      setIsMobileSortOpen(false);
+      setIsSelectMode(true);
+      setSelectedIds([entryId]);
+    }, 450);
+  };
+
+  useEffect(() => {
+    if (!isMobileSortOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (mobileSortRef.current && !mobileSortRef.current.contains(e.target as Node)) {
+        setIsMobileSortOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsMobileSortOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isMobileSortOpen]);
 
   useEffect(() => {
     setSelectedIds((prev) => prev.filter((id) => headers.some((h) => h.id === id)));
@@ -286,7 +336,7 @@ const VIRTUAL_OVERSCAN = 12;
       <div
         className={
           isMobile
-            ? "px-3 pt-2.5 pb-1 bg-zinc-50 dark:bg-zinc-950 flex flex-col gap-2"
+            ? "relative z-30 px-3 pt-2.5 pb-1 bg-zinc-50 dark:bg-zinc-950 flex flex-col gap-2"
             : "h-[88px] shrink-0 px-3.5 justify-center border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex flex-col gap-2"
         }
       >
@@ -326,17 +376,82 @@ const VIRTUAL_OVERSCAN = 12;
           </div>
         )}
 
-        {/* Search Input Box */}
-        <SearchBar
-          value={searchQuery}
-          onChange={onSearchChange}
-          placeholder={t("list.searchPlaceholder")}
-          ariaLabel={t("list.searchAria")}
-          clearAriaLabel={t("list.clearSearch")}
-          inputRef={searchInputRef}
-          isMobile={isMobile}
-          shortcutHint="Ctrl+F"
-        />
+        {/* Search Input Box (with embedded Sort trigger on Mobile) */}
+        <div ref={mobileSortRef} className="relative w-full">
+          <SearchBar
+            value={searchQuery}
+            onChange={onSearchChange}
+            placeholder={t("list.searchPlaceholder")}
+            ariaLabel={t("list.searchAria")}
+            clearAriaLabel={t("list.clearSearch")}
+            inputRef={searchInputRef}
+            isMobile={isMobile}
+            shortcutHint="Ctrl+F"
+            endSlot={
+              isMobile && !isTrashMode && onSortChange ? (
+                <button
+                  type="button"
+                  aria-label={t("sort.label")}
+                  aria-haspopup="menu"
+                  aria-expanded={isMobileSortOpen}
+                  onClick={() => setIsMobileSortOpen((v) => !v)}
+                  className={`touch-target relative w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
+                    isMobileSortOpen
+                      ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
+                      : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/70 dark:hover:bg-zinc-800"
+                  }`}
+                >
+                  <ArrowUpDown size={14} />
+                  {sortBy !== "favorites_first" && !isMobileSortOpen && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-sky-500"
+                    />
+                  )}
+                </button>
+              ) : undefined
+            }
+          />
+
+          {isMobile && isMobileSortOpen && !isTrashMode && onSortChange && (
+            <div
+              role="menu"
+              aria-label={t("sort.label")}
+              className="absolute right-0 top-[calc(100%+6px)] z-50 w-48 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl py-1 animate-pop-in"
+            >
+              {(
+                [
+                  { value: "favorites_first", label: t("sort.favoritesFirst") },
+                  { value: "updated_desc", label: t("sort.updatedDesc") },
+                  { value: "title_asc", label: t("sort.titleAsc") },
+                  { value: "title_desc", label: t("sort.titleDesc") },
+                ] as const
+              ).map((opt) => {
+                const isActive = sortBy === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={isActive}
+                    onClick={() => {
+                      onSortChange(opt.value);
+                      setIsMobileSortOpen(false);
+                    }}
+                    className={`w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left text-xs transition-colors cursor-pointer ${
+                      isActive
+                        ? "font-semibold text-zinc-950 dark:text-white bg-zinc-100/80 dark:bg-zinc-800/80"
+                        : "font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                    }`}
+                  >
+                    <span className="truncate">{opt.label}</span>
+                    {isActive && <Check size={14} className="shrink-0 text-zinc-900 dark:text-white" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {afterSearch}
@@ -349,9 +464,11 @@ const VIRTUAL_OVERSCAN = 12;
         </div>
       )}
 
-      {/* Sort & Bulk Selection Toolbar */}
-      {(onSortChange || (canBulk && headers.length > 0)) && (
-        <div className={`px-3 ${isMobile ? "py-1" : "py-1.5"} border-b border-zinc-200/70 dark:border-zinc-800/70 bg-white/50 dark:bg-zinc-900/40 flex flex-col gap-1.5 shrink-0`}>
+      {/* Sort & Bulk Selection Toolbar (Desktop always; Mobile only while Select Mode is active) */}
+      {((!isMobile && (onSortChange || (canBulk && headers.length > 0))) ||
+        (isMobile && isSelectMode)) && (
+        <div className={`px-3 ${isMobile ? "py-1.5" : "py-1.5"} border-b border-zinc-200/70 dark:border-zinc-800/70 bg-white/50 dark:bg-zinc-900/40 flex flex-col gap-1.5 shrink-0`}>
+          {!isMobile && (
           <div className="flex items-center justify-between gap-2 min-w-0">
             {!isTrashMode && onSortChange ? (
               <div className="flex items-center gap-0.5 text-[11px] text-zinc-500 dark:text-zinc-400 min-w-0">
@@ -360,10 +477,9 @@ const VIRTUAL_OVERSCAN = 12;
                   ariaLabel={t("sort.label")}
                   value={sortBy}
                   onChange={(val) => onSortChange(val as EntrySortBy)}
-                  size={isMobile ? "sm" : "xs"}
+                  size="xs"
                   variant="ghost"
                   menuMinWidth={165}
-                  className={isMobile ? "min-h-[44px]" : ""}
                   options={[
                     { value: "favorites_first", label: t("sort.favoritesFirst") },
                     { value: "updated_desc", label: t("sort.updatedDesc") },
@@ -383,9 +499,7 @@ const VIRTUAL_OVERSCAN = 12;
                   setIsSelectMode((v) => !v);
                   setSelectedIds([]);
                 }}
-                className={`text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
-                  isMobile ? "min-h-[44px] px-3" : "px-2 py-0.5"
-                } ${
+                className={`text-[11px] font-semibold rounded-lg transition-colors cursor-pointer px-2 py-0.5 ${
                   isSelectMode
                     ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
                     : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
@@ -395,15 +509,28 @@ const VIRTUAL_OVERSCAN = 12;
               </button>
             )}
           </div>
+          )}
 
           {isSelectMode && (
-            <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-zinc-200/70 dark:border-zinc-800/70">
+            <div className={`flex flex-wrap items-center justify-between gap-1.5 ${isMobile ? "" : "pt-1 border-t border-zinc-200/70 dark:border-zinc-800/70"}`}>
               <div className="flex items-center gap-1.5">
+                {isMobile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSelectMode(false);
+                      setSelectedIds([]);
+                    }}
+                    className="h-8 px-2.5 text-[11px] font-semibold rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 cursor-pointer"
+                  >
+                    {t("bulk.cancel")}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleToggleSelectAll}
                   className={`text-[10px] font-semibold rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer ${
-                    isMobile ? "min-h-[44px] px-3" : "px-2 py-1"
+                    isMobile ? "h-8 px-2.5" : "px-2 py-1"
                   }`}
                 >
                   {t("bulk.selectAll")}
@@ -474,7 +601,7 @@ const VIRTUAL_OVERSCAN = 12;
                         }
                       }}
                       className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                        isMobile ? "min-h-[44px] px-3" : "px-2 py-1"
+                        isMobile ? "h-8 px-2.5" : "px-2 py-1"
                       }`}
                     >
                       <RotateCcw size={11} className="text-emerald-600 dark:text-emerald-400" />
@@ -500,7 +627,7 @@ const VIRTUAL_OVERSCAN = 12;
                           }
                         }}
                         className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                          isMobile ? "min-h-[44px] px-3" : "px-2 py-1"
+                          isMobile ? "h-8 px-2.5" : "px-2 py-1"
                         }`}
                       >
                         <Trash2 size={11} />
@@ -605,7 +732,35 @@ const VIRTUAL_OVERSCAN = 12;
                       role="option"
                       tabIndex={0}
                       aria-selected={isSelected}
-                      onClick={() => (isSelectMode ? toggleItemSelection(item.id) : onSelectId(item.id))}
+                      onTouchStart={(e) => {
+                        if (e.touches[0]) {
+                          startEntryLongPress(item.id, e.touches[0]);
+                        }
+                      }}
+                      onTouchMove={(e) => {
+                        const start = longPressStartRef.current;
+                        const touch = e.touches[0];
+                        if (start && touch) {
+                          const dx = Math.abs(touch.clientX - start.x);
+                          const dy = Math.abs(touch.clientY - start.y);
+                          if (dx > 10 || dy > 10) {
+                            cancelEntryLongPress();
+                          }
+                        }
+                      }}
+                      onTouchEnd={cancelEntryLongPress}
+                      onTouchCancel={cancelEntryLongPress}
+                      onClick={() => {
+                        if (longPressTriggeredRef.current) {
+                          longPressTriggeredRef.current = false;
+                          return;
+                        }
+                        if (isSelectMode) {
+                          toggleItemSelection(item.id);
+                        } else {
+                          onSelectId(item.id);
+                        }
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();

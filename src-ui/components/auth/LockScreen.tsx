@@ -140,27 +140,27 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   };
 
   return (
-    <div className="min-h-full w-full flex p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-150">
-      <div className="m-auto w-full max-w-sm bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl rounded-3xl p-8 flex flex-col gap-6 text-left">
+    <div className="min-h-full w-full flex px-4 py-3 sm:p-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-[calc(1rem+env(safe-area-inset-bottom))] bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-150">
+      <div className="m-auto w-full max-w-sm bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl rounded-2xl sm:rounded-3xl p-5 sm:p-8 flex flex-col gap-4 sm:gap-6 text-left">
         {/* Lock Screen Logo */}
-        <div className="flex flex-col items-center text-center gap-3">
+        <div className="flex flex-col items-center text-center gap-2 sm:gap-3">
           <img
             src={logoBlack}
             alt="PassVisor"
             draggable={false}
-            className="w-20 h-20 block dark:hidden object-contain translate-x-1 select-none pointer-events-none"
+            className="w-14 h-14 sm:w-20 sm:h-20 block dark:hidden object-contain translate-x-1 select-none pointer-events-none"
           />
           <img
             src={logoWhite}
             alt="PassVisor"
             draggable={false}
-            className="w-20 h-20 hidden dark:block object-contain translate-x-1 select-none pointer-events-none"
+            className="w-14 h-14 sm:w-20 sm:h-20 hidden dark:block object-contain translate-x-1 select-none pointer-events-none"
           />
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-zinc-900 dark:text-white">
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-zinc-900 dark:text-white">
               {t("lock.title")}
             </h1>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 sm:mt-1">
               {t("lock.subtitle")}
             </p>
           </div>
@@ -183,7 +183,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
           />
 
           {/* Reserved Error Slot - Keeps Height Stable */}
-          <FormErrorSlot error={error} align="center" reserveSpace className="my-1.5 px-1" />
+          <FormErrorSlot error={error} align="center" reserveSpace className="my-1 sm:my-1.5 px-1" />
 
           <Button
             type="submit"
@@ -200,7 +200,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 
           {((biometricAvailable && onBiometricUnlock) ||
             (hardwareKeyAvailable && onHardwareKeyUnlock)) && (
-            <div className="mt-4 flex flex-col gap-2.5">
+            <div className="mt-3 sm:mt-4 flex flex-col gap-2 sm:gap-2.5">
               <div className="flex items-center gap-3">
                 <div className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />
                 <span className="text-[11px] uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
@@ -239,11 +239,11 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             </div>
           )}
 
-          <div className="mt-2 flex justify-end">
+          <div className="mt-1 sm:mt-2 flex justify-end">
             <button
               type="button"
               onClick={() => setIsRecoveryOpen(true)}
-              className="min-h-[44px] sm:min-h-0 inline-flex items-center px-1 text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer"
+              className="min-h-[36px] sm:min-h-0 inline-flex items-center px-1 text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer"
             >
               {t("recovery.forgotLink")}
             </button>

@@ -12,6 +12,40 @@
   animation: shake-error 0.35s ease-in-out;
 }
 
+/* Invisible Touch Hit Slop: keeps visual boxes sleek (28-36px) while preserving >=44px touch area on mobile */
+@media (pointer: coarse) {
+  .touch-target {
+    position: relative;
+  }
+  .touch-target::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    min-width: 44px;
+    min-height: 44px;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* For tight horizontal icon clusters (e.g. move up/down/delete) so adjacent hit areas don't overlap */
+  .touch-target-compact {
+    position: relative;
+  }
+  .touch-target-compact::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    min-width: 36px;
+    min-height: 44px;
+    width: 100%;
+    height: 100%;
+  }
+}
+
 :root {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light;

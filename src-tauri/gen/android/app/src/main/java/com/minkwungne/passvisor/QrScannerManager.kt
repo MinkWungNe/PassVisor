@@ -74,7 +74,12 @@ object QrScannerManager {
   }
 
   @JvmStatic
-  fun scanQrCode(title: String?, hint: String?): QrScanResult {
+  fun scanQrCode(
+    title: String?,
+    hint: String?,
+    successText: String?,
+    invalidText: String?
+  ): QrScanResult {
     val activity = activityRef?.get()
     val launcher = launcherRef?.get()
     if (activity == null || launcher == null || activity.isFinishing || activity.isDestroyed) {
@@ -83,6 +88,9 @@ object QrScannerManager {
 
     val latch = CountDownLatch(1)
     synchronized(pendingLock) {
+      if (pendingLatch != null) {
+        return QrScanResult("CANCELLED", null, null)
+      }
       pendingResult = null
       pendingLatch = latch
     }
@@ -104,6 +112,12 @@ object QrScannerManager {
           }
           if (!hint.isNullOrBlank()) {
             putExtra(QrScannerActivity.EXTRA_HINT, hint)
+          }
+          if (!successText.isNullOrBlank()) {
+            putExtra(QrScannerActivity.EXTRA_SUCCESS_TEXT, successText)
+          }
+          if (!invalidText.isNullOrBlank()) {
+            putExtra(QrScannerActivity.EXTRA_INVALID_TEXT, invalidText)
           }
         }
         launcher.launch(intent)

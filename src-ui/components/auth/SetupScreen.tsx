@@ -100,34 +100,34 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   };
 
   return (
-    <div className="min-h-full w-full flex p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-150">
-      <div className="m-auto w-full max-w-sm bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl rounded-3xl p-8 flex flex-col gap-6 text-left">
+    <div className="min-h-full w-full flex px-4 py-2.5 sm:p-4 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:pb-[calc(1rem+env(safe-area-inset-bottom))] bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-150">
+      <div className="m-auto w-full max-w-sm bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl rounded-2xl sm:rounded-3xl p-5 sm:p-8 flex flex-col gap-3.5 sm:gap-6 text-left">
         {/* Brand Header */}
-        <div className="flex flex-col items-center text-center gap-3">
+        <div className="flex flex-col items-center text-center gap-2 sm:gap-3">
           <img
             src={logoBlack}
             alt="PassVisor"
             draggable={false}
-            className="w-20 h-20 block dark:hidden object-contain translate-x-1 select-none pointer-events-none"
+            className="w-12 h-12 sm:w-20 sm:h-20 block dark:hidden object-contain translate-x-1 select-none pointer-events-none"
           />
           <img
             src={logoWhite}
             alt="PassVisor"
             draggable={false}
-            className="w-20 h-20 hidden dark:block object-contain translate-x-1 select-none pointer-events-none"
+            className="w-12 h-12 sm:w-20 sm:h-20 hidden dark:block object-contain translate-x-1 select-none pointer-events-none"
           />
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-zinc-900 dark:text-white">
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-zinc-900 dark:text-white">
               {t("setup.title")}
             </h1>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1.5 leading-relaxed text-pretty">
+            <p className="hidden sm:block text-xs text-zinc-500 dark:text-zinc-400 mt-1.5 leading-relaxed text-pretty">
               {t("setup.subtitle")}
             </p>
           </div>
         </div>
 
         {/* Setup Form */}
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        <form onSubmit={handleSubmit} className="flex flex-col gap-2.5 sm:gap-4">
           <Input
             label={t("setup.createLabel")}
             isPassword
@@ -199,7 +199,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
           </Button>
         </form>
 
-        <div className="pt-4 border-t border-zinc-200/80 dark:border-zinc-800/80 flex flex-col gap-2.5 text-center">
+        <div className="pt-3 sm:pt-4 border-t border-zinc-200/80 dark:border-zinc-800/80 flex flex-col gap-1.5 sm:gap-2.5 text-center">
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
             {t("sync.setupJoinPrompt")}
           </p>
@@ -210,7 +210,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
             disabled={isLoading}
             onClick={() => setIsJoinModalOpen(true)}
             icon={<CloudDownload size={15} />}
-            className="w-full min-h-[44px] sm:min-h-0"
+            className="w-full min-h-[40px] sm:min-h-0"
           >
             <span>{t("sync.setupJoinBtn")}</span>
           </Button>

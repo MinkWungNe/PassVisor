@@ -303,7 +303,7 @@ export const Modal: React.FC<ModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label={t("common.closeDialog")}
-                className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-2 sm:p-1.5 -mr-1.5 sm:mr-0 rounded-xl border border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 transition-colors cursor-pointer shrink-0"
+                className="touch-target w-8 h-8 flex items-center justify-center rounded-xl border border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 transition-colors cursor-pointer shrink-0"
               >
                 <X size={16} />
               </button>
@@ -324,7 +324,7 @@ export const Modal: React.FC<ModalProps> = ({
         </div>
         {footer && (
           <div
-            className={`px-5 sm:px-6 py-3.5 sm:py-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/95 shrink-0 [&_button]:min-h-[44px] sm:[&_button]:min-h-0 ${
+            className={`px-5 sm:px-6 py-3 sm:py-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/95 shrink-0 [&_button]:min-h-[38px] sm:[&_button]:min-h-0 ${
               isSheet ? "pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-4" : ""
             }`}
           >

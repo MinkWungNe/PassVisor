@@ -97,7 +97,7 @@ describe("EntryDetail", () => {
         copiedFieldId="entry_notes"
       />
     );
-    expect(screen.getByText("Copied")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
 
     rerender(
       <EntryDetail
@@ -109,7 +109,7 @@ describe("EntryDetail", () => {
         copiedFieldId={null}
       />
     );
-    expect(screen.queryByText("Copied")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
   });
 
   it("parseSafeHttpUrl allows http/https and rejects dangerous schemes", () => {
@@ -254,5 +254,71 @@ describe("EntryDetail", () => {
       />
     );
     expect(screen.queryByText("Linked Android Apps")).toBeNull();
+  });
+
+  it("hides password strength meter on CVV and ATM PIN concealed fields while showing it for passwords", () => {
+    const bankCard: VaultEntry = {
+      id: "card-1",
+      title: "Visa",
+      category: "card",
+      is_favorite: false,
+      fields: [
+        { id: "cvv", label: "CVV", field_type: "concealed", value: "482" },
+        { id: "atm_pin", label: "ATM PIN", field_type: "concealed", value: "1234" },
+        { id: "custom_vn", label: "Mã PIN thẻ", field_type: "concealed", value: "567890" },
+        { id: "pw", label: "Banking Password", field_type: "concealed", value: "Correct#Horse99!" },
+      ],
+      created_at: 1000,
+      updated_at: 1000,
+    };
+
+    render(
+      <EntryDetail
+        entry={bankCard}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onToggleFavorite={vi.fn()}
+        onCopy={vi.fn()}
+        copiedFieldId={null}
+      />
+    );
+
+    expect(screen.queryByTestId("strength-meter-cvv")).toBeNull();
+    expect(screen.queryByTestId("strength-meter-atm_pin")).toBeNull();
+    expect(screen.queryByTestId("strength-meter-custom_vn")).toBeNull();
+    expect(screen.getByTestId("strength-meter-pw")).toBeTruthy();
+  });
+
+  it("masks pin field type, supports reveal and sensitive copy, and never evaluates strength", () => {
+    const onCopy = vi.fn();
+    const entry: VaultEntry = {
+      id: "pin-entry",
+      title: "ATM Card",
+      category: "bank",
+      is_favorite: false,
+      fields: [{ id: "f1", label: "Code", field_type: "pin", value: "2468" }],
+      created_at: 1000,
+      updated_at: 1000,
+    };
+
+    render(
+      <EntryDetail
+        entry={entry}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onToggleFavorite={vi.fn()}
+        onCopy={onCopy}
+        copiedFieldId={null}
+      />
+    );
+
+    expect(screen.queryByText("2468")).toBeNull();
+    expect(screen.queryByTestId("strength-meter-f1")).toBeNull();
+
+    fireEvent.click(screen.getByLabelText("Reveal value"));
+    expect(screen.getByText("2468")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("Copy Code"));
+    expect(onCopy).toHaveBeenCalledWith("2468", "f1", true);
   });
 });

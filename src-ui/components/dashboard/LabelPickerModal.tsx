@@ -120,7 +120,7 @@ export const LabelPickerModal: React.FC<LabelPickerModalProps> = ({
                   role="option"
                   aria-selected={isSelected}
                   onClick={() => onToggleLabel(label.name)}
-                  className={`w-full min-h-[44px] sm:min-h-0 flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                  className={`w-full h-10 sm:h-auto flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
                     isSelected
                       ? "bg-zinc-100 dark:bg-zinc-800 border-zinc-300 dark:border-zinc-600 text-zinc-950 dark:text-white"
                       : "bg-white dark:bg-zinc-900 border-zinc-200/70 dark:border-zinc-800/70 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/50"

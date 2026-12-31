@@ -241,4 +241,37 @@ describe("useEntries", () => {
     expect(tauriApi.purgeEntry).toHaveBeenCalledWith("t-1");
     expect(tauriApi.emptyTrash).toHaveBeenCalledTimes(1);
   });
+
+  it("does not select standalone totp entries after saving", async () => {
+    const { result } = renderHook(() => useEntries(true));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await result.current.saveEntry(
+        {
+          id: "totp-standalone-1",
+          title: "Cloudflare",
+          category: "totp",
+          is_favorite: false,
+          fields: [
+            {
+              id: "f-totp",
+              label: "2FA Authenticator",
+              field_type: "totp",
+              value: "JBSWY3DPEHPK3PXP",
+            },
+          ],
+          created_at: 100,
+          updated_at: 100,
+        },
+        true
+      );
+    });
+
+    expect(tauriApi.createEntry).toHaveBeenCalledTimes(1);
+    expect(result.current.selectedId).toBeNull();
+    expect(result.current.selectedEntry).toBeNull();
+  });
 });

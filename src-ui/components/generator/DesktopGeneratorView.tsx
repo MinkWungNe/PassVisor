@@ -21,6 +21,8 @@ import { PASSPHRASE_WORDLIST } from "../../services/effWordlist";
 import { TranslationKey, useI18n } from "../../i18n";
 import { Button } from "../common/Button";
 import { Tooltip } from "../common/Tooltip";
+import { SpotlightBorder } from "../common/SpotlightBorder";
+import { SegmentedControl } from "../common/SegmentedControl";
 
 export interface DesktopGeneratorViewProps {
   onCopy: (text: string, fieldId?: string, isSensitive?: boolean) => void;
@@ -202,31 +204,19 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
           </div>
 
           {/* Mode Switcher: Password vs Passphrase */}
-          <div
+          <SegmentedControl
             role="tablist"
-            aria-label={t("gen.title")}
-            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 shrink-0"
-          >
-            {(["password", "passphrase"] as const).map((tabMode) => {
-              const isSelected = mode === tabMode;
-              return (
-                <button
-                  key={tabMode}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  onClick={() => setMode(tabMode)}
-                  className={`px-3.5 h-8 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                    isSelected
-                      ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
-                      : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
-                  }`}
-                >
-                  {tabMode === "password" ? t("gen.modePassword") : t("gen.modePassphrase")}
-                </button>
-              );
-            })}
-          </div>
+            ariaLabel={t("gen.title")}
+            value={mode}
+            onChange={setMode}
+            fullWidth={false}
+            className="shrink-0"
+            spotlightGlowSize={110}
+            options={[
+              { value: "password", label: t("gen.modePassword") },
+              { value: "passphrase", label: t("gen.modePassphrase") },
+            ]}
+          />
         </div>
       </header>
 
@@ -250,7 +240,9 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                     onClick={handleRegenerate}
                     aria-label={t("gen.regenerate")}
                     icon={<RefreshCw size={15} />}
+                    className="spotlight-card relative"
                   >
+                    <SpotlightBorder radius={12} glowSize={110} />
                     <span className="sr-only sm:not-sr-only">{t("gen.regenerate")}</span>
                   </Button>
                 </Tooltip>
@@ -324,25 +316,13 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                     <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
                       {t("gen.presetsLabel")}
                     </span>
-                    <div className="grid grid-cols-5 gap-1.5 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
-                      {LENGTH_PRESETS.map((len) => {
-                        const active = options.length === len;
-                        return (
-                          <button
-                            key={len}
-                            type="button"
-                            onClick={() => setOptions({ ...options, length: len })}
-                            className={`py-1.5 rounded-lg text-xs font-mono font-semibold tabular-nums transition-colors duration-150 cursor-pointer ${
-                              active
-                                ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
-                                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
-                            }`}
-                          >
-                            {len}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <SegmentedControl
+                      ariaLabel={t("gen.presetsLabel")}
+                      value={options.length}
+                      onChange={(len) => setOptions({ ...options, length: len })}
+                      mono
+                      options={LENGTH_PRESETS.map((len) => ({ value: len, label: len }))}
+                    />
                   </div>
 
                   {/* 2x2 Character Set Checkboxes */}
@@ -350,8 +330,9 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                     {CHAR_SETS.map(({ key, labelKey }) => (
                       <label
                         key={key}
-                        className="flex items-center justify-between gap-2.5 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors"
+                        className="spotlight-card relative flex items-center justify-between gap-2.5 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors"
                       >
+                        <SpotlightBorder radius={12} glowSize={140} />
                         <span className="font-medium truncate">{t(labelKey)}</span>
                         <input
                           type="checkbox"
@@ -395,27 +376,15 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                     <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
                       {t("gen.presetsLabel")}
                     </span>
-                    <div className="grid grid-cols-5 gap-1.5 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
-                      {WORD_PRESETS.map((cnt) => {
-                        const active = passphraseOptions.wordCount === cnt;
-                        return (
-                          <button
-                            key={cnt}
-                            type="button"
-                            onClick={() =>
-                              setPassphraseOptions({ ...passphraseOptions, wordCount: cnt })
-                            }
-                            className={`py-1.5 rounded-lg text-xs font-mono font-semibold tabular-nums transition-colors duration-150 cursor-pointer ${
-                              active
-                                ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
-                                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
-                            }`}
-                          >
-                            {cnt}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <SegmentedControl
+                      ariaLabel={t("gen.presetsLabel")}
+                      value={passphraseOptions.wordCount}
+                      onChange={(cnt) =>
+                        setPassphraseOptions({ ...passphraseOptions, wordCount: cnt })
+                      }
+                      mono
+                      options={WORD_PRESETS.map((cnt) => ({ value: cnt, label: cnt }))}
+                    />
                   </div>
 
                   {/* Separator Selector */}
@@ -433,12 +402,13 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                             onClick={() =>
                               setPassphraseOptions({ ...passphraseOptions, separator: value })
                             }
-                            className={`px-2.5 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                            className={`spotlight-card relative px-2.5 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
                               activeSep
                                 ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white"
                                 : "bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700"
                             }`}
                           >
+                            <SpotlightBorder radius={12} glowSize={110} />
                             {t(labelKey)}
                           </button>
                         );
@@ -448,7 +418,8 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
 
                   {/* Passphrase Toggles */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <label className="flex items-center justify-between gap-2.5 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors">
+                    <label className="spotlight-card relative flex items-center justify-between gap-2.5 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors">
+                      <SpotlightBorder radius={12} glowSize={140} />
                       <span className="font-medium truncate">{t("gen.capitalize")}</span>
                       <input
                         type="checkbox"
@@ -462,7 +433,8 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                         className="w-4 h-4 shrink-0 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 cursor-pointer"
                       />
                     </label>
-                    <label className="flex items-center justify-between gap-2.5 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors">
+                    <label className="spotlight-card relative flex items-center justify-between gap-2.5 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors">
+                      <SpotlightBorder radius={12} glowSize={140} />
                       <span className="font-medium truncate">{t("gen.includeNumber")}</span>
                       <input
                         type="checkbox"

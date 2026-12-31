@@ -529,8 +529,10 @@ pub fn search_autofill_entries(
                 .iter()
                 .any(|p| p.to_lowercase().contains(&needle));
             let field_match = payload.fields.iter().any(|f| {
-                !matches!(f.field_type, FieldType::Concealed | FieldType::Totp)
-                    && f.value.to_lowercase().contains(&needle)
+                !matches!(
+                    f.field_type,
+                    FieldType::Concealed | FieldType::Pin | FieldType::Totp
+                ) && f.value.to_lowercase().contains(&needle)
             });
             let notes_match = payload
                 .notes

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, act } from "@testing-library/react";
 import { AuthenticatorView } from "../../../components/dashboard/AuthenticatorView";
 import * as tauriApi from "../../../services/tauriApi";
 
@@ -217,5 +217,78 @@ describe("AuthenticatorView", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Enter setup key" }));
     expect(onOpenAddTotp).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("automatically refreshes TOTP codes when countdown reaches 0", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(tauriApi.listTotpCodes)
+        .mockResolvedValueOnce([
+          {
+            entry_id: "t-expiring",
+            entry_title: "GitHub",
+            entry_category: "totp",
+            is_standalone: true,
+            is_favorite: false,
+            field_id: "f-1",
+            field_label: "2FA Authenticator",
+            issuer: "GitHub",
+            account_hint: "dev@example.com",
+            code: "111222",
+            remaining_seconds: 1,
+            period: 30,
+            digits: 6,
+            is_invalid: false,
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            entry_id: "t-expiring",
+            entry_title: "GitHub",
+            entry_category: "totp",
+            is_standalone: true,
+            is_favorite: false,
+            field_id: "f-1",
+            field_label: "2FA Authenticator",
+            issuer: "GitHub",
+            account_hint: "dev@example.com",
+            code: "999888",
+            remaining_seconds: 30,
+            period: 30,
+            digits: 6,
+            is_invalid: false,
+          },
+        ]);
+
+      render(
+        <AuthenticatorView
+          isUnlocked={true}
+          vaultHeaders={[]}
+          copiedFieldId={null}
+          onCopy={vi.fn()}
+          onOpenLinkedEntry={vi.fn()}
+          onSaveEntry={vi.fn(async () => true)}
+          onDeleteStandalone={vi.fn()}
+          onToggleFavoriteStandalone={vi.fn(async () => {})}
+          onPromoteToCard={vi.fn()}
+          onVaultChanged={vi.fn()}
+          onNotify={vi.fn()}
+        />
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByText("111 222")).toBeTruthy();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1100);
+        await Promise.resolve();
+      });
+      expect(tauriApi.listTotpCodes).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("999 888")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

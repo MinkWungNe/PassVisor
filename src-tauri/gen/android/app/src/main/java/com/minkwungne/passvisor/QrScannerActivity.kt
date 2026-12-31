@@ -2,14 +2,25 @@ package com.minkwungne.passvisor
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -47,18 +58,122 @@ import java.util.EnumMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class QrScannerActivity : AppCompatActivity() {
   companion object {
     const val EXTRA_TITLE = "com.minkwungne.passvisor.EXTRA_QR_TITLE"
     const val EXTRA_HINT = "com.minkwungne.passvisor.EXTRA_QR_HINT"
+    const val EXTRA_SUCCESS_TEXT = "com.minkwungne.passvisor.EXTRA_QR_SUCCESS_TEXT"
+    const val EXTRA_INVALID_TEXT = "com.minkwungne.passvisor.EXTRA_QR_INVALID_TEXT"
     const val EXTRA_QR_CONTENT = "com.minkwungne.passvisor.EXTRA_QR_CONTENT"
     const val EXTRA_ERROR_MESSAGE = "com.minkwungne.passvisor.EXTRA_QR_ERROR"
     const val RESULT_DENIED = Activity.RESULT_FIRST_USER + 1
     const val RESULT_ERROR = Activity.RESULT_FIRST_USER + 2
+
+    private const val SCAN_WARMUP_MS = 500L
+    private const val SUCCESS_DISPLAY_MS = 650L
+    private const val INVALID_COOLDOWN_MS = 1800L
+  }
+
+  private enum class ScanVisualState {
+    SCANNING,
+    SUCCESS,
+    INVALID
+  }
+
+  private inner class ViewfinderOverlayView(
+    context: Context,
+    private val frameSizePx: Int,
+    private val cornerRadiusPx: Float
+  ) : View(context) {
+    private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.argb(170, 0, 0, 0)
+      style = Paint.Style.FILL
+    }
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.argb(120, 255, 255, 255)
+      style = Paint.Style.STROKE
+      strokeWidth = dp(1).toFloat()
+    }
+    private val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.WHITE
+      style = Paint.Style.STROKE
+      strokeWidth = dp(4).toFloat()
+      strokeCap = Paint.Cap.ROUND
+    }
+    private val holeRect = RectF()
+    private val holePath = Path()
+    private var state: ScanVisualState = ScanVisualState.SCANNING
+
+    fun setVisualState(next: ScanVisualState) {
+      if (state == next) return
+      state = next
+      val accent = when (next) {
+        ScanVisualState.SCANNING -> Color.WHITE
+        ScanVisualState.SUCCESS -> Color.parseColor("#22C55E")
+        ScanVisualState.INVALID -> Color.parseColor("#EF4444")
+      }
+      cornerPaint.color = accent
+      borderPaint.color = when (next) {
+        ScanVisualState.SCANNING -> Color.argb(115, 255, 255, 255)
+        ScanVisualState.SUCCESS -> Color.argb(220, 34, 197, 94)
+        ScanVisualState.INVALID -> Color.argb(220, 239, 68, 68)
+      }
+      invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+      super.onDraw(canvas)
+      val cx = width / 2f
+      val cy = height / 2f
+      val half = frameSizePx / 2f
+      holeRect.set(cx - half, cy - half, cx + half, cy + half)
+      holePath.reset()
+      holePath.addRoundRect(holeRect, cornerRadiusPx, cornerRadiusPx, Path.Direction.CW)
+
+      // Dark outer scrim outside the centered viewfinder square
+      val saveCount = canvas.save()
+      canvas.clipOutPath(holePath)
+      canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrimPaint)
+      canvas.restoreToCount(saveCount)
+
+      // Subtle inner outline
+      canvas.drawRoundRect(holeRect, cornerRadiusPx, cornerRadiusPx, borderPaint)
+
+      // Bold corner brackets
+      val r = cornerRadiusPx
+      val arm = dp(22).toFloat()
+      val l = holeRect.left
+      val t = holeRect.top
+      val ri = holeRect.right
+      val b = holeRect.bottom
+
+      // Top-left
+      canvas.drawLine(l + r, t, l + r + arm, t, cornerPaint)
+      canvas.drawLine(l, t + r, l, t + r + arm, cornerPaint)
+      canvas.drawArc(l, t, l + 2 * r, t + 2 * r, 180f, 90f, false, cornerPaint)
+
+      // Top-right
+      canvas.drawLine(ri - r - arm, t, ri - r, t, cornerPaint)
+      canvas.drawLine(ri, t + r, ri, t + r + arm, cornerPaint)
+      canvas.drawArc(ri - 2 * r, t, ri, t + 2 * r, 270f, 90f, false, cornerPaint)
+
+      // Bottom-left
+      canvas.drawLine(l + r, b, l + r + arm, b, cornerPaint)
+      canvas.drawLine(l, b - r - arm, l, b - r, cornerPaint)
+      canvas.drawArc(l, b - 2 * r, l + 2 * r, b, 90f, 90f, false, cornerPaint)
+
+      // Bottom-right
+      canvas.drawLine(ri - r - arm, b, ri - r, b, cornerPaint)
+      canvas.drawLine(ri, b - r - arm, ri, b - r, cornerPaint)
+      canvas.drawArc(ri - 2 * r, b - 2 * r, ri, b, 0f, 90f, false, cornerPaint)
+    }
   }
 
   private lateinit var previewView: PreviewView
+  private lateinit var overlayView: ViewfinderOverlayView
+  private lateinit var statusPill: TextView
   private lateinit var torchButton: ImageButton
   private lateinit var topBar: LinearLayout
   private lateinit var hintText: TextView
@@ -67,6 +182,15 @@ class QrScannerActivity : AppCompatActivity() {
   private var activeCamera: Camera? = null
   private var torchEnabled = false
   private val deliveredResult = AtomicBoolean(false)
+  private val cameraReadyAtMs = AtomicLong(0L)
+  private val invalidCooldownUntilMs = AtomicLong(0L)
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val resetInvalidRunnable = Runnable {
+    if (!deliveredResult.get() && !isFinishing && !isDestroyed) {
+      overlayView.setVisualState(ScanVisualState.SCANNING)
+      statusPill.visibility = View.GONE
+    }
+  }
   private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
   private val qrReader = QRCodeReader()
@@ -92,6 +216,16 @@ class QrScannerActivity : AppCompatActivity() {
       requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     }
     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+
+    val darkBg = Color.parseColor("#09090B")
+    window.decorView.setBackgroundColor(darkBg)
+    if (Build.VERSION.SDK_INT < 35) {
+      @Suppress("DEPRECATION")
+      window.navigationBarColor = darkBg
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      window.isNavigationBarContrastEnforced = false
+    }
 
     val controller = WindowInsetsControllerCompat(window, window.decorView)
     controller.isAppearanceLightStatusBars = false
@@ -165,17 +299,34 @@ class QrScannerActivity : AppCompatActivity() {
     }
     root.addView(previewView)
 
-    // Viewfinder frame centered on screen
+    // Dimmed outer scrim + centered viewfinder cutout with corner brackets
     val frameSize = dp(248)
-    val viewfinder = View(this).apply {
-      layoutParams = FrameLayout.LayoutParams(frameSize, frameSize, Gravity.CENTER)
-      background = GradientDrawable().apply {
-        setColor(Color.TRANSPARENT)
-        setStroke(dp(2), Color.argb(220, 255, 255, 255))
-        cornerRadius = dp(24).toFloat()
+    overlayView = ViewfinderOverlayView(this, frameSize, dp(24).toFloat()).apply {
+      layoutParams = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT
+      )
+    }
+    root.addView(overlayView)
+
+    // Status feedback pill positioned just below the centered viewfinder square
+    statusPill = TextView(this).apply {
+      setTextColor(Color.WHITE)
+      textSize = 13f
+      gravity = Gravity.CENTER
+      setPadding(dp(18), dp(10), dp(18), dp(10))
+      visibility = View.GONE
+      layoutParams = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        Gravity.CENTER
+      ).apply {
+        topMargin = frameSize / 2 + dp(34)
+        marginStart = dp(24)
+        marginEnd = dp(24)
       }
     }
-    root.addView(viewfinder)
+    root.addView(statusPill)
 
     // Top control bar (Close button, Title, Torch toggle)
     topBar = LinearLayout(this).apply {
@@ -244,12 +395,12 @@ class QrScannerActivity : AppCompatActivity() {
     // Bottom hint pill
     val defaultBottomPad = dp(32)
     hintText = TextView(this).apply {
-      text = intent.getStringExtra(EXTRA_HINT) ?: "Point camera at a 2FA QR code"
+      text = intent.getStringExtra(EXTRA_HINT) ?: "Align the 2FA QR code inside the frame"
       setTextColor(Color.parseColor("#E4E4E7"))
       textSize = 13f
       gravity = Gravity.CENTER
       setPadding(dp(24), dp(14), dp(24), defaultBottomPad)
-      setBackgroundColor(Color.argb(140, 9, 9, 11))
+      setBackgroundColor(Color.argb(150, 9, 9, 11))
       layoutParams = FrameLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -270,6 +421,18 @@ class QrScannerActivity : AppCompatActivity() {
     }
 
     setContentView(root)
+  }
+
+  private fun showStatusBanner(isSuccess: Boolean, message: String) {
+    statusPill.text = if (isSuccess) "✓  $message" else message
+    statusPill.background = GradientDrawable().apply {
+      setColor(
+        if (isSuccess) Color.argb(235, 22, 163, 74)
+        else Color.argb(235, 220, 38, 38)
+      )
+      cornerRadius = dp(999).toFloat()
+    }
+    statusPill.visibility = View.VISIBLE
   }
 
   private fun startCamera() {
@@ -306,6 +469,7 @@ class QrScannerActivity : AppCompatActivity() {
           provider.unbindAll()
           val camera = provider.bindToLifecycle(this, selector, preview, analysis)
           activeCamera = camera
+          cameraReadyAtMs.set(SystemClock.elapsedRealtime())
           if (camera.cameraInfo.hasFlashUnit()) {
             torchButton.visibility = View.VISIBLE
           }
@@ -317,11 +481,41 @@ class QrScannerActivity : AppCompatActivity() {
     )
   }
 
+  private fun isValidTotpUri(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (!trimmed.lowercase().startsWith("otpauth://totp/")) return false
+    val uri = try {
+      Uri.parse(trimmed)
+    } catch (_: Throwable) {
+      return false
+    }
+    val rawSecret = uri.getQueryParameter("secret") ?: return false
+    val cleaned = rawSecret
+      .filterNot { it == ' ' || it == '-' || it == '\t' || it == '\r' || it == '\n' }
+      .trimEnd('=')
+      .uppercase()
+    if (cleaned.length < 13) return false
+    for (ch in cleaned) {
+      val valid = (ch in 'A'..'Z') || (ch in '2'..'7')
+      if (!valid) return false
+    }
+    return true
+  }
+
   private fun analyzeImageSafely(imageProxy: ImageProxy) {
     try {
       if (deliveredResult.get() || imageProxy.planes.isEmpty()) {
         return
       }
+      val now = SystemClock.elapsedRealtime()
+      val readyAt = cameraReadyAtMs.get()
+      if (readyAt == 0L || now - readyAt < SCAN_WARMUP_MS) {
+        return
+      }
+      if (now < invalidCooldownUntilMs.get()) {
+        return
+      }
+
       val width = imageProxy.width
       val height = imageProxy.height
       if (width <= 0 || height <= 0) {
@@ -353,13 +547,63 @@ class QrScannerActivity : AppCompatActivity() {
         }
       }
 
-      val source = PlanarYUVLuminanceSource(yBytes, width, height, 0, 0, width, height, false)
-      val text = decodeQrFromLuminance(source)
-      if (!text.isNullOrBlank() && deliveredResult.compareAndSet(false, true)) {
+      // Only scan the centered square corresponding to the visible viewfinder box
+      val minDim = minOf(width, height)
+      val cropSize = (minDim * 0.66f).toInt().coerceAtLeast(160).coerceAtMost(minDim)
+      val cropLeft = (width - cropSize) / 2
+      val cropTop = (height - cropSize) / 2
+
+      val source = PlanarYUVLuminanceSource(
+        yBytes,
+        width,
+        height,
+        cropLeft,
+        cropTop,
+        cropSize,
+        cropSize,
+        false
+      )
+      val text = decodeQrFromLuminance(source) ?: return
+
+      if (isValidTotpUri(text)) {
+        if (deliveredResult.compareAndSet(false, true)) {
+          val successMsg =
+            intent.getStringExtra(EXTRA_SUCCESS_TEXT) ?: "2FA QR code recognized"
+          runOnUiThread {
+            mainHandler.removeCallbacks(resetInvalidRunnable)
+            overlayView.setVisualState(ScanVisualState.SUCCESS)
+            showStatusBanner(true, successMsg)
+            val haptic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+              HapticFeedbackConstants.CONFIRM
+            } else {
+              HapticFeedbackConstants.VIRTUAL_KEY
+            }
+            overlayView.performHapticFeedback(haptic)
+            mainHandler.postDelayed({
+              if (!isFinishing && !isDestroyed) {
+                val out = Intent().putExtra(EXTRA_QR_CONTENT, text)
+                setResult(Activity.RESULT_OK, out)
+                finish()
+              }
+            }, SUCCESS_DISPLAY_MS)
+          }
+        }
+      } else {
+        invalidCooldownUntilMs.set(now + INVALID_COOLDOWN_MS)
+        val invalidMsg = intent.getStringExtra(EXTRA_INVALID_TEXT)
+          ?: "This QR code is not a valid 2FA authenticator code. Please try again."
         runOnUiThread {
-          val out = Intent().putExtra(EXTRA_QR_CONTENT, text)
-          setResult(Activity.RESULT_OK, out)
-          finish()
+          if (deliveredResult.get() || isFinishing || isDestroyed) return@runOnUiThread
+          mainHandler.removeCallbacks(resetInvalidRunnable)
+          overlayView.setVisualState(ScanVisualState.INVALID)
+          showStatusBanner(false, invalidMsg)
+          val haptic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            HapticFeedbackConstants.REJECT
+          } else {
+            HapticFeedbackConstants.LONG_PRESS
+          }
+          overlayView.performHapticFeedback(haptic)
+          mainHandler.postDelayed(resetInvalidRunnable, INVALID_COOLDOWN_MS)
         }
       }
     } catch (_: Throwable) {
@@ -404,6 +648,7 @@ class QrScannerActivity : AppCompatActivity() {
   }
 
   override fun onDestroy() {
+    mainHandler.removeCallbacksAndMessages(null)
     try {
       cameraProvider?.unbindAll()
     } catch (_: Throwable) {

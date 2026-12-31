@@ -178,7 +178,12 @@ pub struct QrScanResponse {
 //   - QrScanResponse: Status, scanned QR content (if any), and optional error message.
 // ----------------------------------------------------------------------------
 #[cfg(target_os = "android")]
-fn call_android_qr_scanner(title: Option<String>, hint: Option<String>) -> QrScanResponse {
+fn call_android_qr_scanner(
+    title: Option<String>,
+    hint: Option<String>,
+    success_text: Option<String>,
+    invalid_text: Option<String>,
+) -> QrScanResponse {
     use jni::objects::{JObject, JValue};
 
     let run = crate::android_jni::with_android_class(
@@ -192,13 +197,28 @@ fn call_android_qr_scanner(title: Option<String>, hint: Option<String>) -> QrSca
                 Some(s) => env.new_string(s).map_err(|e| e.to_string())?.into(),
                 None => JObject::null(),
             };
+            let j_success: JObject<'_> =
+                match success_text.as_deref().filter(|s| !s.trim().is_empty()) {
+                    Some(s) => env.new_string(s).map_err(|e| e.to_string())?.into(),
+                    None => JObject::null(),
+                };
+            let j_invalid: JObject<'_> =
+                match invalid_text.as_deref().filter(|s| !s.trim().is_empty()) {
+                    Some(s) => env.new_string(s).map_err(|e| e.to_string())?.into(),
+                    None => JObject::null(),
+                };
 
             let res_obj = env
                 .call_static_method(
                     manager_cls,
                     "scanQrCode",
-                    "(Ljava/lang/String;Ljava/lang/String;)Lcom/minkwungne/passvisor/QrScanResult;",
-                    &[JValue::Object(&j_title), JValue::Object(&j_hint)],
+                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcom/minkwungne/passvisor/QrScanResult;",
+                    &[
+                        JValue::Object(&j_title),
+                        JValue::Object(&j_hint),
+                        JValue::Object(&j_success),
+                        JValue::Object(&j_invalid),
+                    ],
                 )
                 .and_then(|v| v.l())
                 .map_err(|e| e.to_string())?;
@@ -231,6 +251,8 @@ fn call_android_qr_scanner(title: Option<String>, hint: Option<String>) -> QrSca
 // Args:
 //   - title: Optional scanner overlay title.
 //   - hint: Optional scanner helper text.
+//   - success_text: Optional localized confirmation text on valid 2FA QR scan.
+//   - invalid_text: Optional localized warning text on non-2FA QR scan.
 //
 // Return:
 //   - Result<QrScanResponse, CommandError>: QR scan status and decoded payload.
@@ -239,17 +261,21 @@ pub async fn exec_scan_android_qr_code(
     state: &AppState,
     title: Option<String>,
     hint: Option<String>,
+    success_text: Option<String>,
+    invalid_text: Option<String>,
 ) -> Result<QrScanResponse, CommandError> {
     let _key = state.get_active_session_key()?;
     #[cfg(target_os = "android")]
     {
-        tauri::async_runtime::spawn_blocking(move || call_android_qr_scanner(title, hint))
-            .await
-            .map_err(|e| CommandError::InternalError(e.to_string()))
+        tauri::async_runtime::spawn_blocking(move || {
+            call_android_qr_scanner(title, hint, success_text, invalid_text)
+        })
+        .await
+        .map_err(|e| CommandError::InternalError(e.to_string()))
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (title, hint);
+        let _ = (title, hint, success_text, invalid_text);
         Ok(QrScanResponse {
             status: "UNAVAILABLE".to_string(),
             content: None,
@@ -265,9 +291,11 @@ pub async fn scan_android_qr_code(
     state: State<'_, AppState>,
     title: Option<String>,
     hint: Option<String>,
+    success_text: Option<String>,
+    invalid_text: Option<String>,
 ) -> Result<QrScanResponse, CommandError> {
     ensure_window_label(window.label(), "main")?;
-    exec_scan_android_qr_code(&state, title, hint).await
+    exec_scan_android_qr_code(&state, title, hint, success_text, invalid_text).await
 }
 
 #[cfg(test)]
@@ -281,7 +309,7 @@ mod tests {
         let state = AppState::new(conn);
         tauri::async_runtime::block_on(async {
             assert!(matches!(
-                exec_scan_android_qr_code(&state, None, None).await,
+                exec_scan_android_qr_code(&state, None, None, None, None).await,
                 Err(CommandError::VaultLocked)
             ));
         });

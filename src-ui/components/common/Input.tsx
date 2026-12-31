@@ -95,14 +95,14 @@ export const Input: React.FC<InputProps> = ({
           aria-describedby={describedBy}
           className={
             spotlight
-              ? `w-full min-h-[44px] sm:min-h-0 bg-transparent border-0 rounded-xl px-3.5 py-2 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none ${
-                  isPassword ? "pr-11" : ""
+              ? `w-full h-10 sm:h-auto bg-transparent border-0 rounded-xl px-3.5 py-2 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none ${
+                  isPassword ? "pr-10" : ""
                 } ${className}`
-              : `w-full min-h-[44px] sm:min-h-0 bg-white dark:bg-zinc-900 border ${
+              : `w-full h-10 sm:h-auto bg-white dark:bg-zinc-900 border ${
                   error
                     ? "border-rose-500 focus:border-rose-500 focus:shadow-[0_0_0_3px_rgba(244,63,94,0.16)]"
                     : "border-zinc-300 dark:border-zinc-800 focus:border-zinc-500 dark:focus:border-zinc-500 focus:shadow-[0_0_0_3px_rgba(113,113,122,0.14)] dark:focus:shadow-[0_0_0_3px_rgba(161,161,170,0.16)]"
-                } rounded-xl px-3.5 py-2 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none transition-[border-color,box-shadow] duration-150 ${isPassword ? "pr-11" : ""} ${className}`
+                } rounded-xl px-3.5 py-2 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none transition-[border-color,box-shadow] duration-150 ${isPassword ? "pr-10" : ""} ${className}`
           }
           {...sensitiveInputAttrs}
           {...props}
@@ -115,7 +115,7 @@ export const Input: React.FC<InputProps> = ({
               aria-pressed={showPassword}
               onClick={() => setShowPassword((prev) => !prev)}
               aria-label={showPassword ? t("input.hidePassword") : t("input.showPassword")}
-              className="absolute right-0 sm:right-1 w-11 h-11 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="touch-target absolute right-1 w-8 h-8 flex items-center justify-center rounded-lg text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>

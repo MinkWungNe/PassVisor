@@ -183,7 +183,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
           { id: "cardholder", label: t("form.tplCardholder"), field_type: "text", value: "" },
           { id: "card_number", label: t("form.tplCardNumber"), field_type: "concealed", value: "" },
           { id: "expiry", label: t("form.tplExpiry"), field_type: "text", value: "" },
-          { id: "cvv", label: t("form.tplCvv"), field_type: "concealed", value: "" },
+          { id: "cvv", label: t("form.tplCvv"), field_type: "pin", value: "" },
         ];
       case "identity":
         return [
@@ -213,9 +213,9 @@ export const EntryForm: React.FC<EntryFormProps> = ({
         return [
           { id: "bank_name", label: "Bank Name", field_type: "text", value: "" },
           { id: "account_holder", label: "Account Holder", field_type: "text", value: "" },
-          { id: "account_number", label: "Account Number / IBAN", field_type: "concealed", value: "" },
+          { id: "account_number", label: "Account Number / IBAN", field_type: "text", value: "" },
           { id: "routing", label: "Routing / SWIFT", field_type: "text", value: "" },
-          { id: "pin", label: "PIN", field_type: "concealed", value: "" },
+          { id: "pin", label: "PIN", field_type: "pin", value: "" },
           { id: "expiry_date", label: "Expiration Date", field_type: "date", value: "" },
         ];
       case "note":
@@ -654,22 +654,22 @@ export const EntryForm: React.FC<EntryFormProps> = ({
               ref={(el) => {
                 fieldRowRefs.current[index] = el;
               }}
-              className={`p-3.5 border rounded-2xl flex flex-col gap-2.5 shadow-2xs w-full max-w-full overflow-hidden transition-colors relative ${
+              className={`p-2.5 sm:p-3.5 border rounded-2xl flex flex-col gap-1.5 sm:gap-2.5 shadow-2xs w-full max-w-full overflow-hidden transition-colors relative ${
                 draggedIndex === index
                   ? "bg-white dark:bg-zinc-900 border-zinc-500 dark:border-zinc-400 ring-2 ring-zinc-400/35 dark:ring-zinc-500/40 shadow-xl z-30 select-none"
                   : "bg-zinc-100 dark:bg-zinc-950 border-zinc-300 dark:border-zinc-800 z-10"
               }`}
             >
-              {/* Header row with responsive wrapping so controls never overflow */}
-              <div className="flex flex-wrap items-center justify-between gap-2 w-full">
-                <div className="flex items-center gap-1.5 flex-1 min-w-[140px]">
+              {/* Single compact header row on mobile (drag handle + label + type + actions) */}
+              <div className="flex items-center justify-between gap-1 sm:gap-2 w-full">
+                <div className="flex items-center gap-1 sm:gap-1.5 flex-1 min-w-0">
                   {/* Touch & Mouse Pointer Drag Handle */}
                   <Tooltip content={t("form.dragReorder")} placement="top" disabled={draggedIndex !== null}>
                     <button
                       type="button"
                       aria-label={t("form.dragReorder")}
                       {...getHandleProps(index)}
-                      className="touch-none p-2 -ml-1 sm:p-1 sm:ml-0 rounded-md text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 cursor-grab active:cursor-grabbing select-none"
+                      className="touch-target-compact touch-none w-6 h-7 sm:w-auto sm:h-auto sm:p-1 flex items-center justify-center rounded-md text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 cursor-grab active:cursor-grabbing select-none shrink-0"
                     >
                       <GripVertical size={15} />
                     </button>
@@ -684,42 +684,44 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                     autoComplete="off"
                     autoCorrect="off"
                     spellCheck={false}
-                    className="flex-1 min-w-[100px] bg-transparent text-xs font-semibold text-zinc-700 dark:text-zinc-300 focus:outline-none focus:text-zinc-950 dark:focus:text-white truncate"
+                    className="flex-1 min-w-0 bg-transparent text-xs font-semibold text-zinc-700 dark:text-zinc-300 focus:outline-none focus:text-zinc-950 dark:focus:text-white truncate"
                   />
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0 select-none">
-                  {/* Reorder Arrows */}
-                  <Tooltip content={t("form.moveUp")} placement="top" disabled={index === 0}>
-                    <button
-                      type="button"
-                      onClick={() => handleMoveField(index, "up")}
-                      disabled={index === 0}
-                      aria-label={t("form.moveUp")}
-                      className={`min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1 rounded-md transition-colors ${
-                        index === 0
-                          ? "text-zinc-300 dark:text-zinc-700 cursor-not-allowed"
-                          : "text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
-                      }`}
-                    >
-                      <ChevronUp size={13} />
-                    </button>
-                  </Tooltip>
-                  <Tooltip content={t("form.moveDown")} placement="top" disabled={index === fields.length - 1}>
-                    <button
-                      type="button"
-                      onClick={() => handleMoveField(index, "down")}
-                      disabled={index === fields.length - 1}
-                      aria-label={t("form.moveDown")}
-                      className={`min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1 rounded-md transition-colors ${
-                        index === fields.length - 1
-                          ? "text-zinc-300 dark:text-zinc-700 cursor-not-allowed"
-                          : "text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
-                      }`}
-                    >
-                      <ChevronDown size={13} />
-                    </button>
-                  </Tooltip>
+                <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 select-none">
+                  {/* Reorder Arrows (Desktop keyboard/click fallback; Mobile uses drag handle) */}
+                  <div className="hidden sm:flex items-center gap-0.5">
+                    <Tooltip content={t("form.moveUp")} placement="top" disabled={index === 0}>
+                      <button
+                        type="button"
+                        onClick={() => handleMoveField(index, "up")}
+                        disabled={index === 0}
+                        aria-label={t("form.moveUp")}
+                        className={`flex items-center justify-center p-1 rounded-md transition-colors ${
+                          index === 0
+                            ? "text-zinc-300 dark:text-zinc-700 cursor-not-allowed"
+                            : "text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
+                        }`}
+                      >
+                        <ChevronUp size={13} />
+                      </button>
+                    </Tooltip>
+                    <Tooltip content={t("form.moveDown")} placement="top" disabled={index === fields.length - 1}>
+                      <button
+                        type="button"
+                        onClick={() => handleMoveField(index, "down")}
+                        disabled={index === fields.length - 1}
+                        aria-label={t("form.moveDown")}
+                        className={`flex items-center justify-center p-1 rounded-md transition-colors ${
+                          index === fields.length - 1
+                            ? "text-zinc-300 dark:text-zinc-700 cursor-not-allowed"
+                            : "text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
+                        }`}
+                      >
+                        <ChevronDown size={13} />
+                      </button>
+                    </Tooltip>
+                  </div>
 
                   <Select
                     ariaLabel={field.label || t("form.fieldsLabel")}
@@ -728,10 +730,11 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                     size="xs"
                     align="right"
                     menuMinWidth={136}
-                    className="max-w-[112px] ml-1"
+                    className="max-w-[96px] sm:max-w-[112px] sm:ml-1"
                     options={[
                       { value: "text", label: t("form.typeText") },
                       { value: "concealed", label: t("form.typePassword") },
+                      { value: "pin", label: t("fieldType.pin") },
                       { value: "url", label: t("form.typeUrl") },
                       { value: "totp", label: t("form.typeTotp") },
                       { value: "date", label: t("fieldType.date") },
@@ -744,7 +747,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                         type="button"
                         onClick={() => onOpenGeneratorForField(field.id)}
                         aria-label={t("form.genForField")}
-                        className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1 rounded-md text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-white dark:hover:bg-zinc-800 hover:shadow-xs transition-colors cursor-pointer"
+                        className="touch-target-compact w-7 h-7 sm:w-auto sm:h-auto flex items-center justify-center sm:p-1 rounded-md text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-white dark:hover:bg-zinc-800 hover:shadow-xs transition-colors cursor-pointer"
                       >
                         <Sparkles size={14} />
                       </button>
@@ -757,7 +760,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                         type="button"
                         onClick={() => setScanTargetFieldId(field.id)}
                         aria-label={t("form.scanQr")}
-                        className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1 rounded-md text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-white dark:hover:bg-zinc-800 hover:shadow-xs transition-colors cursor-pointer"
+                        className="touch-target-compact w-7 h-7 sm:w-auto sm:h-auto flex items-center justify-center sm:p-1 rounded-md text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-white dark:hover:bg-zinc-800 hover:shadow-xs transition-colors cursor-pointer"
                       >
                         <QrCode size={14} />
                       </button>
@@ -769,7 +772,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                       type="button"
                       onClick={() => handleRemoveField(field.id)}
                       aria-label={t("form.removeField")}
-                      className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1 rounded-md text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                      className="touch-target-compact w-7 h-7 sm:w-auto sm:h-auto flex items-center justify-center sm:p-1 rounded-md text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                     >
                       <Trash2 size={14} />
                     </button>
@@ -780,13 +783,20 @@ export const EntryForm: React.FC<EntryFormProps> = ({
               {/* Value Input */}
               <Input
                 type={
-                  field.field_type === "concealed" || field.field_type === "totp"
+                  field.field_type === "concealed" ||
+                  field.field_type === "pin" ||
+                  field.field_type === "totp"
                     ? "password"
                     : field.field_type === "date"
                       ? "date"
                       : "text"
                 }
-                isPassword={field.field_type === "concealed" || field.field_type === "totp"}
+                inputMode={field.field_type === "pin" ? "numeric" : undefined}
+                isPassword={
+                  field.field_type === "concealed" ||
+                  field.field_type === "pin" ||
+                  field.field_type === "totp"
+                }
                 value={field.value}
                 onChange={(e) => handleFieldChange(field.id, e.target.value)}
                 autoComplete="off"

@@ -198,8 +198,8 @@ function strengthFromEntropy(entropy: number): StrengthResult {
       entropy,
       score: 4,
       label: "Very Strong",
-      colorClass: "bg-cyan-500",
-      badgeClass: "text-cyan-600 dark:text-cyan-400 bg-cyan-500/10 border-cyan-500/20",
+      colorClass: "bg-emerald-500",
+      badgeClass: "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
     };
   }
 }

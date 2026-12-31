@@ -7,6 +7,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Copy, Check, RefreshCw, KeyRound } from "lucide-react";
 import { Button } from "../common/Button";
+import { PasswordStrengthMeter } from "../common/PasswordStrengthMeter";
 import {
   calculatePassphraseStrength,
   calculatePasswordStrength,
@@ -20,6 +21,7 @@ import {
 import { TranslationKey, useI18n } from "../../i18n";
 import { Tooltip } from "../common/Tooltip";
 import { SpotlightBorder } from "../common/SpotlightBorder";
+import { SegmentedControl } from "../common/SegmentedControl";
 
 export interface PasswordGeneratorContentProps {
   active?: boolean;
@@ -122,23 +124,6 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
       ? calculatePassphraseStrength(passphraseOptions)
       : calculatePasswordStrength(password);
 
-  const strengthLabel = (() => {
-    switch (strength.label) {
-      case "Very Weak":
-        return t("strength.veryWeak");
-      case "Weak":
-        return t("strength.weak");
-      case "Fair":
-        return t("strength.fair");
-      case "Strong":
-        return t("strength.strong");
-      case "Very Strong":
-        return t("strength.veryStrong");
-      default:
-        return t("strength.empty");
-    }
-  })();
-
   // --------------------------------------------------------------------------
   // Handler: handleCopyPassword
   // - Copies the generated secret to clipboard and flashes copied feedback.
@@ -165,49 +150,36 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
   };
 
   return (
-    <div className="flex flex-col gap-5 text-left">
+    <div className={`flex flex-col ${isMobile ? "gap-3.5" : "gap-5"} text-left`}>
       {/* Mode Switcher: Password vs Passphrase */}
-      <div
+      <SegmentedControl
         role="tablist"
-        aria-label={t("gen.title")}
-        className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 select-none"
-      >
-        {(["password", "passphrase"] as const).map((tabMode) => {
-          const isSelected = mode === tabMode;
-          return (
-            <button
-              key={tabMode}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              onClick={() => setMode(tabMode)}
-              className={`${isMobile ? "h-11" : "h-8"} rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                isSelected
-                  ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
-                  : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
-              }`}
-            >
-              {tabMode === "password" ? t("gen.modePassword") : t("gen.modePassphrase")}
-            </button>
-          );
-        })}
-      </div>
+        ariaLabel={t("gen.title")}
+        value={mode}
+        onChange={setMode}
+        spotlightGlowSize={110}
+        options={[
+          { value: "password", label: t("gen.modePassword") },
+          { value: "passphrase", label: t("gen.modePassphrase") },
+        ]}
+      />
 
       {/* Output Display Box */}
-      <div className="bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-3">
+      <div className={`bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-2xl ${isMobile ? "p-3.5" : "p-4"} flex flex-col gap-2.5`}>
+        <div className="flex items-center justify-between gap-2.5">
           <span className="font-mono text-base font-semibold text-zinc-900 dark:text-white tracking-wider break-all select-all">
             {password}
           </span>
-          <div className="flex items-center gap-1.5 shrink-0 select-none">
+          <div className="flex items-center gap-0.5 shrink-0 select-none">
             <Tooltip content={t("gen.regenerate")} placement="top">
               <button
                 type="button"
                 onClick={handleRegenerate}
                 aria-label={t("gen.regenerate")}
-                className={`${isMobile ? "w-11 h-11 flex items-center justify-center" : "p-2"} rounded-xl border border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer`}
+                className="spotlight-card relative touch-target-compact w-8 h-8 flex items-center justify-center rounded-lg border border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
               >
-                <RefreshCw size={isMobile ? 18 : 15} />
+                <SpotlightBorder radius={8} glowSize={70} />
+                <RefreshCw size={15} />
               </button>
             </Tooltip>
             {!isMobile && (
@@ -216,7 +188,7 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
                   type="button"
                   onClick={handleCopyPassword}
                   aria-label={t("gen.copyBtn")}
-                  className="p-2 rounded-xl border border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                  className="touch-target-compact w-8 h-8 flex items-center justify-center rounded-lg border border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                 >
                   {copied ? <Check size={15} className="text-emerald-600 dark:text-emerald-400" /> : <Copy size={15} />}
                 </button>
@@ -225,52 +197,26 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
           </div>
         </div>
 
-        {/* Entropy Gauge */}
-        <div className="flex flex-col gap-1.5 mt-1">
-          <div className="flex justify-between text-[11px]">
-            <span className="text-zinc-500 dark:text-zinc-400 font-medium">
-              {t("strength.label", { label: strengthLabel })}
-            </span>
-            <span className="text-zinc-400 dark:text-zinc-500 font-mono tabular-nums">
-              {t("strength.entropyBits", { entropy: strength.entropy })}
-            </span>
-          </div>
-          <div className="w-full h-1.5 bg-zinc-200 dark:bg-zinc-800 rounded-full overflow-hidden flex gap-1">
-            {[1, 2, 3, 4].map((tier) => (
-              <div
-                key={tier}
-                className={`h-full flex-1 rounded-full transition-all duration-300 ${
-                  tier <= strength.score ? strength.colorClass : "bg-transparent"
-                }`}
-              />
-            ))}
-          </div>
-        </div>
+        {/* Shared 4-tier Entropy Gauge */}
+        <PasswordStrengthMeter strength={strength} />
       </div>
 
       {isMobile && (
-        <button
+        <Button
           type="button"
+          variant="primary"
+          size="md"
           onClick={handleCopyPassword}
-          className="w-full py-3.5 px-4 rounded-2xl bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 font-semibold text-sm flex items-center justify-center gap-2 active:scale-98 transition-all cursor-pointer shadow-md"
+          icon={copied ? <Check size={16} /> : <Copy size={16} />}
+          className="w-full h-10"
         >
-          {copied ? (
-            <>
-              <Check size={18} />
-              <span>{t("gen.copiedBtn")}</span>
-            </>
-          ) : (
-            <>
-              <Copy size={18} />
-              <span>{t("gen.copyBtn")}</span>
-            </>
-          )}
-        </button>
+          <span>{copied ? t("gen.copiedBtn") : t("gen.copyBtn")}</span>
+        </Button>
       )}
 
       {/* Configuration Sliders & Toggles */}
       {mode === "password" ? (
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3.5">
           <div className="flex flex-col gap-2">
             <div className="flex justify-between text-xs font-medium text-zinc-700 dark:text-zinc-300">
               <span>{isMobile ? t("gen.lengthMobile") : t("gen.length")}</span>
@@ -278,7 +224,7 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
                 {t("gen.chars", { count: options.length })}
               </span>
             </div>
-            <div className={isMobile ? "min-h-[44px] flex items-center" : ""}>
+            <div className={isMobile ? "min-h-[32px] flex items-center" : ""}>
               <input
                 type="range"
                 min="8"
@@ -291,44 +237,32 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
               />
             </div>
             {isMobile && (
-              <div className="grid grid-cols-4 gap-2 select-none">
-                {[12, 16, 24, 32].map((preset) => {
-                  const isPresetActive = options.length === preset;
-                  return (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setOptions({ ...options, length: preset })}
-                      className={`min-h-[44px] rounded-xl text-xs font-mono font-semibold border transition-colors cursor-pointer ${
-                        isPresetActive
-                          ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white"
-                          : "bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800"
-                      }`}
-                    >
-                      {preset}
-                    </button>
-                  );
-                })}
-              </div>
+              <SegmentedControl
+                ariaLabel={t("gen.lengthMobile")}
+                value={options.length}
+                onChange={(preset) => setOptions({ ...options, length: preset })}
+                mono
+                options={[12, 16, 24, 32].map((preset) => ({ value: preset, label: preset }))}
+              />
             )}
           </div>
 
           {/* Character Set Checkboxes */}
-          <div className={`grid ${isMobile ? "grid-cols-1" : "grid-cols-2"} gap-2.5 select-none`}>
+          <div className={`grid ${isMobile ? "grid-cols-1 gap-2" : "grid-cols-2 gap-2.5"} select-none`}>
             {CHAR_SET_FIELDS.map(({ key, modalKey, mobileKey }) => {
               const checked = options[key];
               return (
                 <label
                   key={key}
-                  className={`spotlight-card relative flex items-center justify-between gap-2.5 ${isMobile ? "min-h-[44px] px-3.5 py-2.5" : "p-2.5"} rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors`}
+                  className="spotlight-card relative flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors"
                 >
-                  <SpotlightBorder radius={16} glowSize={140} />
+                  <SpotlightBorder radius={12} glowSize={140} />
                   <span className="font-medium">{t(isMobile ? mobileKey : modalKey)}</span>
                   <input
                     type="checkbox"
                     checked={checked}
                     onChange={(e) => setOptions({ ...options, [key]: e.target.checked })}
-                    className="w-5 h-5 sm:w-4 sm:h-4 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 cursor-pointer"
+                    className="w-4 h-4 shrink-0 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 cursor-pointer"
                   />
                 </label>
               );
@@ -336,7 +270,7 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
           </div>
         </div>
       ) : (
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3.5">
           <div className="flex flex-col gap-2">
             <div className="flex justify-between text-xs font-medium text-zinc-700 dark:text-zinc-300">
               <span>{t("gen.wordCount")}</span>
@@ -344,7 +278,7 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
                 {passphraseOptions.wordCount}
               </span>
             </div>
-            <div className={isMobile ? "min-h-[44px] flex items-center" : ""}>
+            <div className={isMobile ? "min-h-[32px] flex items-center" : ""}>
               <input
                 type="range"
                 min="4"
@@ -359,27 +293,15 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
               />
             </div>
             {isMobile && (
-              <div className="grid grid-cols-4 gap-2 select-none">
-                {[4, 5, 6, 8].map((preset) => {
-                  const isPresetActive = passphraseOptions.wordCount === preset;
-                  return (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() =>
-                        setPassphraseOptions({ ...passphraseOptions, wordCount: preset })
-                      }
-                      className={`min-h-[44px] rounded-xl text-xs font-mono font-semibold border transition-colors cursor-pointer ${
-                        isPresetActive
-                          ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white"
-                          : "bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800"
-                      }`}
-                    >
-                      {preset}
-                    </button>
-                  );
-                })}
-              </div>
+              <SegmentedControl
+                ariaLabel={t("gen.wordCount")}
+                value={passphraseOptions.wordCount}
+                onChange={(preset) =>
+                  setPassphraseOptions({ ...passphraseOptions, wordCount: preset })
+                }
+                mono
+                options={[4, 5, 6, 8].map((preset) => ({ value: preset, label: preset }))}
+              />
             )}
           </div>
 
@@ -388,7 +310,7 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
             <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
               {t("gen.separator")}
             </span>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 select-none">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 select-none">
               {SEPARATOR_CHOICES.map(({ value, labelKey }) => {
                 const activeSep = passphraseOptions.separator === value;
                 return (
@@ -396,10 +318,10 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
                     key={labelKey}
                     type="button"
                     onClick={() => setPassphraseOptions({ ...passphraseOptions, separator: value })}
-                    className={`spotlight-card relative px-2.5 ${isMobile ? "min-h-[44px]" : "py-2"} rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                    className={`spotlight-card touch-target-compact relative h-8 px-2 rounded-xl text-xs border transition-colors cursor-pointer whitespace-nowrap truncate ${
                       activeSep
-                        ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white"
-                        : "bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700"
+                        ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 border-zinc-900 dark:border-white font-semibold"
+                        : "bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 font-medium"
                     }`}
                   >
                     <SpotlightBorder radius={12} glowSize={110} />
@@ -411,9 +333,9 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
           </div>
 
           {/* Passphrase Toggles */}
-          <div className={`grid ${isMobile ? "grid-cols-1" : "grid-cols-2"} gap-2.5 select-none`}>
-            <label className={`spotlight-card relative flex items-center justify-between gap-2.5 ${isMobile ? "min-h-[44px] px-3.5 py-2.5" : "p-2.5"} rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors`}>
-              <SpotlightBorder radius={16} glowSize={140} />
+          <div className={`grid ${isMobile ? "grid-cols-1 gap-2" : "grid-cols-2 gap-2.5"} select-none`}>
+            <label className="spotlight-card relative flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors">
+              <SpotlightBorder radius={12} glowSize={140} />
               <span className="font-medium">{t("gen.capitalize")}</span>
               <input
                 type="checkbox"
@@ -421,11 +343,11 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
                 onChange={(e) =>
                   setPassphraseOptions({ ...passphraseOptions, capitalize: e.target.checked })
                 }
-                className="w-5 h-5 sm:w-4 sm:h-4 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 cursor-pointer"
+                className="w-4 h-4 shrink-0 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 cursor-pointer"
               />
             </label>
-            <label className={`spotlight-card relative flex items-center justify-between gap-2.5 ${isMobile ? "min-h-[44px] px-3.5 py-2.5" : "p-2.5"} rounded-2xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors`}>
-              <SpotlightBorder radius={16} glowSize={140} />
+            <label className="spotlight-card relative flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer transition-colors">
+              <SpotlightBorder radius={12} glowSize={140} />
               <span className="font-medium">{t("gen.includeNumber")}</span>
               <input
                 type="checkbox"
@@ -433,7 +355,7 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
                 onChange={(e) =>
                   setPassphraseOptions({ ...passphraseOptions, includeNumber: e.target.checked })
                 }
-                className="w-5 h-5 sm:w-4 sm:h-4 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 cursor-pointer"
+                className="w-4 h-4 shrink-0 rounded text-zinc-900 bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-700 cursor-pointer"
               />
             </label>
           </div>

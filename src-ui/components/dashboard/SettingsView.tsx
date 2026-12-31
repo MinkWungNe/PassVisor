@@ -1902,7 +1902,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               size="sm"
               icon={hasCopiedRecovery ? <Check size={14} className="text-emerald-600 dark:text-emerald-400" /> : <Copy size={14} />}
               onClick={() => void handleCopyRecoveryKey()}
-              className="flex-1 min-h-[44px] sm:min-h-0"
+              className="flex-1 h-10 sm:h-auto"
             >
               {hasCopiedRecovery ? t("recovery.copiedBtn") : t("recovery.copyBtn")}
             </Button>
@@ -1912,12 +1912,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               size="sm"
               icon={hasDownloadedRecovery ? <Check size={14} className="text-emerald-600 dark:text-emerald-400" /> : <Download size={14} />}
               onClick={() => void handleDownloadRecoveryKey()}
-              className="flex-1 min-h-[44px] sm:min-h-0"
+              className="flex-1 h-10 sm:h-auto"
             >
               {hasDownloadedRecovery ? t("recovery.downloadedBtn") : t("recovery.downloadBtn")}
             </Button>
           </div>
-          <label className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer pt-1">
+          <label className="touch-target flex items-center gap-2.5 py-1.5 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer">
             <input
               type="checkbox"
               checked={recoveryAckChecked}

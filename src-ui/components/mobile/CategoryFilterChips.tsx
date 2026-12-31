@@ -136,7 +136,7 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
             type="button"
             aria-pressed={isActive}
             onClick={() => onSelectCategory(cat.id)}
-            className={`min-h-[44px] flex items-center gap-1.5 px-3.5 rounded-full text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer active:scale-95 border ${
+            className={`touch-target h-8 flex items-center gap-1.5 px-3 rounded-full text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer active:scale-95 border ${
               isActive
                 ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-300 dark:border-zinc-700 shadow-xs"
                 : "bg-zinc-200 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-300 dark:border-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-200"
@@ -186,7 +186,7 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
               }
               onSelectCategory(cat.name);
             }}
-            className={`min-h-[44px] flex items-center gap-1.5 px-3.5 rounded-full text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer active:scale-95 border ${
+            className={`touch-target h-8 flex items-center gap-1.5 px-3 rounded-full text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer active:scale-95 border ${
               isActive
                 ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-300 dark:border-zinc-700 shadow-xs"
                 : "bg-zinc-200 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-300 dark:border-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-200"
@@ -211,7 +211,7 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
         type="button"
         onClick={onOpenCreateCategory}
         aria-label={t("cat.newButton")}
-        className="min-h-[44px] flex items-center gap-1 px-3.5 rounded-full text-xs font-medium whitespace-nowrap border border-dashed border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+        className="touch-target h-8 flex items-center gap-1 px-3 rounded-full text-xs font-medium whitespace-nowrap border border-dashed border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
       >
         <Plus size={13} />
         <span>{t("cat.newButton")}</span>

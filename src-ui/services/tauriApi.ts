@@ -358,7 +358,9 @@ export async function linkTotpToEntry(
 
 export async function scanAndroidQrCode(
   title?: string,
-  hint?: string
+  hint?: string,
+  successText?: string,
+  invalidText?: string
 ): Promise<QrScanResponse> {
   if (!isTauri()) {
     return await (await getMockVaultService()).scanAndroidQrCode();
@@ -366,6 +368,8 @@ export async function scanAndroidQrCode(
   return await invoke<QrScanResponse>("scan_android_qr_code", {
     title: title ?? null,
     hint: hint ?? null,
+    successText: successText ?? null,
+    invalidText: invalidText ?? null,
   });
 }
 
@@ -601,6 +605,13 @@ export async function replaceLocalVaultWithPendingSync(
   return await invoke<JoinSyncResult>("replace_local_vault_with_pending_sync", {
     masterPassword,
   });
+}
+
+export async function overwriteRemoteVaultWithPendingSync(): Promise<SyncStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).overwriteRemoteVaultWithPendingSync();
+  }
+  return await invoke<SyncStatus>("overwrite_remote_vault_with_pending_sync");
 }
 
 export async function cancelPendingReplaceSync(): Promise<void> {

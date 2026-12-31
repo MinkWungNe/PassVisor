@@ -170,7 +170,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                 size="md"
                 onClick={this.handleReset}
                 icon={<RotateCcw size={14} />}
-                className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
+                className="w-full sm:w-auto h-10 sm:h-auto"
               >
                 <span>{retryLabel}</span>
               </Button>
@@ -183,7 +183,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                     size="sm"
                     onClick={this.props.onLock}
                     icon={<Lock size={13} />}
-                    className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
+                    className="w-full sm:w-auto h-10 sm:h-auto"
                   >
                     <span>{lockLabel}</span>
                   </Button>
@@ -194,7 +194,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                   size="sm"
                   onClick={this.handleReset}
                   icon={<RotateCcw size={13} />}
-                  className="w-full sm:w-auto min-h-[44px] sm:min-h-0"
+                  className="w-full sm:w-auto h-10 sm:h-auto"
                 >
                   <span>{retryLabel}</span>
                 </Button>

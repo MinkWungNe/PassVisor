@@ -76,6 +76,18 @@ export interface EntryDetailProps {
   onToast?: (msg: string, variant?: "success" | "error") => void;
 }
 
+const NON_PASSWORD_CONCEALED_ID_RE =
+  /^(cvv|cvc|cvn|cid|csc|pin|atm_?pin|puk|otp|passcode|card_number|account_number|id_number)$/i;
+const NON_PASSWORD_CONCEALED_LABEL_RE =
+  /(?:^|[\s_\-/])(cvv|cvc|cvn|cid|csc|pin|puk|otp|passcode)(?:$|[\s_\-/])|security\s*code|card\s*code|mã\s*bảo\s*mật|mã\s*pin|mã\s*cvv|mã\s*thẻ|số\s*pin/i;
+
+export function shouldEvaluatePasswordStrength(field: CustomField): boolean {
+  if (field.field_type !== "concealed") return false;
+  if (NON_PASSWORD_CONCEALED_ID_RE.test((field.id ?? "").trim())) return false;
+  if (NON_PASSWORD_CONCEALED_LABEL_RE.test((field.label ?? "").trim())) return false;
+  return true;
+}
+
 export function parseSafeHttpUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
@@ -104,6 +116,9 @@ function getFieldIcon(field: CustomField, size = 14) {
 
     case "concealed":
       return <Lock size={size} />;
+
+    case "pin":
+      return <KeyRound size={size} />;
 
     case "totp":
       return <ShieldCheck size={size} />;
@@ -337,6 +352,22 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
     }
   };
 
+  const strengthTextClass = (label: string) => {
+    switch (label) {
+      case "Very Weak":
+        return "text-rose-600/90 dark:text-rose-400";
+      case "Weak":
+        return "text-orange-600/90 dark:text-orange-400";
+      case "Fair":
+        return "text-amber-600/90 dark:text-amber-400";
+      case "Strong":
+      case "Very Strong":
+        return "text-emerald-600 dark:text-emerald-400";
+      default:
+        return "text-zinc-500 dark:text-zinc-400";
+    }
+  };
+
   // --------------------------------------------------------------------------
   // Empty State: No Entry Selected
   // --------------------------------------------------------------------------
@@ -564,50 +595,37 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
             <div className="flex flex-col gap-2">
               {entry.fields.map((field) => {
                 const isTotp = field.field_type === "totp";
-                const isConcealed = field.field_type === "concealed";
+                const isConcealed =
+                  field.field_type === "concealed" || field.field_type === "pin";
                 const isRevealed = Boolean(revealedFields[field.id]);
                 const isCopied = copiedFieldId === field.id;
                 const isUrl = field.field_type === "url";
                 const safeUrl = isUrl ? parseSafeHttpUrl(field.value) : null;
-                const strength = isConcealed && field.value ? calculatePasswordStrength(field.value) : null;
+                const strength =
+                  shouldEvaluatePasswordStrength(field) && field.value
+                    ? calculatePasswordStrength(field.value)
+                    : null;
 
                 return (
                   <div
                     key={field.id}
                     className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800/90 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] flex flex-col gap-2 transition-colors"
                   >
-                    {/* Top Row: Label & Actions */}
-                    <div className="flex items-start sm:items-center justify-between gap-2">
-                      <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0 flex-1">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-zinc-400 dark:text-zinc-500 shrink-0">
-                            {getFieldIcon(field, 13)}
-                          </span>
-                          <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 truncate">
-                            {field.label}
-                          </span>
-                        </div>
-                        {/* Password strength & length indicator */}
-                        {isConcealed && field.value && (
-                          <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-                            <span className="text-[10px] tabular-nums font-mono text-zinc-400 dark:text-zinc-500 whitespace-nowrap">
-                              {t("detail.charsCount", { count: field.value.length })}
-                            </span>
-                            {strength && (
-                              <span
-                                className={`text-[10px] font-semibold px-1.5 py-0.2 rounded-md border whitespace-nowrap ${strength.badgeClass}`}
-                              >
-                                {strengthLabelKey(strength.label)}
-                              </span>
-                            )}
-                          </div>
-                        )}
+                    {/* Field label row with restrained right-aligned strength micro-meter */}
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <span className="text-zinc-400 dark:text-zinc-500 shrink-0">
+                          {getFieldIcon(field, 13)}
+                        </span>
+                        <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 truncate">
+                          {field.label}
+                        </span>
                         {field.field_type === "date" && field.value && (() => {
                           const status = getDateExpiryStatus(field.value);
                           if (!status) return null;
                           return (
                             <span
-                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md border whitespace-nowrap ${
+                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md border whitespace-nowrap shrink-0 ${
                                 status === "expired"
                                   ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30"
                                   : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30"
@@ -619,81 +637,104 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                         })()}
                       </div>
 
-                      {/* Action Suite: Reveal / Open Link / Copy */}
-                      {!isTotp && (
-                        <div className="flex items-center gap-1 select-none shrink-0">
-                        {isConcealed && (
-                          <Tooltip content={isRevealed ? t("detail.conceal") : t("detail.reveal")} placement="top">
-                            <button
-                              type="button"
-                              onClick={() => toggleReveal(field.id)}
-                              aria-label={isRevealed ? t("detail.conceal") : t("detail.reveal")}
-                              className="p-2 sm:p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-                            >
-                              {isRevealed ? <EyeOff size={14} /> : <Eye size={14} />}
-                            </button>
-                          </Tooltip>
-                        )}
-
-                        {safeUrl && (
-                          <Tooltip content={t("detail.openLinkAria")} placement="top">
-                            <button
-                              type="button"
-                              onClick={() => void handleOpenExternalUrl(safeUrl)}
-                              aria-label={t("detail.openLinkAria")}
-                              className="flex items-center gap-1 py-2 px-2.5 sm:py-1 sm:px-2 rounded-lg text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-                            >
-                              <ExternalLink size={12} />
-                              <span className="hidden sm:inline">{t("detail.openLink")}</span>
-                            </button>
-                          </Tooltip>
-                        )}
-
-                        {field.value && (
-                          <button
-                            type="button"
-                            onClick={() => onCopy(field.value, field.id, isConcealed)}
-                            aria-label={`${t("detail.copy")} ${field.label}`}
-                            className={`flex items-center gap-1.5 px-2.5 py-2 sm:py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
-                              isCopied
-                                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
-                                : "bg-zinc-100 dark:bg-zinc-800/80 border-zinc-200/80 dark:border-zinc-700/60 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200/80 dark:hover:bg-zinc-700/80"
-                            }`}
+                      {strength && (
+                        <div
+                          data-testid={`strength-meter-${field.id}`}
+                          className="flex items-center gap-1.5 shrink-0 whitespace-nowrap select-none"
+                        >
+                          <span className="text-[11px] tabular-nums font-mono text-zinc-400 dark:text-zinc-500">
+                            {t("detail.charsCount", { count: field.value.length })}
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="inline-flex items-center gap-0.5"
                           >
-                            {isCopied ? (
-                              <>
-                                <Check size={12} className="text-emerald-600 dark:text-emerald-400" />
-                                <span className="text-[11px]">{t("detail.copied")}</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy size={12} />
-                                <span className="text-[11px]">{t("detail.copy")}</span>
-                              </>
-                            )}
-                          </button>
-                        )}
+                            {[1, 2, 3, 4].map((tier) => (
+                              <span
+                                key={tier}
+                                className={`w-2 h-[3px] rounded-full transition-colors ${
+                                  tier <= strength.score
+                                    ? strength.colorClass
+                                    : "bg-zinc-200 dark:bg-zinc-800"
+                                }`}
+                              />
+                            ))}
+                          </span>
+                          <span
+                            className={`text-[11px] font-medium ${strengthTextClass(strength.label)}`}
+                          >
+                            {strengthLabelKey(strength.label)}
+                          </span>
                         </div>
                       )}
                     </div>
 
-                    {/* Bottom Row: Live TOTP Authenticator OR Field Value Inset Box */}
+                    {/* Bottom Row: Live TOTP Authenticator OR Field Value Inset Box with inline icon actions */}
                     {isTotp ? (
                       <TotpFieldView field={field} isCopied={isCopied} onCopy={onCopy} />
                     ) : (
-                      <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950/80 border border-zinc-200/60 dark:border-zinc-800/60 font-mono text-xs sm:text-sm text-zinc-900 dark:text-zinc-100 break-all select-text shadow-2xs">
-                        {isConcealed && !isRevealed ? (
-                          <span className="tracking-widest text-zinc-400 dark:text-zinc-500 font-sans">
-                            ••••••••••••••••
-                          </span>
-                        ) : (
-                          <span>
-                            {field.value || (
-                              <em className="text-zinc-400 dark:text-zinc-500 font-sans text-xs">
-                                {t("detail.none")}
-                              </em>
+                      <div className="flex items-center justify-between gap-2 pl-3 pr-1.5 py-1.5 min-h-[40px] rounded-xl bg-zinc-50 dark:bg-zinc-950/80 border border-zinc-200/60 dark:border-zinc-800/60 shadow-2xs">
+                        <div className="min-w-0 flex-1 font-mono text-xs sm:text-sm text-zinc-900 dark:text-zinc-100 break-all select-text">
+                          {isConcealed && !isRevealed ? (
+                            <span className="tracking-widest text-zinc-400 dark:text-zinc-500 font-sans">
+                              ••••••••••••••••
+                            </span>
+                          ) : (
+                            <span>
+                              {field.value || (
+                                <em className="text-zinc-400 dark:text-zinc-500 font-sans text-xs">
+                                  {t("detail.none")}
+                                </em>
+                              )}
+                            </span>
+                          )}
+                        </div>
+
+                        {(isConcealed || safeUrl || field.value) && (
+                          <div className="flex items-center gap-0.5 shrink-0 select-none">
+                            {isConcealed && (
+                              <Tooltip content={isRevealed ? t("detail.conceal") : t("detail.reveal")} placement="top">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleReveal(field.id)}
+                                  aria-label={isRevealed ? t("detail.conceal") : t("detail.reveal")}
+                                  className="touch-target-compact w-7 h-7 flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                                >
+                                  {isRevealed ? <EyeOff size={14} /> : <Eye size={14} />}
+                                </button>
+                              </Tooltip>
                             )}
-                          </span>
+
+                            {safeUrl && (
+                              <Tooltip content={t("detail.openLinkAria")} placement="top">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleOpenExternalUrl(safeUrl)}
+                                  aria-label={t("detail.openLinkAria")}
+                                  className="touch-target-compact w-7 h-7 flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-200/70 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                                >
+                                  <ExternalLink size={14} />
+                                </button>
+                              </Tooltip>
+                            )}
+
+                            {field.value && (
+                              <Tooltip content={isCopied ? t("detail.copied") : t("detail.copy")} placement="top">
+                                <button
+                                  type="button"
+                                  onClick={() => onCopy(field.value, field.id, isConcealed)}
+                                  aria-label={`${isCopied ? t("detail.copied") : t("detail.copy")} ${field.label}`}
+                                  className={`touch-target-compact w-7 h-7 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                                    isCopied
+                                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                      : "text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-200/70 dark:hover:bg-zinc-800"
+                                  }`}
+                                >
+                                  {isCopied ? <Check size={14} /> : <Copy size={14} />}
+                                </button>
+                              </Tooltip>
+                            )}
+                          </div>
                         )}
                       </div>
                     )}
@@ -706,33 +747,25 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
 
         {/* 3. Secure Notes Scratchpad */}
         {entry.notes && (
-          <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800/90 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] flex flex-col gap-2.5">
-            <div className="flex items-center justify-between">
+          <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800/90 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
                 {t("detail.notesHeading")}
               </span>
-              <button
-                type="button"
-                onClick={() => onCopy(entry.notes!, "entry_notes", true)}
-                aria-label={t("detail.copy")}
-                className={`flex items-center gap-1.5 px-2.5 py-2 sm:py-1 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
-                  copiedNotes
-                    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
-                    : "bg-zinc-100 dark:bg-zinc-800/80 border-zinc-200/80 dark:border-zinc-700/60 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white"
-                }`}
-              >
-                {copiedNotes ? (
-                  <>
-                    <Check size={12} className="text-emerald-600 dark:text-emerald-400" />
-                    <span className="text-[11px]">{t("detail.copied")}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy size={12} />
-                    <span className="text-[11px]">{t("detail.copy")}</span>
-                  </>
-                )}
-              </button>
+              <Tooltip content={copiedNotes ? t("detail.copied") : t("detail.copy")} placement="top">
+                <button
+                  type="button"
+                  onClick={() => onCopy(entry.notes!, "entry_notes", true)}
+                  aria-label={copiedNotes ? t("detail.copied") : t("detail.copy")}
+                  className={`touch-target w-7 h-7 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                    copiedNotes
+                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                      : "text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-200/70 dark:hover:bg-zinc-800"
+                  }`}
+                >
+                  {copiedNotes ? <Check size={14} /> : <Copy size={14} />}
+                </button>
+              </Tooltip>
             </div>
             <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/80 border border-zinc-200/60 dark:border-zinc-800/60 text-xs sm:text-sm text-zinc-800 dark:text-zinc-200 whitespace-pre-wrap font-sans leading-relaxed select-text shadow-2xs">
               {entry.notes}
@@ -821,7 +854,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                         setIsPasskeyBusy(false);
                       }
                     }}
-                    className="min-h-[44px] sm:min-h-0 px-2.5 sm:px-2 py-1 rounded-lg text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                    className="touch-target h-8 sm:h-auto px-2.5 sm:px-2 py-1 rounded-lg text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
                   >
                     {t("passkey.deleteBtn")}
                   </button>
@@ -834,36 +867,43 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
         {/* 3c. Encrypted Attachments (collapsed hairline row when empty; Rule 8 flat rows when populated) */}
         {!isTrashed && (
           attachments.length === 0 ? (
-            <div className="py-2.5 px-1 border-t border-zinc-200/80 dark:border-zinc-800/80 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                <Paperclip size={13} className="shrink-0" />
-                <span>{t("att.empty")}</span>
+            <div className="py-2.5 px-1 border-t border-zinc-200/80 dark:border-zinc-800/80 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <Paperclip size={14} className="shrink-0 text-zinc-400 dark:text-zinc-500" />
+                <div className="flex flex-col min-w-0">
+                  <span className="text-xs font-medium text-zinc-600 dark:text-zinc-300 truncate">
+                    {t("att.empty")}
+                  </span>
+                  <span className="text-[10px] text-zinc-400 dark:text-zinc-500 truncate">
+                    {t("att.maxSizeHint")}
+                  </span>
+                </div>
               </div>
               <button
                 type="button"
                 disabled={isAttBusy}
                 onClick={handleAddAttachment}
-                className="flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer disabled:opacity-50"
+                className="touch-target h-8 shrink-0 whitespace-nowrap flex items-center gap-1 px-2.5 rounded-lg text-[11px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer disabled:opacity-50"
               >
-                <Plus size={12} />
+                <Plus size={12} className="shrink-0" />
                 <span>{t("att.add")}</span>
               </button>
             </div>
           ) : (
             <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800/90 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
-                  <Paperclip size={12} />
-                  <span>{t("att.title")}</span>
-                  <span className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500">({attachments.length})</span>
+                <div className="flex items-center gap-2 min-w-0 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
+                  <Paperclip size={12} className="shrink-0" />
+                  <span className="truncate">{t("att.title")}</span>
+                  <span className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500 shrink-0">({attachments.length})</span>
                 </div>
                 <button
                   type="button"
                   disabled={isAttBusy}
                   onClick={handleAddAttachment}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer disabled:opacity-50"
+                  className="touch-target h-8 shrink-0 whitespace-nowrap flex items-center gap-1 px-2.5 rounded-lg text-[11px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  <Plus size={12} />
+                  <Plus size={12} className="shrink-0" />
                   <span>{t("att.add")}</span>
                 </button>
               </div>
@@ -888,7 +928,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                           disabled={isAttBusy}
                           onClick={() => handleDownloadAttachment(att)}
                           aria-label={`${t("att.download")} ${att.filename}`}
-                          className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-2 sm:p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                          className="touch-target-compact w-8 h-8 sm:w-auto sm:h-auto flex items-center justify-center sm:p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                         >
                           <Download size={13} />
                         </button>
@@ -899,7 +939,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                           disabled={isAttBusy}
                           onClick={() => handleDeleteAttachment(att.id)}
                           aria-label={`${t("att.delete")} ${att.filename}`}
-                          className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-2 sm:p-1.5 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-rose-500 dark:hover:text-rose-400 hover:bg-rose-500/10 dark:hover:bg-rose-500/15 transition-colors cursor-pointer"
+                          className="touch-target-compact w-8 h-8 sm:w-auto sm:h-auto flex items-center justify-center sm:p-1.5 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-rose-500 dark:hover:text-rose-400 hover:bg-rose-500/10 dark:hover:bg-rose-500/15 transition-colors cursor-pointer"
                         >
                           <Trash2 size={13} />
                         </button>
@@ -953,7 +993,7 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                             {t("detail.changedAt", { date: formatDate(item.changed_at) })}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center gap-0.5 shrink-0">
                           <Tooltip
                             content={isItemRevealed ? t("detail.conceal") : t("detail.reveal")}
                             placement="top"
@@ -962,33 +1002,28 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
                               type="button"
                               onClick={() => toggleRevealHistory(idx)}
                               aria-label={`${isItemRevealed ? t("detail.conceal") : t("detail.reveal")} ${item.field_label} #${idx + 1}`}
-                              className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                              className="touch-target-compact w-7 h-7 flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                             >
                               {isItemRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
                             </button>
                           </Tooltip>
-                          <button
-                            type="button"
-                            onClick={() => onCopy(item.value, historyFieldId, true)}
-                            aria-label={`${t("detail.copy")} ${item.field_label} #${idx + 1}`}
-                            className={`min-h-[44px] sm:min-h-0 flex items-center gap-1 px-2.5 sm:px-2 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer ${
-                              isItemCopied
-                                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
-                                : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white"
-                            }`}
+                          <Tooltip
+                            content={isItemCopied ? t("detail.copied") : t("detail.copy")}
+                            placement="top"
                           >
-                            {isItemCopied ? (
-                              <>
-                                <Check size={11} className="text-emerald-600 dark:text-emerald-400" />
-                                <span>{t("detail.copied")}</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy size={11} />
-                                <span>{t("detail.copy")}</span>
-                              </>
-                            )}
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => onCopy(item.value, historyFieldId, true)}
+                              aria-label={`${isItemCopied ? t("detail.copied") : t("detail.copy")} ${item.field_label} #${idx + 1}`}
+                              className={`touch-target-compact w-7 h-7 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                                isItemCopied
+                                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                  : "text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-200/70 dark:hover:bg-zinc-800"
+                              }`}
+                            >
+                              {isItemCopied ? <Check size={13} /> : <Copy size={13} />}
+                            </button>
+                          </Tooltip>
                         </div>
                       </div>
                       <div className="font-mono text-xs text-zinc-900 dark:text-zinc-100 break-all select-text">

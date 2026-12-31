@@ -1600,6 +1600,22 @@ class MockVaultService {
     };
   }
 
+  async overwriteRemoteVaultWithPendingSync(): Promise<SyncStatus> {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    const current = this.loadMockSync();
+    return this.saveMockSync({
+      configured: true,
+      provider_type: current.provider_type === "none" ? "g_drive" : current.provider_type,
+      provider_label: current.provider_label ?? "Google Drive",
+      last_synced_at: Math.floor(Date.now() / 1000),
+      last_error: null,
+      is_syncing: false,
+      pending_changes: 0,
+    });
+  }
+
   async cancelPendingReplaceSync(): Promise<void> {
     return;
   }

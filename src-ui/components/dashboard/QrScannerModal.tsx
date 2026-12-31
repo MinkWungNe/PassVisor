@@ -59,6 +59,13 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraSessionRef = useRef(0);
   const validatingRef = useRef(false);
+  const nativeScanInFlightRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  const onScannedRef = useRef(onScanned);
+  const tRef = useRef(t);
+  onCloseRef.current = onClose;
+  onScannedRef.current = onScanned;
+  tRef.current = t;
 
   const [status, setStatus] = useState<"loading" | "streaming" | "denied" | "native">("loading");
   const [error, setError] = useState<string | null>(null);
@@ -93,24 +100,31 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   // - Verifies a decoded string is a valid TOTP URI before notifying the caller.
   // --------------------------------------------------------------------------
   const validateAndAccept = useCallback(
-    async (rawText: string) => {
+    async (rawText: string, sessionId?: number) => {
       const trimmed = rawText.trim();
       if (!trimmed.toLowerCase().startsWith("otpauth://totp/")) {
-        setError(t("qr.invalidQr"));
+        if (sessionId === undefined || sessionId === cameraSessionRef.current) {
+          setError(tRef.current("qr.invalidQr"));
+        }
         return false;
       }
       try {
         await parseTotpUri(trimmed);
+        if (sessionId !== undefined && sessionId !== cameraSessionRef.current) {
+          return false;
+        }
         stopCamera();
-        onScanned(trimmed);
-        onClose();
+        onScannedRef.current(trimmed);
+        onCloseRef.current();
         return true;
       } catch {
-        setError(t("qr.invalidQr"));
+        if (sessionId === undefined || sessionId === cameraSessionRef.current) {
+          setError(tRef.current("qr.invalidQr"));
+        }
         return false;
       }
     },
-    [onClose, onScanned, stopCamera, t]
+    [stopCamera]
   );
 
   const startDesktopCamera = useCallback(async () => {
@@ -165,7 +179,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
         const decoded = jsQR(imgData.data, imgData.width, imgData.height);
         if (decoded?.data) {
           validatingRef.current = true;
-          void validateAndAccept(decoded.data).finally(() => {
+          void validateAndAccept(decoded.data, sessionId).finally(() => {
             validatingRef.current = false;
           });
         }
@@ -176,24 +190,39 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
   }, [stopCamera, validateAndAccept]);
 
   const startNativeMobileScan = useCallback(async () => {
+    if (nativeScanInFlightRef.current) return;
+    nativeScanInFlightRef.current = true;
+    const sessionId = ++cameraSessionRef.current;
     setError(null);
     setStatus("native");
     try {
-      const result = await scanAndroidQrCode(t("qr.modalTitle"), t("qr.hint"));
+      const result = await scanAndroidQrCode(
+        tRef.current("qr.modalTitle"),
+        tRef.current("qr.nativeHint"),
+        tRef.current("qr.scanSuccess"),
+        tRef.current("qr.invalidQr")
+      );
+      if (sessionId !== cameraSessionRef.current) {
+        return;
+      }
       if (result.status === "OK" && result.content) {
-        const ok = await validateAndAccept(result.content);
-        if (!ok) {
+        const ok = await validateAndAccept(result.content, sessionId);
+        if (!ok && sessionId === cameraSessionRef.current) {
           setStatus("denied");
         }
       } else if (result.status === "CANCELLED") {
-        onClose();
+        onCloseRef.current();
       } else {
         setStatus("denied");
       }
     } catch {
-      setStatus("denied");
+      if (sessionId === cameraSessionRef.current) {
+        setStatus("denied");
+      }
+    } finally {
+      nativeScanInFlightRef.current = false;
     }
-  }, [onClose, t, validateAndAccept]);
+  }, [validateAndAccept]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -348,7 +377,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
           {t("qr.hint")}
         </p>
 
-        {status === "denied" && (
+        {status === "denied" && !isNativeMobileTauri() && (
           <form onSubmit={handleManualUriSubmit} className="flex items-end gap-2 pt-1">
             <div className="flex-1 min-w-0">
               <Input

@@ -11,6 +11,7 @@ vi.mock("../../../services/tauriApi", () => ({
   startGDriveOAuth: vi.fn(),
   startOneDriveOAuth: vi.fn(),
   replaceLocalVaultWithPendingSync: vi.fn(),
+  overwriteRemoteVaultWithPendingSync: vi.fn(),
   cancelPendingReplaceSync: vi.fn(),
   confirmUseLocalVaultForPendingSync: vi.fn(),
   resetAndCreateVaultForPendingSync: vi.fn(),
@@ -56,6 +57,15 @@ describe("SyncSettingsModal", () => {
       imported_entries: 3,
       imported_categories: 1,
       synced_at: 1700000000,
+    });
+    vi.mocked(tauriApi.overwriteRemoteVaultWithPendingSync).mockResolvedValue({
+      configured: true,
+      provider_type: "g_drive",
+      provider_label: "user@example.com",
+      last_synced_at: null,
+      last_error: null,
+      is_syncing: false,
+      pending_changes: 1,
     });
     vi.mocked(tauriApi.cancelPendingReplaceSync).mockResolvedValue(undefined);
     vi.mocked(tauriApi.confirmUseLocalVaultForPendingSync).mockResolvedValue({
@@ -185,7 +195,7 @@ describe("SyncSettingsModal", () => {
       ).toContain("animate-shake");
     });
 
-    // Vault mismatch transitions into Replace Local Vault confirmation warning
+    // Vault mismatch shows 2 choices: use remote vault or keep local & overwrite remote
     vi.mocked(tauriApi.startGDriveOAuth).mockRejectedValueOnce({
       code: "SYNC_VAULT_MISMATCH",
       message: "Vault mismatch",
@@ -194,6 +204,13 @@ describe("SyncSettingsModal", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Existing Vault Found on Account")).toBeTruthy();
+      expect(screen.getByText("Keep This Device's Vault")).toBeTruthy();
+    });
+
+    // Choose "Use Account's Vault" -> enters Master Password confirmation step
+    fireEvent.click(screen.getByRole("button", { name: /Use Account's Vault/i }));
+
+    await waitFor(() => {
       expect(
         screen.getByText(/replace the passwords currently on this device/i)
       ).toBeTruthy();
@@ -229,6 +246,44 @@ describe("SyncSettingsModal", () => {
         "VaultBPass!99"
       );
       expect(onVaultReplaced).toHaveBeenCalledTimes(1);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("allows keeping local vault and overwriting remote vault on SYNC_VAULT_MISMATCH", async () => {
+    vi.mocked(tauriApi.startGDriveOAuth).mockRejectedValueOnce({
+      code: "SYNC_VAULT_MISMATCH",
+      message: "Vault mismatch",
+    });
+
+    const onConfigured = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <SyncSettingsModal
+        isOpen={true}
+        onClose={onClose}
+        onConfigured={onConfigured}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect Google Drive" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Keep This Device's Vault")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Keep This Device's Vault/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Overwrite Account's Vault?")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep Local & Overwrite Account" }));
+
+    await waitFor(() => {
+      expect(tauriApi.overwriteRemoteVaultWithPendingSync).toHaveBeenCalledTimes(1);
+      expect(onConfigured).toHaveBeenCalledTimes(1);
       expect(onClose).toHaveBeenCalledTimes(1);
     });
   });

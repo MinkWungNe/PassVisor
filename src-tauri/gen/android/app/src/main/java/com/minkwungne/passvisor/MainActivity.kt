@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
@@ -25,6 +26,8 @@ import kotlin.math.ceil
 class MainActivity : TauriActivity() {
   @Volatile
   private var lastTopInsetCssPx: Int = 0
+  @Volatile
+  private var lastIsLightBars: Boolean = false
   private var webViewRef: WebView? = null
 
   private val googleAuthLauncher = registerForActivityResult(
@@ -59,10 +62,7 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setLightSystemBars(isLight: Boolean) {
       runOnUiThread {
-        val controller = WindowInsetsControllerCompat(window, window.decorView)
-        controller.show(WindowInsetsCompat.Type.statusBars())
-        controller.isAppearanceLightStatusBars = isLight
-        controller.isAppearanceLightNavigationBars = isLight
+        applySystemBarTheme(isLight)
       }
     }
   }
@@ -154,6 +154,32 @@ class MainActivity : TauriActivity() {
     pushTopInsetToWebView(lastTopInsetCssPx)
   }
 
+  private fun applySystemBarTheme(isLight: Boolean) {
+    lastIsLightBars = isLight
+    val bgColor = if (isLight) Color.parseColor("#F4F4F5") else Color.parseColor("#09090B")
+    val dividerColor = if (isLight) Color.parseColor("#E4E4E7") else Color.parseColor("#27272A")
+
+    window.decorView.setBackgroundColor(bgColor)
+    findViewById<View>(android.R.id.content)?.setBackgroundColor(bgColor)
+
+    if (Build.VERSION.SDK_INT < 35) {
+      @Suppress("DEPRECATION")
+      window.navigationBarColor = bgColor
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        @Suppress("DEPRECATION")
+        window.navigationBarDividerColor = dividerColor
+      }
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      window.isNavigationBarContrastEnforced = false
+    }
+
+    val controller = WindowInsetsControllerCompat(window, window.decorView)
+    controller.show(WindowInsetsCompat.Type.statusBars())
+    controller.isAppearanceLightStatusBars = isLight
+    controller.isAppearanceLightNavigationBars = isLight
+  }
+
   private fun pushTopInsetToWebView(topCssPx: Int) {
     webViewRef?.post {
       webViewRef?.evaluateJavascript(
@@ -183,10 +209,7 @@ class MainActivity : TauriActivity() {
     val isNight =
       (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
         Configuration.UI_MODE_NIGHT_YES
-    val controller = WindowInsetsControllerCompat(window, window.decorView)
-    controller.show(WindowInsetsCompat.Type.statusBars())
-    controller.isAppearanceLightStatusBars = !isNight
-    controller.isAppearanceLightNavigationBars = !isNight
+    applySystemBarTheme(!isNight)
 
     val contentView = findViewById<View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(contentView) { view, insets ->
@@ -204,6 +227,7 @@ class MainActivity : TauriActivity() {
 
       // Leave top padding at 0 so WebView draws seamlessly behind status bar & notch
       view.setPadding(bottomBars.left, 0, bottomBars.right, bottomBars.bottom)
+      applySystemBarTheme(lastIsLightBars)
       pushTopInsetToWebView(topCssPx)
       insets
     }
@@ -233,6 +257,7 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
+    applySystemBarTheme(lastIsLightBars)
     BiometricVaultManager.attachActivity(this)
     GoogleDriveAuthManager.attachActivity(this, googleAuthLauncher, googleAccountPickerLauncher)
     QrScannerManager.attachActivity(this, qrScanLauncher)

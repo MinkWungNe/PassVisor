@@ -8,9 +8,11 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import {
   ChevronRight,
+  CloudDownload,
   HardDrive,
   KeyRound,
   Trash2,
+  UploadCloud,
 } from "lucide-react";
 import {
   cancelPendingReplaceSync,
@@ -18,6 +20,7 @@ import {
   configureSyncS3,
   configureSyncWebDav,
   confirmUseLocalVaultForPendingSync,
+  overwriteRemoteVaultWithPendingSync,
   replaceLocalVaultWithPendingSync,
   resetAndCreateVaultForPendingSync,
   startGDriveOAuth,
@@ -88,7 +91,9 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
   const [s3AccessKey, setS3AccessKey] = useState("");
   const [s3SecretKey, setS3SecretKey] = useState("");
   const [s3PathStyle, setS3PathStyle] = useState(true);
+  const [isMismatchChoice, setIsMismatchChoice] = useState(false);
   const [isReplaceConfirm, setIsReplaceConfirm] = useState(false);
+  const [isOverwriteRemoteConfirm, setIsOverwriteRemoteConfirm] = useState(false);
   const [replacePassword, setReplacePassword] = useState("");
   const [isRemoteEmptyChoice, setIsRemoteEmptyChoice] = useState(false);
   const [isCreateFreshVault, setIsCreateFreshVault] = useState(false);
@@ -110,7 +115,9 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
       clearError();
       busyRef.current = false;
       setIsBusy(false);
+      setIsMismatchChoice(false);
       setIsReplaceConfirm(initialView === "replace-confirm");
+      setIsOverwriteRemoteConfirm(false);
       setReplacePassword("");
       setIsRemoteEmptyChoice(initialView === "remote-empty");
       setIsCreateFreshVault(false);
@@ -137,7 +144,9 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
     } else if (!isOpen) {
       setWebdavPass("");
       setS3SecretKey("");
+      setIsMismatchChoice(false);
       setIsReplaceConfirm(false);
+      setIsOverwriteRemoteConfirm(false);
       setReplacePassword("");
       setIsRemoteEmptyChoice(false);
       setIsCreateFreshVault(false);
@@ -147,7 +156,13 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
   }, [isOpen, clearError]);
 
   const handleModalClose = () => {
-    if (isReplaceConfirm || isRemoteEmptyChoice || isCreateFreshVault) {
+    if (
+      isMismatchChoice ||
+      isReplaceConfirm ||
+      isOverwriteRemoteConfirm ||
+      isRemoteEmptyChoice ||
+      isCreateFreshVault
+    ) {
       cancelPendingReplaceSync().catch(() => {});
     }
     onClose();
@@ -155,7 +170,9 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
 
   const handleCancelReplace = () => {
     cancelPendingReplaceSync().catch(() => {});
+    setIsMismatchChoice(false);
     setIsReplaceConfirm(false);
+    setIsOverwriteRemoteConfirm(false);
     setReplacePassword("");
     setIsRemoteEmptyChoice(false);
     setIsCreateFreshVault(false);
@@ -225,7 +242,9 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
     } catch (err: unknown) {
       const code = getErrorCode(err);
       if (code === "SYNC_VAULT_MISMATCH") {
-        setIsReplaceConfirm(true);
+        setIsMismatchChoice(true);
+        setIsReplaceConfirm(false);
+        setIsOverwriteRemoteConfirm(false);
         setReplacePassword("");
         clearError();
       } else if (code === "SYNC_REMOTE_EMPTY") {
@@ -268,6 +287,32 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
       if (code === "INVALID_MASTER_PASSWORD") {
         triggerError(t("sync.errWrongPassword"));
       } else if (code === "SYNC_AUTH_EXPIRED" || code === "SYNC_AUTH_CANCELLED") {
+        triggerError(t("sync.errAuthExpired"));
+      } else {
+        triggerError(getErrorMessage(err, t("sync.errGeneric")));
+      }
+    } finally {
+      busyRef.current = false;
+      setIsBusy(false);
+    }
+  };
+
+  // --------------------------------------------------------------------------
+  // Handler: handleOverwriteRemoteWithLocal
+  // - Deletes the mismatched remote vault and binds the current local vault to overwrite it.
+  // --------------------------------------------------------------------------
+  const handleOverwriteRemoteWithLocal = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    clearError();
+    setIsBusy(true);
+    try {
+      await overwriteRemoteVaultWithPendingSync();
+      onClose();
+      void Promise.resolve(onConfigured()).catch(() => {});
+    } catch (err: unknown) {
+      const code = getErrorCode(err);
+      if (code === "SYNC_AUTH_EXPIRED" || code === "SYNC_AUTH_CANCELLED") {
         triggerError(t("sync.errAuthExpired"));
       } else {
         triggerError(getErrorMessage(err, t("sync.errGeneric")));
@@ -347,7 +392,9 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
         s3SecretKey.length > 0
       : true;
 
-  const modalTitle = isReplaceConfirm
+  const modalTitle = isOverwriteRemoteConfirm
+    ? t("sync.overwriteRemoteTitle")
+    : isReplaceConfirm || isMismatchChoice
     ? t("sync.replaceTitle")
     : isCreateFreshVault
     ? t("sync.remoteEmptyCreateTitle")
@@ -355,19 +402,56 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
     ? t("sync.remoteEmptyTitle")
     : t("sync.modalTitle");
 
-  const modalVariant = isCreateFreshVault
-    ? "danger"
-    : isReplaceConfirm || isRemoteEmptyChoice
-    ? "security"
-    : "default";
+  const modalVariant =
+    isCreateFreshVault || isOverwriteRemoteConfirm
+      ? "danger"
+      : isReplaceConfirm || isMismatchChoice || isRemoteEmptyChoice
+      ? "security"
+      : "default";
 
-  const modalFooter = isReplaceConfirm ? (
+  const modalFooter = isOverwriteRemoteConfirm ? (
     <div className="flex justify-between gap-2">
       <Button
         type="button"
         variant="secondary"
         size="sm"
-        onClick={handleCancelReplace}
+        onClick={() => {
+          setIsOverwriteRemoteConfirm(false);
+          setIsMismatchChoice(true);
+          clearError();
+        }}
+        disabled={isBusy}
+      >
+        {t("common.back")}
+      </Button>
+      <Button
+        type="button"
+        variant="danger"
+        size="sm"
+        isLoading={isBusy}
+        shake={isShaking}
+        icon={<UploadCloud size={13} />}
+        onClick={() => void handleOverwriteRemoteWithLocal()}
+      >
+        <span>{t("sync.overwriteRemoteSubmitBtn")}</span>
+      </Button>
+    </div>
+  ) : isReplaceConfirm ? (
+    <div className="flex justify-between gap-2">
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        onClick={() => {
+          if (initialView === "replace-confirm") {
+            handleCancelReplace();
+          } else {
+            setIsReplaceConfirm(false);
+            setIsMismatchChoice(true);
+            setReplacePassword("");
+            clearError();
+          }
+        }}
         disabled={isBusy}
       >
         {t("common.back")}
@@ -383,6 +467,18 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
         icon={<KeyRound size={13} />}
       >
         <span>{t("sync.replaceSubmitBtn")}</span>
+      </Button>
+    </div>
+  ) : isMismatchChoice ? (
+    <div className="flex justify-end">
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        onClick={handleCancelReplace}
+        disabled={isBusy}
+      >
+        {t("common.cancel")}
       </Button>
     </div>
   ) : isCreateFreshVault ? (
@@ -461,7 +557,86 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
       dismissible={!isBusy}
       footer={modalFooter}
     >
-      {isReplaceConfirm ? (
+      {isOverwriteRemoteConfirm ? (
+        <div className="flex flex-col gap-3.5 text-left">
+          <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
+            {t("sync.overwriteRemoteWarning")}
+          </p>
+          <FormErrorSlot error={error} />
+        </div>
+      ) : isMismatchChoice ? (
+        <div className="flex flex-col gap-3.5 text-left">
+          <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300 text-pretty">
+            {t("sync.replaceChoiceDesc")}
+          </p>
+
+          <div className="flex flex-col gap-2.5 p-0.5">
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => {
+                clearError();
+                setIsMismatchChoice(false);
+                setIsReplaceConfirm(true);
+                setReplacePassword("");
+              }}
+              className="group spotlight-card relative w-full p-3.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800/70 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors flex items-center gap-3.5 text-left cursor-pointer disabled:opacity-50 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
+            >
+              <SpotlightBorder radius={12} glowSize={160} />
+              <CloudDownload
+                size={18}
+                strokeWidth={1.75}
+                className="text-zinc-700 dark:text-zinc-200 shrink-0"
+              />
+              <div className="flex-1 flex flex-col gap-0.5 min-w-0">
+                <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                  {t("sync.replaceUseRemoteTitle")}
+                </span>
+                <span className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  {t("sync.replaceUseRemoteDesc")}
+                </span>
+              </div>
+              <ChevronRight
+                size={15}
+                className="text-zinc-400 dark:text-zinc-500 group-hover:text-zinc-700 dark:group-hover:text-zinc-300 transition-colors shrink-0"
+              />
+            </button>
+
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => {
+                clearError();
+                setIsMismatchChoice(false);
+                setIsOverwriteRemoteConfirm(true);
+              }}
+              className="group spotlight-card relative w-full p-3.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800/70 hover:border-rose-300/80 dark:hover:border-rose-500/35 transition-colors flex items-center gap-3.5 text-left cursor-pointer disabled:opacity-50 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
+              style={{ "--glow-color": "rgb(244 63 94)" } as React.CSSProperties}
+            >
+              <SpotlightBorder radius={12} glowSize={160} />
+              <UploadCloud
+                size={18}
+                strokeWidth={1.75}
+                className="text-rose-500 dark:text-rose-400 shrink-0"
+              />
+              <div className="flex-1 flex flex-col gap-0.5 min-w-0">
+                <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                  {t("sync.replaceOverwriteRemoteTitle")}
+                </span>
+                <span className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  {t("sync.replaceOverwriteRemoteDesc")}
+                </span>
+              </div>
+              <ChevronRight
+                size={15}
+                className="text-zinc-400 dark:text-zinc-500 group-hover:text-rose-500 dark:group-hover:text-rose-400 transition-colors shrink-0"
+              />
+            </button>
+          </div>
+
+          <FormErrorSlot error={error} />
+        </div>
+      ) : isReplaceConfirm ? (
         <form id={replaceFormId} onSubmit={handleConfirmReplace} className="flex flex-col gap-3.5 text-left">
           <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
             {t("sync.replaceWarning")}

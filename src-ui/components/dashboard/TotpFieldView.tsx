@@ -4,7 +4,7 @@
 //              grouped digits formatting, sleep/wake resync, and sensitive copy.
 // ============================================================================
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, Copy } from "lucide-react";
 import { CustomField, TotpCodeResult } from "../../types";
 import { generateTotpCode } from "../../services/tauriApi";
@@ -124,6 +124,8 @@ export const TotpFieldView: React.FC<TotpFieldViewProps> = ({
   const [totp, setTotp] = useState<TotpCodeResult | null>(null);
   const [remaining, setRemaining] = useState<number>(0);
   const [hasError, setHasError] = useState(false);
+  const remainingRef = useRef<number>(remaining);
+  remainingRef.current = remaining;
 
   const refreshCode = useCallback(async () => {
     const trimmed = field.value.trim();
@@ -165,13 +167,12 @@ export const TotpFieldView: React.FC<TotpFieldViewProps> = ({
   useEffect(() => {
     if (!totp || hasError) return;
     const timer = window.setInterval(() => {
-      setRemaining((prev) => {
-        if (prev <= 1) {
-          void refreshCode();
-          return totp.period;
-        }
-        return prev - 1;
-      });
+      if (remainingRef.current <= 1) {
+        setRemaining(totp.period);
+        void refreshCode();
+      } else {
+        setRemaining((prev) => (prev <= 1 ? totp.period : prev - 1));
+      }
     }, 1000);
     return () => window.clearInterval(timer);
   }, [totp, hasError, refreshCode]);
