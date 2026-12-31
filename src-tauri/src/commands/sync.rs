@@ -1667,11 +1667,20 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let manifest_path = dir.join("manifest.json");
-        std::fs::write(
-            &manifest_path,
-            r#"{"format_version":1,"vault_id":"other-remote-vault","key_version":1,"kdf_salt":"AAAAAAAAAAAAAAAAAAAAAA==","kdf_params":{"mem_cost_kib":65536,"time_cost":3,"parallelism":4},"latest_checkpoint":null,"latest_checkpoint_seq":0,"updated_at":1700000000}"#,
-        )
-        .unwrap();
+        let fake_manifest = crate::sync::wire::RemoteVaultManifest {
+            format_version: 1,
+            vault_id: "other-remote-vault".to_string(),
+            key_version: 1,
+            salt_b64: "AAAAAAAAAAAAAAAAAAAAAA==".to_string(),
+            kdf_memory: 65536,
+            kdf_iterations: 3,
+            kdf_parallelism: 4,
+            verifier_b64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_string(),
+            latest_checkpoint_id: None,
+            latest_checkpoint_seq: 0,
+            updated_at: 1700000000,
+        };
+        std::fs::write(&manifest_path, serde_json::to_vec(&fake_manifest).unwrap()).unwrap();
 
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::init_schema(&conn).unwrap();
