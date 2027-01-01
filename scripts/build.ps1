@@ -26,6 +26,7 @@ param(
   [string]$AndroidTarget = "aarch64",
   [switch]$Checksums,
   [string]$UpdaterKeyPath,
+  [string]$ReleaseNotesFile,
   [switch]$DryRun,
   [switch]$Help
 )
@@ -65,6 +66,7 @@ function Show-Usage {
   Write-Host "  -AndroidTarget    'aarch64' (default) or 'universal'"
   Write-Host "  -Checksums        Generate .builds\SHA256SUMS.txt after build"
   Write-Host "  -UpdaterKeyPath   Optional path to Tauri Ed25519 private key (or set PASSVISOR_UPDATER_KEY_PATH in .env)"
+  Write-Host "  -ReleaseNotesFile Optional path to plain-text bullet notes embedded in .builds\latest.json"
   Write-Host "  -DryRun           Validate environment and print build plan without compiling"
   Write-Host "  -Help             Show this help message"
   Write-Host ""
@@ -511,9 +513,16 @@ try {
       $nsisSigSrc = "$nsisSrc.sig"
       if (Test-Path $nsisSigSrc) {
         $sigContent = (Get-Content $nsisSigSrc -Raw).Trim()
+        $updaterNotes = "PassVisor v$Version release. See GitHub Release notes for full details."
+        if ($ReleaseNotesFile) {
+          if (-not (Test-Path $ReleaseNotesFile)) { throw "Release notes file not found: $ReleaseNotesFile" }
+          $updaterNotes = (Get-Content $ReleaseNotesFile -Raw -Encoding UTF8).Trim() -replace "`r`n", "`n"
+        } else {
+          Write-Warn "No -ReleaseNotesFile provided; .builds\latest.json uses placeholder notes. Replace 'notes' with concise plain-text bullets before publishing."
+        }
         $latestManifest = [ordered]@{
           version   = "v$Version"
-          notes     = "PassVisor v$Version release. See GitHub Release notes for full details."
+          notes     = $updaterNotes
           pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
           platforms = [ordered]@{
             "windows-x86_64" = [ordered]@{
