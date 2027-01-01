@@ -30,6 +30,7 @@ pub enum FieldType {
     Url,
     Totp,
     Date,
+    Divider,
 }
 
 /// An individual field within a vault item with custom label, order, and type.

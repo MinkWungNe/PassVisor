@@ -1069,11 +1069,11 @@ fn payload_matches_query(payload: &VaultItemPayload, query_lower: &str) -> bool 
         }
     }
 
-    // Never match concealed secrets, PIN/CVV codes, or TOTP seeds
+    // Never match concealed secrets, PIN/CVV codes, TOTP seeds, or visual dividers
     for field in &payload.fields {
         if matches!(
             field.field_type,
-            FieldType::Concealed | FieldType::Pin | FieldType::Totp
+            FieldType::Concealed | FieldType::Pin | FieldType::Totp | FieldType::Divider
         ) {
             continue;
         }
