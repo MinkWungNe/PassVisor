@@ -68,6 +68,48 @@ import {
   DevScreenTarget,
 } from "./components/dev/DevScreenSwitcher";
 
+const DEV_SAMPLE_EDIT_ENTRY: VaultEntry = {
+  id: "dev-edit-sample",
+  title: "GitHub Enterprise",
+  category: "login",
+  categories: ["login", "Work"],
+  template: "login",
+  icon: null,
+  is_favorite: true,
+  fields: [
+    { id: "u1", label: "Username / Email", field_type: "text", value: "dev@passvisor.app" },
+    { id: "p1", label: "Password", field_type: "concealed", value: "S3cur3-P@ss-2027!" },
+    { id: "w1", label: "Website URL", field_type: "url", value: "https://github.com" },
+    { id: "d1", label: "", field_type: "divider", value: "" },
+    { id: "k1", label: "SSH Recovery Hint", field_type: "text", value: "ed25519-workstation" },
+  ],
+  notes: "Preview card for testing Icon Picker, Sticky Footer +Add, and bottom quick-add controls.",
+  created_at: 1760000000,
+  updated_at: 1760000000,
+};
+
+const DEV_SAMPLE_UPDATE_NOTES = [
+  "### What's New",
+  "- **Dictionary Entry List:** Entries now group by `Favorites` and `A–Z` (or recent time buckets) for instant scanning.",
+  "- **Custom Card Icons:** Fetch a favicon directly from the website or drop a `64x64` image stored encrypted offline.",
+  "- **Tri-State Bulk Labels:** Add or remove custom labels across multiple cards without losing existing tags.",
+  "",
+  "### Improvements & Fixes",
+  "- **EntryForm Quick-Add:** Access `+ Add` from the sticky footer or right below the last field.",
+  "- **Zero-Shift Multi-Select:** Smooth slide-under bulk bar and icon-to-checkbox morph with zero layout jump.",
+].join("\n");
+
+const DEV_SAMPLE_UPDATE_INFO: AppUpdateInfo = {
+  available: true,
+  current_version: "0.9.2",
+  latest_version: "0.9.3",
+  notes: DEV_SAMPLE_UPDATE_NOTES,
+  published_at: "2027-01-01T12:00:00Z",
+  release_url: "https://github.com/PassVisor/PassVisor/releases/tag/v0.9.3",
+  can_auto_install: true,
+  is_portable: false,
+};
+
 function getInitialDevScreen(): DevScreenTarget | null {
   if (!import.meta.env.DEV || typeof window === "undefined") return null;
   const param = new URLSearchParams(window.location.search).get("screen");
@@ -164,7 +206,7 @@ export function App() {
     reloadHeaders,
     saveEntry,
     duplicateVaultEntry,
-    bulkMoveEntriesCategory,
+    bulkUpdateEntriesLabels,
     bulkRemoveEntries,
     bulkRestoreTrashedEntries,
     removeEntry,
@@ -788,13 +830,23 @@ export function App() {
     }
   };
 
-  const handleBulkMoveCategory = async (ids: string[], category: string) => {
-    const moved = await bulkMoveEntriesCategory(ids, category);
-    if (moved > 0) {
-      notify(t("bulk.movedToast", { count: moved }), "info");
+  const handleBulkUpdateLabels = async (
+    ids: string[],
+    addLabels: string[],
+    removeLabels: string[]
+  ) => {
+    const result = await bulkUpdateEntriesLabels(ids, addLabels, removeLabels);
+    if (result.skipped_limit > 0) {
+      notify(
+        t("bulk.labelsLimitToast", { count: result.updated, skipped: result.skipped_limit }),
+        "info"
+      );
+      if (result.updated > 0) scheduleSync();
+    } else if (result.updated > 0) {
+      notify(t("bulk.labelsUpdatedToast", { count: result.updated }), "info");
       scheduleSync();
     }
-    return moved;
+    return result;
   };
 
   const handleBulkSoftDelete = async (ids: string[]) => {
@@ -926,6 +978,18 @@ export function App() {
         case "new-item":
           setEditingEntry(null);
           setIsFormOpen(true);
+          setMobileTab("vault");
+          break;
+
+        case "edit-item":
+          setEditingEntry(DEV_SAMPLE_EDIT_ENTRY);
+          setIsFormOpen(true);
+          setMobileTab("vault");
+          break;
+
+        case "update-modal":
+        case "update-portable":
+          setSelectedCategory("all");
           setMobileTab("vault");
           break;
 
@@ -1677,7 +1741,7 @@ export function App() {
           sortBy={sortBy}
           onSortChange={setSortBy}
           onDuplicateEntry={(id) => void handleDuplicateEntry(id)}
-          onBulkMoveCategory={handleBulkMoveCategory}
+          onBulkUpdateLabels={handleBulkUpdateLabels}
           onBulkSoftDelete={handleBulkSoftDelete}
           onBulkRestore={handleBulkRestore}
           sharedOverlays={sharedOverlays}
@@ -1789,7 +1853,7 @@ export function App() {
           sortBy={sortBy}
           onSortChange={setSortBy}
           onDuplicateEntry={(id) => void handleDuplicateEntry(id)}
-          onBulkMoveCategory={handleBulkMoveCategory}
+          onBulkUpdateLabels={handleBulkUpdateLabels}
           onBulkSoftDelete={handleBulkSoftDelete}
           onBulkRestore={handleBulkRestore}
           sharedOverlays={sharedOverlays}
@@ -1801,10 +1865,41 @@ export function App() {
         type={copiedMessage ? "info" : appNotice?.type ?? "error"}
       />
       <UpdateAvailableModal
-        isOpen={Boolean(availableUpdate)}
-        updateInfo={availableUpdate}
-        onClose={() => setAvailableUpdate(null)}
-        onSkipVersion={(ver) => setIgnoredUpdateVersion(ver)}
+        isOpen={
+          Boolean(availableUpdate) ||
+          (import.meta.env.DEV &&
+            (devScreen === "update-modal" || devScreen === "update-portable"))
+        }
+        updateInfo={
+          import.meta.env.DEV &&
+          (devScreen === "update-modal" || devScreen === "update-portable")
+            ? {
+                ...DEV_SAMPLE_UPDATE_INFO,
+                can_auto_install: devScreen === "update-modal",
+                is_portable: devScreen === "update-portable",
+              }
+            : availableUpdate
+        }
+        onClose={() => {
+          if (
+            import.meta.env.DEV &&
+            (devScreen === "update-modal" || devScreen === "update-portable")
+          ) {
+            applyDevScreen(null);
+          } else {
+            setAvailableUpdate(null);
+          }
+        }}
+        onSkipVersion={(ver) => {
+          if (
+            import.meta.env.DEV &&
+            (devScreen === "update-modal" || devScreen === "update-portable")
+          ) {
+            applyDevScreen(null);
+          } else {
+            setIgnoredUpdateVersion(ver);
+          }
+        }}
         onNotify={notify}
       />
       <Modal

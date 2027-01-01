@@ -449,4 +449,35 @@ describe("SettingsView biometric settings", () => {
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
     expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
   });
+
+  it("filters settings safely by keyword, jumps to the target section, and resists XSS/Escape side effects", async () => {
+    const onClose = vi.fn();
+    const { container } = render(
+      <SettingsView
+        theme="dark"
+        onThemeChange={vi.fn()}
+        onClose={onClose}
+      />
+    );
+
+    const searchInput = screen.getByRole("combobox", { name: "Search settings" }) as HTMLInputElement;
+
+    // Hostile XSS / Regex query renders safe empty state with zero injected script elements
+    fireEvent.change(searchInput, { target: { value: "<script>alert(1)</script>.*[(" } });
+    expect(screen.getByTestId("settings-search-empty")).toBeTruthy();
+    expect(container.querySelector("script")).toBeNull();
+
+    // Pressing Escape clears search without closing Settings
+    fireEvent.keyDown(searchInput, { key: "Escape" });
+    expect(searchInput.value).toBe("");
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Bilingual keyword search ("yubikey") finds Physical Security Keys and jumps directly to Security tab
+    fireEvent.change(searchInput, { target: { value: "yubikey" } });
+    const matchOption = screen.getByRole("option", { name: /Security Keys/i });
+    fireEvent.click(matchOption);
+
+    expect(searchInput.value).toBe("");
+    expect(await screen.findByText(/Security Keys/i)).toBeTruthy();
+  });
 });

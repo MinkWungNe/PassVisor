@@ -54,6 +54,9 @@ describe("DevScreenSwitcher", () => {
     expect(DEV_SCREEN_IDS).toContain("backup-import");
     expect(DEV_SCREEN_IDS).toContain("change-password");
     expect(DEV_SCREEN_IDS).toContain("delete-vault");
+    expect(DEV_SCREEN_IDS).toContain("edit-item");
+    expect(DEV_SCREEN_IDS).toContain("update-modal");
+    expect(DEV_SCREEN_IDS).toContain("update-portable");
     expect(DEV_SCREEN_IDS).toContain("error-pane");
     expect(DEV_SCREEN_IDS).toContain("error-root");
   });

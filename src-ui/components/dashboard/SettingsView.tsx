@@ -4,7 +4,7 @@
 //              and a clean 2-level Master->Detail navigation menu on Mobile.
 // ============================================================================
 
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Moon,
   Sun,
@@ -28,6 +28,8 @@ import {
   Shield,
   Trash2,
   ExternalLink,
+  Search,
+  X,
 } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -67,6 +69,7 @@ import {
   SyncStatus,
 } from "../../types";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
+import { SpotlightBorder } from "../common/SpotlightBorder";
 import { Button } from "../common/Button";
 import { Input } from "../common/Input";
 import { Modal } from "../common/Modal";
@@ -83,6 +86,12 @@ import {
 } from "../../services/updater";
 import { getErrorMessage } from "../../utils/error";
 import { isAndroidPlatform } from "../../utils/platform";
+import {
+  filterSettingsSearchItems,
+  MAX_SETTINGS_SEARCH_CHARS,
+  normalizeSettingsSearchText,
+  SettingsSearchItem,
+} from "../../utils/settingsSearch";
 import { saveTextFile } from "../../services/fileTransfer";
 import { ChangePasswordModal } from "./ChangePasswordModal";
 import { BackupImportModal } from "./BackupImportModal";
@@ -174,6 +183,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const { lang, setLang, t } = useI18n();
   const [activeDesktopSection, setActiveDesktopSection] =
     useState<DesktopSettingsSection>("appearance");
+  const [settingsSearchQuery, setSettingsSearchQuery] = useState("");
+  const [activeSearchResultIdx, setActiveSearchResultIdx] = useState(0);
+  const [highlightedSettingId, setHighlightedSettingId] = useState<string | null>(null);
+  const pendingJumpSettingIdRef = useRef<string | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settingsSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const desktopSearchBoxRef = useRef<HTMLDivElement | null>(null);
   const [timeoutSecs, setTimeoutSecs] = useState<number>(300);
   const [biometricStatus, setBiometricStatus] = useState<BiometricStatus | null>(null);
   const [isBioBusy, setIsBioBusy] = useState(false);
@@ -584,10 +600,411 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const timeoutPreset = AUTO_LOCK_PRESETS.find((p) => p.secs === timeoutSecs);
   const timeoutSummary = timeoutPreset ? t(timeoutPreset.labelKey) : `${Math.round(timeoutSecs / 60)}m`;
 
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const searchIndex = useMemo<SettingsSearchItem[]>(() => {
+    const items: SettingsSearchItem[] = [
+      {
+        id: "theme",
+        section: "appearance",
+        sectionLabel: t("settings.menuAppearance"),
+        title: t("settings.themeHeading"),
+        description: t("settings.themeHintSystem"),
+        keywords: ["theme", "dark", "light", "system", "mode", "giao dien", "chu de", "sang", "toi"],
+      },
+      {
+        id: "language",
+        section: "appearance",
+        sectionLabel: t("settings.menuAppearance"),
+        title: t("settings.langHeading"),
+        description: t("settings.langHint"),
+        keywords: ["language", "english", "vietnamese", "ngon ngu", "tieng viet", "tieng anh"],
+      },
+      {
+        id: "timeout",
+        section: "security",
+        sectionLabel: t("settings.menuSecurity"),
+        title: t("settings.timeoutTitle"),
+        description: t("settings.timeoutDesc"),
+        keywords: ["auto lock", "timeout", "idle", "lock", "khoa tu dong", "thoi gian cho", "bao mat"],
+      },
+      {
+        id: "change-password",
+        section: "security",
+        sectionLabel: t("settings.menuSecurity"),
+        title: t("settings.changePwdTitle"),
+        description: t("settings.changePwdDesc"),
+        keywords: ["master password", "change password", "password", "doi mat khau", "mat khau chinh"],
+      },
+      {
+        id: "biometric",
+        section: "security",
+        sectionLabel: t("settings.menuSecurity"),
+        title: t("settings.bioTitle"),
+        description: isMobile ? t("settings.bioDescMobile") : t("settings.bioDesc"),
+        keywords: ["biometric", "windows hello", "fingerprint", "face id", "van tay", "sinh trac hoc", "mo khoa nhanh"],
+      },
+      {
+        id: "recovery",
+        section: "security",
+        sectionLabel: t("settings.menuSecurity"),
+        title: t("recovery.cardTitle"),
+        description: t("recovery.cardDesc"),
+        keywords: ["recovery key", "emergency", "backup key", "khoa khoi phuc", "khan cap"],
+      },
+    ];
+
+    if (!isMobile || hwKeyStatus?.available) {
+      items.push({
+        id: "hardware-key",
+        section: "security",
+        sectionLabel: t("settings.menuSecurity"),
+        title: t("hwkey.title"),
+        description: t("hwkey.desc"),
+        keywords: ["hardware key", "yubikey", "fido2", "usb", "security key", "khoa phan cung", "khoa cung"],
+      });
+    }
+
+    if (!isMobile) {
+      items.push({
+        id: "tray",
+        section: "desktop",
+        sectionLabel: t("settings.menuDesktop"),
+        title: t("tray.toggleLabel"),
+        description: t("tray.cardDesc"),
+        keywords: ["tray", "minimize", "system tray", "khay he thong", "thu nho", "desktop"],
+      });
+      if (extStatus?.supported) {
+        items.push({
+          id: "browser-extension",
+          section: "desktop",
+          sectionLabel: t("settings.menuDesktop"),
+          title: t("ext.cardTitle"),
+          description: t("ext.cardDesc"),
+          keywords: ["extension", "browser", "chrome", "edge", "firefox", "autofill", "tien ich", "trinh duyet"],
+        });
+      }
+    }
+
+    if (autofillStatus?.supported) {
+      items.push({
+        id: "autofill",
+        section: isMobile ? "autofill" : "security",
+        sectionLabel: isMobile ? t("settings.menuAutofill") : t("settings.menuSecurity"),
+        title: t("settings.autofillTitle"),
+        description: t("settings.autofillDesc"),
+        keywords: ["autofill", "android", "tu dong dien"],
+      });
+    }
+
+    items.push(
+      {
+        id: "sync",
+        section: "sync",
+        sectionLabel: t("settings.menuSync"),
+        title: t("sync.cardTitle"),
+        description: t("sync.settingsHeading"),
+        keywords: [
+          "sync",
+          "cloud",
+          "google drive",
+          "onedrive",
+          "webdav",
+          "s3",
+          "local folder",
+          "byos",
+          "dong bo",
+          "dam may",
+        ],
+      },
+      {
+        id: "backup",
+        section: "data",
+        sectionLabel: t("settings.menuDataHealth"),
+        title: t("settings.backupExportTitle"),
+        description: t("settings.backupExportDesc"),
+        keywords: [
+          "backup",
+          "export",
+          "import",
+          "pvbackup",
+          "csv",
+          "json",
+          "bitwarden",
+          "1password",
+          "keepass",
+          "chrome",
+          "sao luu",
+          "nhap",
+          "xuat",
+        ],
+      },
+      {
+        id: "delete-vault",
+        section: "data",
+        sectionLabel: t("settings.menuDataHealth"),
+        title: t("settings.deleteVaultTitle"),
+        description: t("settings.deleteVaultDesc"),
+        keywords: ["delete vault", "wipe", "reset", "danger", "xoa vault", "xoa du lieu"],
+      },
+      ...(isMobile && onOpenSecurityAudit
+        ? [
+            {
+              id: "security-audit",
+              section: "data" as const,
+              sectionLabel: t("settings.menuDataHealth"),
+              title: t("health.title"),
+              description: t("health.subtitle"),
+              keywords: [
+                "audit",
+                "health",
+                "breach",
+                "weak",
+                "reused",
+                "hibp",
+                "suc khoe",
+                "kiem tra",
+                "ro ri",
+              ],
+            },
+          ]
+        : []),
+      {
+        id: "about",
+        section: "about",
+        sectionLabel: t("settings.menuAbout"),
+        title: t("settings.aboutHeading"),
+        description: t("settings.privacyPolicy"),
+        keywords: ["about", "version", "license", "privacy", "argon2id", "xchacha20", "phien ban", "thong tin", "chinh sach"],
+      },
+      {
+        id: "updates",
+        section: "about",
+        sectionLabel: t("settings.menuAbout"),
+        title: t("updater.sectionTitle"),
+        description: t("updater.autoCheckDesc"),
+        keywords: ["update", "check updates", "upgrade", "version", "cap nhat", "phien ban moi"],
+      }
+    );
+
+    return items;
+  }, [t, isMobile, onOpenSecurityAudit, hwKeyStatus?.available, extStatus?.supported, autofillStatus?.supported]);
+
+  const hasSettingsSearch = normalizeSettingsSearchText(settingsSearchQuery).length > 0;
+  const searchResults = useMemo(
+    () => (hasSettingsSearch ? filterSettingsSearchItems(searchIndex, settingsSearchQuery) : []),
+    [hasSettingsSearch, searchIndex, settingsSearchQuery]
+  );
+
+  useEffect(() => {
+    setActiveSearchResultIdx(0);
+  }, [settingsSearchQuery]);
+
+  useEffect(() => {
+    if (isMobile || !hasSettingsSearch) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (desktopSearchBoxRef.current && !desktopSearchBoxRef.current.contains(e.target as Node)) {
+        setSettingsSearchQuery("");
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [isMobile, hasSettingsSearch]);
+
+  const triggerHighlightScroll = (settingId: string) => {
+    const scroller = scrollRef.current;
+    const targetEl = scroller?.querySelector<HTMLElement>(`[data-setting-id="${settingId}"]`) ?? null;
+    if (targetEl && typeof targetEl.scrollIntoView === "function") {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else if (scroller) {
+      scroller.scrollTop = 0;
+    }
+    setHighlightedSettingId(settingId);
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedSettingId(null);
+    }, 1400);
+  };
+
+  useEffect(() => {
+    const pendingId = pendingJumpSettingIdRef.current;
+    if (!pendingId) return;
+    pendingJumpSettingIdRef.current = null;
+    const frame = window.requestAnimationFrame(() => {
+      triggerHighlightScroll(pendingId);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeDesktopSection, activeMobileSection]);
+
+  const handleSelectSearchResult = (item: SettingsSearchItem) => {
+    setSettingsSearchQuery("");
+    if (item.id === "security-audit" && onOpenSecurityAudit) {
+      onOpenSecurityAudit();
+      return;
+    }
+    if (isMobile) {
+      const targetMobile = (item.section === "desktop" ? "security" : item.section) as MobileSettingsSection;
+      if (activeMobileSection === targetMobile) {
+        triggerHighlightScroll(item.id);
+      } else {
+        pendingJumpSettingIdRef.current = item.id;
+        setActiveMobileSection(targetMobile);
+      }
+    } else {
+      const targetDesktop = (item.section === "autofill" ? "security" : item.section) as DesktopSettingsSection;
+      if (activeDesktopSection === targetDesktop) {
+        triggerHighlightScroll(item.id);
+      } else {
+        pendingJumpSettingIdRef.current = item.id;
+        setActiveDesktopSection(targetDesktop);
+      }
+    }
+  };
+
+  const highlightRing = (settingId: string) =>
+    highlightedSettingId === settingId
+      ? "ring-2 ring-zinc-900/25 dark:ring-zinc-100/30 border-zinc-400 dark:border-zinc-500 transition-[box-shadow,border-color] duration-300 motion-reduce:transition-none"
+      : "transition-[box-shadow,border-color] duration-300 motion-reduce:transition-none";
+
+  const renderSettingsSearchInput = (compactDesktop: boolean) => (
+    <div className="spotlight-card relative w-full rounded-xl">
+      <SpotlightBorder radius={12} glowSize={120} />
+      <Search
+        size={13}
+        aria-hidden="true"
+        className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 z-[1] text-zinc-400 dark:text-zinc-500"
+      />
+      <input
+        ref={settingsSearchInputRef}
+        type="text"
+        role="combobox"
+        aria-label={t("settings.searchAria")}
+        aria-expanded={hasSettingsSearch}
+        aria-autocomplete="list"
+        value={settingsSearchQuery}
+        maxLength={MAX_SETTINGS_SEARCH_CHARS}
+        onChange={(e) => setSettingsSearchQuery(e.target.value.slice(0, MAX_SETTINGS_SEARCH_CHARS))}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            if (settingsSearchQuery) {
+              e.preventDefault();
+              e.stopPropagation();
+              setSettingsSearchQuery("");
+            }
+            return;
+          }
+          if (!hasSettingsSearch || searchResults.length === 0) return;
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setActiveSearchResultIdx((prev) => (prev + 1) % searchResults.length);
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setActiveSearchResultIdx((prev) => (prev - 1 + searchResults.length) % searchResults.length);
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            const picked = searchResults[activeSearchResultIdx] ?? searchResults[0];
+            if (picked) handleSelectSearchResult(picked);
+          }
+        }}
+        placeholder={t("settings.searchPlaceholder")}
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        className={`w-full ${
+          compactDesktop ? "h-8 text-xs pl-8 pr-7 rounded-xl" : "h-9 text-xs pl-8 pr-8 rounded-xl"
+        } bg-zinc-50 dark:bg-zinc-950/80 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:border-zinc-400 dark:focus:border-zinc-600 transition-colors`}
+      />
+      {settingsSearchQuery && (
+        <button
+          type="button"
+          onClick={() => {
+            setSettingsSearchQuery("");
+            settingsSearchInputRef.current?.focus();
+          }}
+          aria-label={t("settings.searchClear")}
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 z-[1] w-5 h-5 rounded-md flex items-center justify-center text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-200 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+        >
+          <X size={12} />
+        </button>
+      )}
+    </div>
+  );
+
+  const renderSettingsSearchResults = (mobileStyle: boolean) => {
+    if (searchResults.length === 0) {
+      return (
+        <div
+          data-testid="settings-search-empty"
+          className="p-3 rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 text-center flex flex-col items-center gap-1.5"
+        >
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">{t("settings.searchNoMatch")}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setSettingsSearchQuery("");
+              settingsSearchInputRef.current?.focus();
+            }}
+            className="text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 underline underline-offset-2 hover:opacity-80 cursor-pointer"
+          >
+            {t("settings.searchClear")}
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        role="listbox"
+        aria-label={t("settings.searchAria")}
+        className={`flex flex-col ${mobileStyle ? "gap-2" : "gap-1 w-full"}`}
+      >
+        {searchResults.map((item, idx) => {
+          const isHighlighted = idx === activeSearchResultIdx;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="option"
+              aria-selected={isHighlighted}
+              onMouseEnter={() => setActiveSearchResultIdx(idx)}
+              onClick={() => handleSelectSearchResult(item)}
+              className={`w-full text-left flex flex-col gap-0.5 rounded-xl transition-colors cursor-pointer ${
+                mobileStyle ? "px-3.5 py-2.5 border border-zinc-200 dark:border-zinc-800" : "px-2.5 py-2"
+              } ${
+                isHighlighted
+                  ? "bg-zinc-100 dark:bg-zinc-800 text-zinc-950 dark:text-white"
+                  : "bg-transparent hover:bg-zinc-100/80 dark:hover:bg-zinc-800/60 text-zinc-700 dark:text-zinc-300"
+              }`}
+            >
+              <span className="text-xs font-semibold truncate">{item.title}</span>
+              <span className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
+                {item.sectionLabel}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
   const renderAppearanceSection = () => (
     <div className="flex flex-col gap-6">
       {/* Appearance Theme */}
-      <div className="flex flex-col gap-3">
+      <div
+        data-setting-id="theme"
+        className={`flex flex-col gap-3 rounded-2xl ${
+          highlightedSettingId === "theme" ? "p-2 -m-2 bg-zinc-100/70 dark:bg-zinc-900/70 ring-2 ring-zinc-900/20 dark:ring-zinc-100/25" : ""
+        }`}
+      >
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
           <Moon size={14} />
           <span>{t("settings.themeHeading")}</span>
@@ -645,7 +1062,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* Display Language */}
-      <div className="flex flex-col gap-3">
+      <div
+        data-setting-id="language"
+        className={`flex flex-col gap-3 rounded-2xl ${
+          highlightedSettingId === "language" ? "p-2 -m-2 bg-zinc-100/70 dark:bg-zinc-900/70 ring-2 ring-zinc-900/20 dark:ring-zinc-100/25" : ""
+        }`}
+      >
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
           <Languages size={14} />
           <span>{t("settings.langHeading")}</span>
@@ -686,7 +1108,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
-      <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs">
+      <div
+        data-setting-id="timeout"
+        className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs ${highlightRing("timeout")}`}
+      >
         <div className="flex flex-col gap-1">
           <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             {t("settings.timeoutTitle")}
@@ -714,7 +1139,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       <div
-        className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${
+        data-setting-id="change-password"
+        className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${highlightRing("change-password")} ${
           isMobile ? "flex flex-col gap-3" : "flex items-center justify-between gap-4"
         }`}
       >
@@ -738,7 +1164,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </Button>
       </div>
 
-      <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs">
+      <div
+        data-setting-id="biometric"
+        className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs ${highlightRing("biometric")}`}
+      >
         <div
           className={
             isMobile ? "flex flex-col gap-3" : "flex items-center justify-between gap-4"
@@ -800,7 +1229,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
       </div>
 
-      <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs">
+      <div
+        data-setting-id="recovery"
+        className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs ${highlightRing("recovery")}`}
+      >
         <div
           className={
             isMobile ? "flex flex-col gap-3" : "flex items-center justify-between gap-4"
@@ -865,7 +1297,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Physical Security Keys (Desktop Windows 10/11) */}
       {(!isMobile || hwKeyStatus?.available) && (
         <div
-          className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${
+          data-setting-id="hardware-key"
+          className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${highlightRing("hardware-key")} ${
             isMobile
               ? "flex flex-col gap-3"
               : "flex flex-col sm:flex-row sm:items-center justify-between gap-4"
@@ -953,7 +1386,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <span>{t("settings.menuDesktop")}</span>
       </div>
 
-      <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 shadow-xs">
+      <div
+        data-setting-id="tray"
+        className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 shadow-xs ${highlightRing("tray")}`}
+      >
         <div className="flex flex-col gap-0.5 min-w-0">
           <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             {t("tray.toggleLabel")}
@@ -984,7 +1420,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {extStatus?.supported && (
-        <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs">
+        <div
+          data-setting-id="browser-extension"
+          className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 shadow-xs ${highlightRing("browser-extension")}`}
+        >
           <div className="flex flex-col gap-0.5">
             <div className="flex items-center gap-2 flex-wrap">
               <Globe size={14} className="text-zinc-500 dark:text-zinc-400" />
@@ -1064,7 +1503,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const renderAutofillCard = () => (
     <div
-      className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${
+      data-setting-id="autofill"
+      className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${highlightRing("autofill")} ${
         isMobile ? "flex flex-col gap-3" : "flex items-center justify-between gap-4"
       }`}
     >
@@ -1142,7 +1582,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       <div
-        className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${
+        data-setting-id="sync"
+        className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${highlightRing("sync")} ${
           !effectiveSyncStatus?.configured && !isMobile
             ? "flex items-center justify-between gap-4"
             : "flex flex-col gap-3"
@@ -1278,7 +1719,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       <div
-        className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${
+        data-setting-id="backup"
+        className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs ${highlightRing("backup")} ${
           isMobile ? "flex flex-col gap-3" : "flex items-center justify-between gap-4"
         }`}
       >
@@ -1303,7 +1745,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       <div
-        className={`p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex shadow-xs ${
+        data-setting-id="delete-vault"
+        className={`p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex shadow-xs ${highlightRing("delete-vault")} ${
           isMobile
             ? "flex-col items-stretch gap-4"
             : "items-center justify-between gap-4"
@@ -1342,7 +1785,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
-      <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-4 shadow-xs">
+      <div
+        data-setting-id="about"
+        className={`p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-4 shadow-xs ${highlightRing("about")}`}
+      >
         <div className="flex items-center gap-3.5">
           <img
             src={logoBlack}
@@ -1446,7 +1892,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
 
-        <div className="pt-2.5 border-t border-zinc-200/80 dark:border-zinc-800/80 flex items-center justify-between gap-3">
+        <div
+          data-setting-id="updates"
+          className={`pt-2.5 border-t border-zinc-200/80 dark:border-zinc-800/80 flex items-center justify-between gap-3 rounded-lg ${
+            highlightedSettingId === "updates" ? "px-2 py-1.5 -mx-2 bg-zinc-100 dark:bg-zinc-800/80" : ""
+          }`}
+        >
           <span className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
             {t("updater.sectionTitle")}
           </span>
@@ -1591,13 +2042,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-left transition-colors duration-150">
-      {/* Top Header (Desktop only; fixed above rubber-band scroll container) */}
+      {/* Top Header (Desktop only; mirrors the 2-column grid so Search aligns with the cards' primary scan axis) */}
       {!isMobile && (
-        <header className="h-[60px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center">
-          <div className="max-w-4xl w-full mx-auto flex items-center justify-between gap-4">
-            <h1 className="text-base font-bold tracking-tight text-zinc-900 dark:text-white truncate">
+        <header className="relative z-30 h-[60px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/75 flex items-center">
+          <div className="max-w-4xl w-full mx-auto flex items-center gap-6">
+            <h1 className="md:w-[196px] shrink-0 text-base font-bold tracking-tight text-zinc-900 dark:text-white truncate">
               {t("settings.title")}
             </h1>
+            <div ref={desktopSearchBoxRef} className="relative flex-1 max-w-sm">
+              {renderSettingsSearchInput(true)}
+              {hasSettingsSearch && (
+                <div className="absolute inset-x-0 top-[calc(100%+6px)] z-50 w-full rounded-2xl overflow-hidden bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700/90 shadow-2xl animate-pop-in">
+                  <div className="max-h-72 overflow-y-auto overscroll-y-contain p-1.5 scrollbar-compact">
+                    {renderSettingsSearchResults(false)}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
       )}
@@ -1617,8 +2078,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           {isMobile ? (
             activeMobileSection === null ? (
-              /* Mobile Level 1: Clean Drill-Down Settings Menu List */
+              /* Mobile Level 1: Search pinned at top, followed by Security Audit + Settings Menu */
               <div className="p-4 pb-8 flex flex-col gap-2.5 max-w-2xl">
+                {renderSettingsSearchInput(false)}
+
+                {hasSettingsSearch ? (
+                  renderSettingsSearchResults(true)
+                ) : (
+                  <>
                 {onOpenSecurityAudit && (
                   <button
                     type="button"
@@ -1677,6 +2144,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </button>
                   );
                 })}
+                  </>
+                )}
               </div>
             ) : (
               /* Mobile Level 2: Dedicated Sub-Page per Section */
@@ -1692,12 +2161,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )
           ) : (
-            /* Desktop 2-Column Section Layout (aligned flush to max-w-4xl with wrapping tab fallback) */
+            /* Desktop 2-Column Section Layout (stays 2-column even at half-screen desktop widths >= 768px) */
             <div className="px-6 py-5 sm:py-6 pb-10">
-              <div className="max-w-4xl w-full mx-auto flex flex-col lg:flex-row items-start gap-6">
+              <div className="max-w-4xl w-full mx-auto flex flex-col md:flex-row items-start gap-6">
               <nav
                 aria-label={t("settings.title")}
-                className="w-full lg:w-[208px] shrink-0 lg:sticky lg:top-6 flex flex-wrap lg:flex-col gap-1.5 lg:gap-1"
+                className="w-full md:w-[196px] shrink-0 md:sticky md:top-6 flex flex-wrap md:flex-col gap-1.5 md:gap-1"
               >
                 {desktopNavItems.map((item) => {
                   const Icon = item.icon;
@@ -1711,7 +2180,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
                       }}
                       aria-current={isActive ? "page" : undefined}
-                      className={`flex items-center gap-2.5 h-9 px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap shrink-0 lg:w-full cursor-pointer ${
+                      className={`flex items-center gap-2.5 h-9 px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap shrink-0 md:w-full cursor-pointer ${
                         isActive
                           ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
                           : "bg-transparent border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"

@@ -5,7 +5,7 @@
 //              styled with Neutral Monochromatic glassmorphism.
 // ============================================================================
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Plus,
   Star,
@@ -14,11 +14,10 @@ import {
   ArrowUpDown,
   Check,
   CheckSquare,
-  Square,
   RotateCcw,
 } from "lucide-react";
-import { CustomCategory, EntrySortBy, getEntryCategories, getEntryTemplate, isBuiltinTemplate, VaultEntryHeader } from "../../types";
-import { getCategoryIcon } from "../common/categoryIcon";
+import { BulkLabelUpdateResult, CustomCategory, EntrySortBy, getEntryCategories, getEntryTemplate, isBuiltinTemplate, VaultEntryHeader } from "../../types";
+import { EntryIcon } from "../common/EntryIcon";
 import { LabelIcon } from "../common/LabelIcon";
 import { getLabelStyle, LABEL_COLOR_TOKENS, useLabelStylesVersion } from "../../services/labelStyles";
 import { SearchBar } from "../common/SearchBar";
@@ -26,8 +25,8 @@ import { useI18n } from "../../i18n";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { SpotlightBorder } from "../common/SpotlightBorder";
-import { Select } from "../common/Select";
 import { Tooltip } from "../common/Tooltip";
+import { BulkLabelPicker } from "./BulkLabelPicker";
 import { getTrashDaysLeft } from "../../utils/trash";
 
 export interface EntryListProps {
@@ -47,7 +46,12 @@ export interface EntryListProps {
   sortBy?: EntrySortBy;
   onSortChange?: (sort: EntrySortBy) => void;
   customCategories?: CustomCategory[];
-  onBulkMoveCategory?: (ids: string[], category: string) => Promise<number>;
+  onOpenCreateCategory?: () => void;
+  onBulkUpdateLabels?: (
+    ids: string[],
+    addLabels: string[],
+    removeLabels: string[]
+  ) => Promise<BulkLabelUpdateResult>;
   onBulkSoftDelete?: (ids: string[]) => Promise<number>;
   onBulkRestore?: (ids: string[]) => Promise<number>;
 }
@@ -181,7 +185,8 @@ export const EntryList: React.FC<EntryListProps> = ({
   sortBy = "favorites_first",
   onSortChange,
   customCategories = [],
-  onBulkMoveCategory,
+  onOpenCreateCategory,
+  onBulkUpdateLabels,
   onBulkSoftDelete,
   onBulkRestore,
 }) => {
@@ -190,7 +195,6 @@ export const EntryList: React.FC<EntryListProps> = ({
   const widthStyle = typeof width === "number" ? `${width}px` : width;
   const [isSelectMode, setIsSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [moveTarget, setMoveTarget] = useState("");
   const [isBulkBusy, setIsBulkBusy] = useState(false);
   const [isSortOpen, setIsSortOpen] = useState(false);
   const bulkBusyRef = useRef(false);
@@ -279,10 +283,53 @@ export const EntryList: React.FC<EntryListProps> = ({
   };
 
 const VIRTUALIZE_THRESHOLD = 80;
+const DICTIONARY_MIN_ITEMS = 6;
 const ESTIMATED_ROW_HEIGHT = 64;
+const ESTIMATED_SECTION_HEIGHT = 28;
 const VIRTUAL_OVERSCAN = 12;
 
-  const canBulk = Boolean(onBulkSoftDelete || onBulkMoveCategory || onBulkRestore);
+type EntryListRow =
+  | { type: "section"; key: string; label: string; count: number; isFavorite?: boolean }
+  | { type: "entry"; item: VaultEntryHeader };
+
+function getDictionaryLetter(title: string): string {
+  const trimmed = title.trim();
+  if (!trimmed) return "#";
+  const first = Array.from(trimmed)[0];
+  if (first === "Đ" || first === "đ") return "D";
+  const folded = first
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase();
+  return /^[A-Z]$/.test(folded) ? folded : "#";
+}
+
+function getTimeBucketKey(updatedAtSec: number, startOfTodaySec: number, nowSec: number): "today" | "last7" | "last30" | "older" {
+  if (updatedAtSec >= startOfTodaySec) return "today";
+  const age = nowSec - updatedAtSec;
+  if (age <= 7 * 86400) return "last7";
+  if (age <= 30 * 86400) return "last30";
+  return "older";
+}
+
+function findRowIndexAtOffset(offsets: number[], targetY: number): number {
+  let lo = 0;
+  let hi = Math.max(0, offsets.length - 2);
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (offsets[mid + 1] <= targetY) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+  const canBulk = Boolean(onBulkSoftDelete || onBulkUpdateLabels || onBulkRestore);
+  const selectedHeaders = selectedIds.length > 0
+    ? headers.filter((h) => selectedIds.includes(h.id))
+    : [];
   const showSortTrigger = !isTrashMode && Boolean(onSortChange);
   const showSelectTrigger = !isMobile && canBulk && headers.length > 0;
   const sortOptions = [
@@ -306,6 +353,149 @@ const VIRTUAL_OVERSCAN = 12;
     enableWheel: !isMobile,
     enableTouch: isMobile,
   });
+
+  // Build dictionary / time-bucket section rows with progressive disclosure:
+  // - Flat during Trash or active search (instant result scanning)
+  // - Alphabetical A–Z headers appear only once a list reaches DICTIONARY_MIN_ITEMS (6+)
+  // - Favorites header appears only when both favorite and non-favorite items coexist
+  // - Time-bucket headers appear only when items span at least 2 distinct time buckets
+  const listRows = useMemo<EntryListRow[]>(() => {
+    if (headers.length === 0) return [];
+    if (isTrashMode || searchQuery.trim().length > 0) {
+      return headers.map((item) => ({ type: "entry", item }));
+    }
+
+    const pushAlphabetical = (items: VaultEntryHeader[], target: EntryListRow[]) => {
+      if (items.length < DICTIONARY_MIN_ITEMS) {
+        for (const item of items) {
+          target.push({ type: "entry", item });
+        }
+        return;
+      }
+      let currentLetter: string | null = null;
+      let currentHeaderIdx = -1;
+      for (const item of items) {
+        const letter = getDictionaryLetter(item.title);
+        if (letter !== currentLetter) {
+          currentLetter = letter;
+          currentHeaderIdx = target.length;
+          target.push({
+            type: "section",
+            key: `letter-${letter}`,
+            label: letter,
+            count: 0,
+          });
+        }
+        (target[currentHeaderIdx] as Extract<EntryListRow, { type: "section" }>).count += 1;
+        target.push({ type: "entry", item });
+      }
+    };
+
+    const rows: EntryListRow[] = [];
+
+    if (sortBy === "updated_desc") {
+      const nowDate = new Date();
+      const nowSec = Math.floor(nowDate.getTime() / 1000);
+      const startOfTodaySec = Math.floor(
+        new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime() / 1000
+      );
+      const bucketLabels: Record<"today" | "last7" | "last30" | "older", string> = {
+        today: t("list.groupToday"),
+        last7: t("list.groupLast7Days"),
+        last30: t("list.groupLast30Days"),
+        older: t("list.groupOlder"),
+      };
+      const distinctBuckets = new Set<string>();
+      for (const item of headers) {
+        distinctBuckets.add(getTimeBucketKey(item.updated_at, startOfTodaySec, nowSec));
+        if (distinctBuckets.size >= 2) break;
+      }
+      if (distinctBuckets.size < 2) {
+        return headers.map((item) => ({ type: "entry", item }));
+      }
+      let currentKey: string | null = null;
+      let currentHeaderIdx = -1;
+      for (const item of headers) {
+        const key = getTimeBucketKey(item.updated_at, startOfTodaySec, nowSec);
+        if (key !== currentKey) {
+          currentKey = key;
+          currentHeaderIdx = rows.length;
+          rows.push({
+            type: "section",
+            key: `time-${key}`,
+            label: bucketLabels[key],
+            count: 0,
+          });
+        }
+        (rows[currentHeaderIdx] as Extract<EntryListRow, { type: "section" }>).count += 1;
+        rows.push({ type: "entry", item });
+      }
+      return rows;
+    }
+
+    if (sortBy === "favorites_first") {
+      // Small lists (< 6 total) stay completely flat so non-favorites never visually bleed under Favorites
+      if (headers.length < DICTIONARY_MIN_ITEMS) {
+        return headers.map((item) => ({ type: "entry", item }));
+      }
+      const favs: VaultEntryHeader[] = [];
+      const rest: VaultEntryHeader[] = [];
+      for (const item of headers) {
+        if (item.is_favorite) {
+          favs.push(item);
+        } else {
+          rest.push(item);
+        }
+      }
+      // If all items are favorites (e.g. Sidebar Favorites view), skip redundant Favorites header
+      if (favs.length > 0 && rest.length === 0) {
+        pushAlphabetical(favs, rows);
+        return rows;
+      }
+      if (favs.length > 0 && rest.length > 0) {
+        rows.push({
+          type: "section",
+          key: "favorites",
+          label: t("list.groupFavorites"),
+          count: favs.length,
+          isFavorite: true,
+        });
+        for (const item of favs) {
+          rows.push({ type: "entry", item });
+        }
+        // Guarantee a clear boundary before non-favorites even when rest < DICTIONARY_MIN_ITEMS
+        if (rest.length < DICTIONARY_MIN_ITEMS) {
+          rows.push({
+            type: "section",
+            key: "other",
+            label: t("list.groupOther"),
+            count: rest.length,
+          });
+          for (const item of rest) {
+            rows.push({ type: "entry", item });
+          }
+          return rows;
+        }
+      }
+      pushAlphabetical(rest, rows);
+      return rows;
+    }
+
+    // title_asc or title_desc -> A-Z / Z-A dictionary grouping once threshold is reached
+    pushAlphabetical(headers, rows);
+    return rows;
+  }, [headers, sortBy, isTrashMode, searchQuery, t]);
+
+  // Prefix-sum row offsets for O(log N) variable-height virtualization (headers + cards)
+  const rowOffsets = useMemo<number[]>(() => {
+    const offsets = new Array<number>(listRows.length + 1);
+    offsets[0] = 0;
+    for (let i = 0; i < listRows.length; i += 1) {
+      const h = listRows[i].type === "section" ? ESTIMATED_SECTION_HEIGHT : ESTIMATED_ROW_HEIGHT;
+      offsets[i + 1] = offsets[i] + h;
+    }
+    return offsets;
+  }, [listRows]);
 
   // Windowed virtualization for large vaults (80+ entries) — keeps 1,000–5,000+ card lists at 60fps
   const shouldVirtualize = headers.length >= VIRTUALIZE_THRESHOLD;
@@ -331,23 +521,24 @@ const VIRTUAL_OVERSCAN = 12;
       el.removeEventListener("scroll", onScroll);
       ro?.disconnect();
     };
-  }, [scrollContainerRef, shouldVirtualize, headers.length]);
+  }, [scrollContainerRef, shouldVirtualize, listRows.length]);
 
+  const totalVirtualHeight = rowOffsets[listRows.length] ?? 0;
   const virtualStartIdx = shouldVirtualize
-    ? Math.max(0, Math.floor(scrollTop / ESTIMATED_ROW_HEIGHT) - VIRTUAL_OVERSCAN)
+    ? Math.max(0, findRowIndexAtOffset(rowOffsets, scrollTop) - VIRTUAL_OVERSCAN)
     : 0;
   const virtualEndIdx = shouldVirtualize
     ? Math.min(
-        headers.length,
-        Math.ceil((scrollTop + viewportHeight) / ESTIMATED_ROW_HEIGHT) + VIRTUAL_OVERSCAN
+        listRows.length,
+        findRowIndexAtOffset(rowOffsets, scrollTop + viewportHeight) + 1 + VIRTUAL_OVERSCAN
       )
-    : headers.length;
-  const visibleHeaders = shouldVirtualize
-    ? headers.slice(virtualStartIdx, virtualEndIdx)
-    : headers;
-  const topSpacerHeight = shouldVirtualize ? virtualStartIdx * ESTIMATED_ROW_HEIGHT : 0;
+    : listRows.length;
+  const visibleRows = shouldVirtualize
+    ? listRows.slice(virtualStartIdx, virtualEndIdx)
+    : listRows;
+  const topSpacerHeight = shouldVirtualize ? (rowOffsets[virtualStartIdx] ?? 0) : 0;
   const bottomSpacerHeight = shouldVirtualize
-    ? Math.max(0, (headers.length - virtualEndIdx) * ESTIMATED_ROW_HEIGHT)
+    ? Math.max(0, totalVirtualHeight - (rowOffsets[virtualEndIdx] ?? totalVirtualHeight))
     : 0;
 
   return (
@@ -360,7 +551,7 @@ const VIRTUAL_OVERSCAN = 12;
         className={
           isMobile
             ? "relative z-30 px-3 pt-2.5 pb-1 bg-zinc-50 dark:bg-zinc-950 flex flex-col gap-2"
-            : "relative z-30 h-[88px] shrink-0 px-3.5 justify-center border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex flex-col gap-2"
+            : "relative z-30 h-[88px] shrink-0 px-3.5 justify-center border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex flex-col gap-2"
         }
       >
         {/* Header (Desktop only; mobile shows category counts via afterSearch chips) */}
@@ -521,106 +712,75 @@ const VIRTUAL_OVERSCAN = 12;
         </div>
       )}
 
-      {/* Contextual Bulk Selection Toolbar (shown only while Select Mode is active) */}
-      {isSelectMode && (
-        <div className="px-3 py-1.5 border-b border-zinc-200/70 dark:border-zinc-800/70 bg-white/60 dark:bg-zinc-900/50 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setIsSelectMode(false);
-                setSelectedIds([]);
-              }}
-              className={`font-semibold rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 cursor-pointer ${
-                isMobile ? "h-8 px-2.5 text-[11px]" : "px-2 py-1 text-[10px]"
-              }`}
-            >
-              {t("bulk.cancel")}
-            </button>
-            <button
-              type="button"
-              onClick={handleToggleSelectAll}
-              className={`text-[10px] font-semibold rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer ${
-                isMobile ? "h-8 px-2.5" : "px-2 py-1"
-              }`}
-            >
-              {t("bulk.selectAll")}
-            </button>
-            <span className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400">
-              {t("bulk.selectedCount", { count: selectedIds.length })}
-            </span>
-          </div>
-
-          {selectedIds.length > 0 && (
+      {/* Contextual Bulk Selection Toolbar (slides smoothly out from beneath Header & Search layer) */}
+      <div
+        data-testid="bulk-select-toolbar"
+        data-open={isSelectMode ? "true" : "false"}
+        aria-hidden={!isSelectMode}
+        inert={!isSelectMode ? true : undefined}
+        className={`relative z-20 shrink-0 grid transition-[grid-template-rows] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+          isSelectMode ? "grid-rows-[1fr]" : "grid-rows-[0fr] pointer-events-none"
+        }`}
+      >
+        <div className="overflow-hidden">
+          <div
+            className={`px-3 py-1.5 border-b border-zinc-200/70 dark:border-zinc-800/70 bg-white/95 dark:bg-zinc-900/95 flex flex-wrap items-center justify-between gap-1.5 transition-[transform,opacity] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+              isSelectMode ? "translate-y-0 opacity-100" : "-translate-y-full opacity-0"
+            }`}
+          >
             <div className="flex items-center gap-1.5">
-              {!isTrashMode && onBulkMoveCategory && (
-                <Select
-                  ariaLabel={t("bulk.move")}
-                  value={moveTarget}
-                  placeholder={t("bulk.movePlaceholder")}
-                  size={isMobile ? "sm" : "xs"}
-                  align="right"
-                  menuMinWidth={170}
-                  onChange={async (target) => {
-                    if (!target || bulkBusyRef.current) return;
-                    bulkBusyRef.current = true;
-                    setIsBulkBusy(true);
-                    try {
-                      await onBulkMoveCategory(selectedIds, target);
-                      setMoveTarget("");
-                      setSelectedIds([]);
-                      setIsSelectMode(false);
-                    } finally {
-                      bulkBusyRef.current = false;
-                      setIsBulkBusy(false);
-                    }
-                  }}
-                  disabled={isBulkBusy}
-                  options={[
-                    { value: "login", label: t("cat.login"), group: t("cat.heading") },
-                    { value: "card", label: t("cat.card"), group: t("cat.heading") },
-                    { value: "note", label: t("cat.note"), group: t("cat.heading") },
-                    { value: "identity", label: t("tpl.identity"), group: t("cat.heading") },
-                    { value: "wifi", label: t("tpl.wifi"), group: t("cat.heading") },
-                    { value: "ssh_key", label: t("tpl.sshKey"), group: t("cat.heading") },
-                    { value: "bank", label: t("tpl.bank"), group: t("cat.heading") },
-                    ...customCategories.map((c) => ({
-                      value: c.name,
-                      label: c.name,
-                      icon: <LabelIcon labelName={c.name} size={11} />,
-                      group: t("cat.customHeading"),
-                    })),
-                  ]}
-                />
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setIsSelectMode(false);
+                  setSelectedIds([]);
+                }}
+                className={`font-semibold rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 cursor-pointer ${
+                  isMobile ? "h-8 px-2.5 text-[11px]" : "px-2 py-1 text-[10px]"
+                }`}
+              >
+                {t("bulk.cancel")}
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleSelectAll}
+                className={`text-[10px] font-semibold rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer ${
+                  isMobile ? "h-8 px-2.5" : "px-2 py-1"
+                }`}
+              >
+                {t("bulk.selectAll")}
+              </button>
+              <span className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400">
+                {t("bulk.selectedCount", { count: selectedIds.length })}
+              </span>
+            </div>
 
-              {isTrashMode && onBulkRestore ? (
-                <button
-                  type="button"
-                  disabled={isBulkBusy}
-                  onClick={async () => {
-                    if (bulkBusyRef.current) return;
-                    bulkBusyRef.current = true;
-                    setIsBulkBusy(true);
-                    try {
-                      await onBulkRestore(selectedIds);
-                      setSelectedIds([]);
-                      setIsSelectMode(false);
-                    } finally {
-                      bulkBusyRef.current = false;
-                      setIsBulkBusy(false);
-                    }
-                  }}
-                  className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                    isMobile ? "h-8 px-2.5" : "px-2 py-1"
-                  }`}
-                >
-                  <RotateCcw size={11} className="text-emerald-600 dark:text-emerald-400" />
-                  <span>{t("bulk.restore")}</span>
-                </button>
-              ) : (
-                !isTrashMode &&
-                onBulkSoftDelete && (
+            {selectedIds.length > 0 && (
+              <div className="flex items-center gap-1.5">
+                {!isTrashMode && onBulkUpdateLabels && (
+                  <BulkLabelPicker
+                    selectedHeaders={selectedHeaders}
+                    customCategories={customCategories}
+                    disabled={isBulkBusy}
+                    isMobile={isMobile}
+                    onOpenCreateCategory={onOpenCreateCategory}
+                    onApply={async (addLabels, removeLabels) => {
+                      if (bulkBusyRef.current) return;
+                      bulkBusyRef.current = true;
+                      setIsBulkBusy(true);
+                      try {
+                        await onBulkUpdateLabels(selectedIds, addLabels, removeLabels);
+                        setSelectedIds([]);
+                        setIsSelectMode(false);
+                      } finally {
+                        bulkBusyRef.current = false;
+                        setIsBulkBusy(false);
+                      }
+                    }}
+                  />
+                )}
+
+                {isTrashMode && onBulkRestore ? (
                   <button
                     type="button"
                     disabled={isBulkBusy}
@@ -629,7 +789,7 @@ const VIRTUAL_OVERSCAN = 12;
                       bulkBusyRef.current = true;
                       setIsBulkBusy(true);
                       try {
-                        await onBulkSoftDelete(selectedIds);
+                        await onBulkRestore(selectedIds);
                         setSelectedIds([]);
                         setIsSelectMode(false);
                       } finally {
@@ -637,19 +797,46 @@ const VIRTUAL_OVERSCAN = 12;
                         setIsBulkBusy(false);
                       }
                     }}
-                    className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                    className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                       isMobile ? "h-8 px-2.5" : "px-2 py-1"
                     }`}
                   >
-                    <Trash2 size={11} />
-                    <span>{t("bulk.delete")}</span>
+                    <RotateCcw size={11} className="text-emerald-600 dark:text-emerald-400" />
+                    <span>{t("bulk.restore")}</span>
                   </button>
-                )
-              )}
-            </div>
-          )}
+                ) : (
+                  !isTrashMode &&
+                  onBulkSoftDelete && (
+                    <button
+                      type="button"
+                      disabled={isBulkBusy}
+                      onClick={async () => {
+                        if (bulkBusyRef.current) return;
+                        bulkBusyRef.current = true;
+                        setIsBulkBusy(true);
+                        try {
+                          await onBulkSoftDelete(selectedIds);
+                          setSelectedIds([]);
+                          setIsSelectMode(false);
+                        } finally {
+                          bulkBusyRef.current = false;
+                          setIsBulkBusy(false);
+                        }
+                      }}
+                      className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                        isMobile ? "h-8 px-2.5" : "px-2 py-1"
+                      }`}
+                    >
+                      <Trash2 size={11} />
+                      <span>{t("bulk.delete")}</span>
+                    </button>
+                  )
+                )}
+              </div>
+            )}
+          </div>
         </div>
-      )}
+      </div>
 
       {/* Scroll Viewport Container with Boundary Vignettes */}
       <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden border-b border-zinc-200/50 dark:border-zinc-800/50">
@@ -733,7 +920,29 @@ const VIRTUAL_OVERSCAN = 12;
                     style={{ height: `${topSpacerHeight}px`, flexShrink: 0 }}
                   />
                 )}
-                {visibleHeaders.map((item, visibleIdx) => {
+                {visibleRows.map((row) => {
+                  if (row.type === "section") {
+                    return (
+                      <div
+                        key={row.key}
+                        role="presentation"
+                        data-testid={`section-header-${row.key}`}
+                        className="flex items-center gap-2 px-1.5 pt-2 pb-0.5 first:pt-0.5 select-none"
+                      >
+                        {row.isFavorite && (
+                          <Star size={10} className="text-amber-500 dark:text-amber-400 fill-current shrink-0" />
+                        )}
+                        <span className="text-[10px] font-semibold uppercase tracking-wider font-mono text-zinc-500 dark:text-zinc-400 shrink-0">
+                          {row.label}
+                        </span>
+                        <div className="h-px flex-1 bg-zinc-200/80 dark:bg-zinc-800/90" />
+                        <span className="text-[9px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500 shrink-0">
+                          {row.count}
+                        </span>
+                      </div>
+                    );
+                  }
+                  const item = row.item;
                   const isSelected = isSelectMode ? selectedIds.includes(item.id) : item.id === selectedId;
                   return (
                     <div
@@ -779,14 +988,17 @@ const VIRTUAL_OVERSCAN = 12;
                             onSelectId(item.id);
                           }
                         } else if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
-                          const options = innerListRef.current?.querySelectorAll<HTMLElement>('[role="option"]');
-                          if (!options || options.length === 0) return;
+                          const options = Array.from(
+                            innerListRef.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? []
+                          );
+                          if (options.length === 0) return;
+                          const curIdx = options.indexOf(e.currentTarget);
                           e.preventDefault();
                           const nextIdx =
                             e.key === "ArrowDown"
-                              ? Math.min(visibleIdx + 1, options.length - 1)
+                              ? Math.min((curIdx >= 0 ? curIdx : 0) + 1, options.length - 1)
                               : e.key === "ArrowUp"
-                              ? Math.max(visibleIdx - 1, 0)
+                              ? Math.max((curIdx >= 0 ? curIdx : 0) - 1, 0)
                               : e.key === "Home"
                               ? 0
                               : options.length - 1;
@@ -801,19 +1013,38 @@ const VIRTUAL_OVERSCAN = 12;
                     >
                       <SpotlightBorder radius={16} />
                       <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
-                        {isSelectMode && (
-                          <span className="shrink-0 text-zinc-700 dark:text-zinc-200">
-                            {isSelected ? <CheckSquare size={16} /> : <Square size={16} className="text-zinc-400 dark:text-zinc-500" />}
-                          </span>
-                        )}
+                        {/* Fixed 32x32 slot morphs smoothly between Entry Icon and Selection Checkbox (0px horizontal shift) */}
                         <div
-                          className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
-                            isSelected
-                              ? "bg-zinc-900 dark:bg-zinc-700 border-zinc-900 dark:border-zinc-600 text-white dark:text-zinc-100 shadow-xs"
-                              : "bg-zinc-100 dark:bg-zinc-800 border-zinc-200/70 dark:border-zinc-700/60 text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100 group-hover:border-zinc-300 dark:group-hover:border-zinc-600"
+                          className={`relative w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-colors duration-150 overflow-hidden ${
+                            isSelectMode
+                              ? isSelected
+                                ? "bg-zinc-900 dark:bg-zinc-100 border-zinc-900 dark:border-zinc-100 text-white dark:text-zinc-950 shadow-xs"
+                                : "bg-white dark:bg-zinc-900 border-zinc-300 dark:border-zinc-600 text-zinc-400 dark:text-zinc-500"
+                              : isSelected
+                                ? "bg-zinc-900 dark:bg-zinc-700 border-zinc-900 dark:border-zinc-600 text-white dark:text-zinc-100 shadow-xs"
+                                : "bg-zinc-100 dark:bg-zinc-800 border-zinc-200/70 dark:border-zinc-700/60 text-zinc-500 dark:text-zinc-400 group-hover:text-zinc-950 dark:group-hover:text-zinc-100 group-hover:border-zinc-300 dark:group-hover:border-zinc-600"
                           }`}
                         >
-                          {getCategoryIcon(getEntryTemplate(item))}
+                          <span
+                            aria-hidden={isSelectMode}
+                            className={`absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-150 motion-reduce:transition-none ${
+                              isSelectMode ? "opacity-0 scale-75 pointer-events-none" : "opacity-100 scale-100"
+                            }`}
+                          >
+                            <EntryIcon template={getEntryTemplate(item)} icon={item.icon} />
+                          </span>
+                          <span
+                            aria-hidden={!isSelectMode}
+                            className={`absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-150 motion-reduce:transition-none ${
+                              isSelectMode ? "opacity-100 scale-100" : "opacity-0 scale-75 pointer-events-none"
+                            }`}
+                          >
+                            {isSelected ? (
+                              <Check size={15} strokeWidth={2.75} />
+                            ) : (
+                              <span className="w-3.5 h-3.5 rounded-[4px] border-[1.5px] border-zinc-400 dark:border-zinc-500" />
+                            )}
+                          </span>
                         </div>
                         <div className="flex flex-col min-w-0 flex-1 overflow-hidden">
                           <span

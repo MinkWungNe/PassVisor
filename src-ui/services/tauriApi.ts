@@ -13,6 +13,7 @@ import {
   BiometricStatus,
   BreachCheckReport,
   BrowserExtensionStatus,
+  BulkLabelUpdateResult,
   ConflictMode,
   CustomCategory,
   ExportFormat,
@@ -818,6 +819,28 @@ export async function bulkMoveCategory(ids: string[], category: string): Promise
     return await (await getMockVaultService()).bulkMoveCategory(ids, category);
   }
   return await invoke<number>("bulk_move_category", { ids, category });
+}
+
+export async function bulkUpdateEntryLabels(
+  ids: string[],
+  addLabels: string[],
+  removeLabels: string[]
+): Promise<BulkLabelUpdateResult> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).bulkUpdateEntryLabels(ids, addLabels, removeLabels);
+  }
+  return await invoke<BulkLabelUpdateResult>("bulk_update_entry_labels", {
+    ids,
+    addLabels,
+    removeLabels,
+  });
+}
+
+export async function fetchWebsiteFavicon(url: string): Promise<string> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).fetchWebsiteFavicon(url);
+  }
+  return await invoke<string>("fetch_website_favicon", { url });
 }
 
 export async function bulkSoftDeleteEntries(ids: string[]): Promise<number> {

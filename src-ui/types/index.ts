@@ -124,6 +124,7 @@ export interface VaultEntry {
   category: "login" | "card" | "note" | "identity" | "wifi" | "ssh_key" | "bank" | string;
   categories?: string[];
   template?: string | null;
+  icon?: string | null;
   is_favorite: boolean;
   fields: CustomField[];
   notes?: string;
@@ -140,6 +141,7 @@ export interface VaultEntryHeader {
   category: "login" | "card" | "note" | "identity" | "wifi" | "ssh_key" | "bank" | string;
   categories?: string[];
   template?: string | null;
+  icon?: string | null;
   is_favorite: boolean;
   updated_at: number; // UTC Unix timestamp in seconds
   deleted_at?: number | null;
@@ -155,6 +157,11 @@ export interface CustomCategory {
   name: string;
   created_at: number;
   updated_at?: number;
+}
+
+export interface BulkLabelUpdateResult {
+  updated: number;
+  skipped_limit: number;
 }
 
 // --------------------------------------------------------------------------

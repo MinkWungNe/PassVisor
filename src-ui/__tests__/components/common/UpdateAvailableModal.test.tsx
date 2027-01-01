@@ -98,4 +98,27 @@ describe("UpdateAvailableModal", () => {
     expect(screen.getByText(/True Portable Mode cannot self-overwrite/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: /Download Update/i })).toBeTruthy();
   });
+
+  it("renders Markdown headings, bold lead-ins, inline code, and escapes raw HTML safely", () => {
+    const { container } = render(
+      <UpdateAvailableModal
+        isOpen={true}
+        updateInfo={{
+          ...SIGNED_UPDATE,
+          notes:
+            "### What's New\n- **Custom Icons:** Fetch favicons or upload `64x64` images.\n- Safe against <script>alert(1)</script> injection.",
+        }}
+        onClose={vi.fn()}
+        onSkipVersion={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole("heading", { level: 4, name: "What's New" })).toBeTruthy();
+    const strongEl = screen.getByText("Custom Icons:");
+    expect(strongEl.tagName).toBe("STRONG");
+    const codeEl = screen.getByText("64x64");
+    expect(codeEl.tagName).toBe("CODE");
+    expect(screen.getByText(/<script>alert\(1\)<\/script>/)).toBeTruthy();
+    expect(container.querySelector("script")).toBeNull();
+  });
 });

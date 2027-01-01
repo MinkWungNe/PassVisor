@@ -33,6 +33,7 @@ import { isAndroidPlatform } from "../../utils/platform";
 import { QrScannerModal } from "./QrScannerModal";
 import { AndroidAppPickerModal } from "./AndroidAppPickerModal";
 import { LabelBar } from "./LabelBar";
+import { EntryIconPicker } from "./EntryIconPicker";
 
 const ANDROID_PACKAGE_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
 
@@ -67,6 +68,9 @@ export interface EntryFormProps {
   hideFooterActions?: boolean;
   externalTitle?: string;
   onExternalTitleChange?: (value: string) => void;
+  externalIcon?: string | null;
+  onExternalIconChange?: (value: string | null) => void;
+  onSuggestedUrlChange?: (url: string) => void;
   externalLabels?: string[];
   onExternalToggleLabel?: (labelName: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -115,6 +119,9 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   hideFooterActions = false,
   externalTitle,
   onExternalTitleChange,
+  externalIcon,
+  onExternalIconChange,
+  onSuggestedUrlChange,
   externalLabels,
   onExternalToggleLabel,
   onDirtyChange,
@@ -155,6 +162,19 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     },
     [isLabelsControlled]
   );
+  const [internalIcon, setInternalIcon] = useState<string | null>(initialEntry?.icon ?? null);
+  const isIconControlled = externalIcon !== undefined;
+  const icon = isIconControlled ? externalIcon : internalIcon;
+  const setIcon = useCallback(
+    (next: string | null) => {
+      if (isIconControlled) {
+        onExternalIconChange?.(next);
+      } else {
+        setInternalIcon(next);
+      }
+    },
+    [isIconControlled, onExternalIconChange]
+  );
   const [fields, setFields] = useState<CustomField[]>([]);
   const [notes, setNotes] = useState("");
   const [androidPackages, setAndroidPackages] = useState<string[]>([]);
@@ -170,6 +190,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   const isMountedRef = useRef(true);
   const addMenuRef = useRef<HTMLDivElement | null>(null);
   const reorderMenuRef = useRef<HTMLDivElement | null>(null);
+  const pendingFocusFieldIdRef = useRef<string | null>(null);
   const fieldsRef = useRef(fields);
   fieldsRef.current = fields;
   const { error, isShaking, triggerError, clearError } = useFormError();
@@ -319,6 +340,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   useEffect(() => {
     if (initialEntry) {
       setTitle(initialEntry.title);
+      setIcon(initialEntry.icon ?? null);
       const resolvedTpl = getEntryTemplate(initialEntry);
       setTemplate(resolvedTpl === "custom" || resolvedTpl === "totp" ? "login" : resolvedTpl);
       setSelectedLabels(
@@ -341,6 +363,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
       const startLabels =
         initialCategory && !isBuiltinTemplate(initialCategory) ? [initialCategory] : [];
       setTitle("");
+      setIcon(null);
       setTemplate(startTpl);
       setSelectedLabels(startLabels);
       setFields(getTemplateFields(startTpl));
@@ -358,12 +381,20 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     onSavingChange?.(isSaving);
   }, [isSaving, onSavingChange]);
 
+  const firstUrlValue =
+    fields.find((f) => f.field_type === "url" && f.value.trim().length > 0)?.value.trim() ?? "";
+
+  useEffect(() => {
+    onSuggestedUrlChange?.(firstUrlValue);
+  }, [firstUrlValue, onSuggestedUrlChange]);
+
   useEffect(() => {
     if (initialEntry && !isPromotingFromTotp) {
       const origLabels = getEntryCategories(initialEntry).filter((c) => !isBuiltinTemplate(c));
       const origPackages = initialEntry.android_packages ?? [];
       const changed =
         title !== initialEntry.title ||
+        (icon ?? null) !== (initialEntry.icon ?? null) ||
         notes !== (initialEntry.notes || "") ||
         JSON.stringify(selectedLabels) !== JSON.stringify(origLabels) ||
         JSON.stringify(androidPackages) !== JSON.stringify(origPackages) ||
@@ -375,6 +406,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
       initialCategory && !isBuiltinTemplate(initialCategory) ? [initialCategory] : [];
     const hasTypedContent =
       title.trim().length > 0 ||
+      Boolean(icon) ||
       notes.trim().length > 0 ||
       fields.some((f) => f.value.trim().length > 0 || f.field_type === "divider") ||
       androidPackages.length > 0 ||
@@ -385,6 +417,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     initialCategory,
     isPromotingFromTotp,
     title,
+    icon,
     notes,
     selectedLabels,
     androidPackages,
@@ -461,31 +494,57 @@ export const EntryForm: React.FC<EntryFormProps> = ({
 
   // --------------------------------------------------------------------------
   // Handler: handleAddField
-  // - Appends a new blank custom field up to MAX_FIELDS_PER_ENTRY.
+  // - Appends a new blank custom field up to MAX_FIELDS_PER_ENTRY and schedules focus/scroll.
   // --------------------------------------------------------------------------
-  const handleAddField = () => {
-    if (fields.length >= MAX_FIELDS_PER_ENTRY) return;
-    const newId = `field_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    setFields((prev) => [
-      ...prev,
-      { id: newId, label: t("form.tplCustomField"), field_type: "text", value: "" },
-    ]);
+  const handleAddField = useCallback(() => {
+    setFields((prev) => {
+      if (prev.length >= MAX_FIELDS_PER_ENTRY) return prev;
+      const newId = `field_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      pendingFocusFieldIdRef.current = newId;
+      return [
+        ...prev,
+        { id: newId, label: t("form.tplCustomField"), field_type: "text", value: "" },
+      ];
+    });
     setIsAddMenuOpen(false);
-  };
+  }, [t]);
 
   // --------------------------------------------------------------------------
   // Handler: handleAddDivider
-  // - Appends a visual divider separator field up to MAX_FIELDS_PER_ENTRY.
+  // - Appends a visual divider separator field up to MAX_FIELDS_PER_ENTRY and schedules scroll.
   // --------------------------------------------------------------------------
-  const handleAddDivider = () => {
-    if (fields.length >= MAX_FIELDS_PER_ENTRY) return;
-    const newId = `divider_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    setFields((prev) => [
-      ...prev,
-      { id: newId, label: "", field_type: "divider", value: "" },
-    ]);
+  const handleAddDivider = useCallback(() => {
+    setFields((prev) => {
+      if (prev.length >= MAX_FIELDS_PER_ENTRY) return prev;
+      const newId = `divider_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      pendingFocusFieldIdRef.current = newId;
+      return [
+        ...prev,
+        { id: newId, label: "", field_type: "divider", value: "" },
+      ];
+    });
     setIsAddMenuOpen(false);
-  };
+  }, []);
+
+  useEffect(() => {
+    const targetId = pendingFocusFieldIdRef.current;
+    if (!targetId) return;
+    const idx = fields.findIndex((f) => f.id === targetId);
+    if (idx === -1) return;
+    pendingFocusFieldIdRef.current = null;
+    const rowEl = fieldRowRefs.current[idx];
+    if (!rowEl) return;
+    if (typeof rowEl.scrollIntoView === "function") {
+      rowEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    if (fields[idx].field_type !== "divider") {
+      const labelInput = rowEl.querySelector<HTMLInputElement>('input[type="text"]');
+      if (labelInput) {
+        labelInput.focus();
+        labelInput.select();
+      }
+    }
+  }, [fields, fieldRowRefs]);
 
   const handleMoveField = (index: number, direction: "up" | "down") => {
     const targetIndex = direction === "up" ? index - 1 : index + 1;
@@ -591,6 +650,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
       category: template,
       categories: finalCategories,
       template,
+      icon: icon ?? null,
       is_favorite: initialEntry ? initialEntry.is_favorite : false,
       fields,
       notes: notes.trim() || undefined,
@@ -634,22 +694,35 @@ export const EntryForm: React.FC<EntryFormProps> = ({
               : "flex flex-col"
           }
         >
-          <Input
-            label={t("form.titleLabel")}
-            value={title}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              if (error) clearError();
-            }}
-            placeholder={t("form.titlePlaceholder")}
-            maxLength={MAX_TITLE_CHARS}
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-            spotlight
-            autoFocus
-            required
-          />
+          <div className="flex items-end gap-2.5">
+            <EntryIconPicker
+              template={template}
+              icon={icon}
+              suggestedUrl={firstUrlValue}
+              onChange={setIcon}
+              sizeClass="w-[38px] h-[38px] rounded-xl"
+              fallbackSize={17}
+              disabled={isSaving}
+            />
+            <div className="flex-1 min-w-0">
+              <Input
+                label={t("form.titleLabel")}
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  if (error) clearError();
+                }}
+                placeholder={t("form.titlePlaceholder")}
+                maxLength={MAX_TITLE_CHARS}
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                spotlight
+                autoFocus
+                required
+              />
+            </div>
+          </div>
           {!initialEntry && onChangeTemplate && (
             <div className="flex flex-col gap-1.5 w-full text-left">
               <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400 select-none tracking-wide">
@@ -756,10 +829,6 @@ export const EntryForm: React.FC<EntryFormProps> = ({
               >
                 <Plus size={14} />
                 <span>{t("form.addMenu")}</span>
-                <ChevronDown
-                  size={12}
-                  className={`transition-transform duration-150 ${isAddMenuOpen ? "rotate-180" : ""}`}
-                />
               </button>
 
               {isAddMenuOpen && fields.length < MAX_FIELDS_PER_ENTRY && (
@@ -1023,6 +1092,64 @@ export const EntryForm: React.FC<EntryFormProps> = ({
             );
           })}
         </div>
+
+        {/* Inline Bottom Quick-Add Bar (always reachable right after the last field) */}
+        <Tooltip
+          content={t("form.maxFieldsTitle")}
+          placement="top"
+          disabled={fields.length < MAX_FIELDS_PER_ENTRY}
+        >
+          <div className="grid grid-cols-2 gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={handleAddField}
+              disabled={fields.length >= MAX_FIELDS_PER_ENTRY}
+              className={`group spotlight-card relative h-9 px-3 rounded-xl border border-transparent flex items-center justify-center gap-1.5 text-xs font-medium transition-colors ${
+                fields.length >= MAX_FIELDS_PER_ENTRY
+                  ? "text-zinc-400 dark:text-zinc-600 cursor-not-allowed"
+                  : "text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100/70 dark:hover:bg-zinc-900 cursor-pointer"
+              }`}
+            >
+              <SpotlightBorder
+                radius={12}
+                glowSize={115}
+                strokeWidth={1.25}
+                dashArray="6 4"
+                baseStrokeClassName={
+                  fields.length >= MAX_FIELDS_PER_ENTRY
+                    ? "text-zinc-200 dark:text-zinc-800"
+                    : "text-zinc-300 dark:text-zinc-700/90 group-hover:text-zinc-400 dark:group-hover:text-zinc-600"
+                }
+              />
+              <Plus size={13} className="shrink-0" />
+              <span className="truncate">{t("form.tplCustomField")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleAddDivider}
+              disabled={fields.length >= MAX_FIELDS_PER_ENTRY}
+              className={`group spotlight-card relative h-9 px-3 rounded-xl border border-transparent flex items-center justify-center gap-1.5 text-xs font-medium transition-colors ${
+                fields.length >= MAX_FIELDS_PER_ENTRY
+                  ? "text-zinc-400 dark:text-zinc-600 cursor-not-allowed"
+                  : "text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100/70 dark:hover:bg-zinc-900 cursor-pointer"
+              }`}
+            >
+              <SpotlightBorder
+                radius={12}
+                glowSize={115}
+                strokeWidth={1.25}
+                dashArray="6 4"
+                baseStrokeClassName={
+                  fields.length >= MAX_FIELDS_PER_ENTRY
+                    ? "text-zinc-200 dark:text-zinc-800"
+                    : "text-zinc-300 dark:text-zinc-700/90 group-hover:text-zinc-400 dark:group-hover:text-zinc-600"
+                }
+              />
+              <SeparatorHorizontal size={13} className="shrink-0" />
+              <span className="truncate">{t("form.addDivider")}</span>
+            </button>
+          </div>
+        </Tooltip>
       </div>
 
       {/* Linked Android Apps (Android only; hidden on Desktop while preserving array) */}

@@ -13,6 +13,7 @@ import { Button } from "../common/Button";
 import { Tooltip } from "../common/Tooltip";
 import { getCategoryIcon } from "../common/categoryIcon";
 import { EntryForm } from "./EntryForm";
+import { EntryIconPicker } from "./EntryIconPicker";
 import { LabelBar } from "./LabelBar";
 import { TemplatePickerContent } from "./TemplatePickerContent";
 import { useI18n } from "../../i18n";
@@ -55,6 +56,8 @@ export const EntryFormModal: React.FC<EntryFormModalProps> = ({
   const [isTemplateMenuOpen, setIsTemplateMenuOpen] = useState(false);
   const [templateMenuPos, setTemplateMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
+  const [draftIcon, setDraftIcon] = useState<string | null>(null);
+  const [suggestedUrl, setSuggestedUrl] = useState("");
   const [draftLabels, setDraftLabels] = useState<string[]>([]);
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -66,12 +69,18 @@ export const EntryFormModal: React.FC<EntryFormModalProps> = ({
       setIsTemplateMenuOpen(false);
       setTemplateMenuPos(null);
       setDraftTitle("");
+      setDraftIcon(null);
+      setSuggestedUrl("");
       setDraftLabels([]);
       setIsDirty(false);
       setIsSaving(false);
       setIsDiscardConfirmOpen(false);
     } else {
       setDraftTitle(initialEntry?.title ?? "");
+      setDraftIcon(initialEntry?.icon ?? null);
+      setSuggestedUrl(
+        initialEntry?.fields.find((f) => f.field_type === "url" && f.value.trim().length > 0)?.value.trim() ?? ""
+      );
       if (initialEntry) {
         setDraftLabels(
           getEntryCategories(initialEntry).filter((c) => !isBuiltinTemplate(c))
@@ -198,14 +207,17 @@ export const EntryFormModal: React.FC<EntryFormModalProps> = ({
         headerContent={
           showTemplatePicker ? undefined : (
             <div className="flex flex-col gap-2.5 flex-1 min-w-0">
-              {/* Row 1: Compact 32x32 icon + primary Title (aligned with Close button) */}
+              {/* Row 1: Compact 32x32 clickable Icon Picker + primary Title (aligned with Close button) */}
               <div className="flex items-center gap-2.5 min-w-0">
-                <div
-                  aria-hidden="true"
-                  className="w-8 h-8 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 flex items-center justify-center shrink-0 shadow-xs"
-                >
-                  {getCategoryIcon(activeTemplate, 16)}
-                </div>
+                <EntryIconPicker
+                  template={activeTemplate}
+                  icon={draftIcon}
+                  suggestedUrl={suggestedUrl}
+                  onChange={setDraftIcon}
+                  sizeClass="w-8 h-8 rounded-lg"
+                  fallbackSize={16}
+                  disabled={isSaving}
+                />
                 <div className="flex-1 min-w-0 flex items-center">
                   <div
                     onMouseDown={(e) => {
@@ -348,6 +360,9 @@ export const EntryFormModal: React.FC<EntryFormModalProps> = ({
             hideFooterActions
             externalTitle={draftTitle}
             onExternalTitleChange={setDraftTitle}
+            externalIcon={draftIcon}
+            onExternalIconChange={setDraftIcon}
+            onSuggestedUrlChange={setSuggestedUrl}
             externalLabels={isPromotingFromTotp ? undefined : draftLabels}
             onExternalToggleLabel={isPromotingFromTotp ? undefined : handleToggleDraftLabel}
             initialEntry={initialEntry}
@@ -395,6 +410,8 @@ export const EntryFormModal: React.FC<EntryFormModalProps> = ({
                     setIsTemplateMenuOpen(false);
                     if (tpl !== pickedTemplate) {
                       setDraftTitle("");
+                      setDraftIcon(null);
+                      setSuggestedUrl("");
                       setDraftLabels(
                         initialCategory && !isBuiltinTemplate(initialCategory)
                           ? [initialCategory]

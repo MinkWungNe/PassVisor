@@ -10,6 +10,7 @@ import { Download, ExternalLink, RefreshCw, Sparkles } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Modal } from "./Modal";
 import { Button } from "./Button";
+import { ReleaseNotesMarkdown } from "./ReleaseNotesMarkdown";
 import { useI18n } from "../../i18n";
 import {
   type AppUpdateInfo,
@@ -181,8 +182,8 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
             <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
               {t("updater.whatsNewLabel")}
             </span>
-            <div className="max-h-48 overflow-y-auto p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-700 dark:text-zinc-300 whitespace-pre-wrap leading-relaxed">
-              {updateInfo.notes}
+            <div className="max-h-60 overflow-y-auto p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800">
+              <ReleaseNotesMarkdown content={updateInfo.notes} />
             </div>
           </div>
         )}

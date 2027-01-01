@@ -36,7 +36,7 @@ import {
   KeyRound,
 } from "lucide-react";
 import { AttachmentMeta, getEntryCategories, getEntryTemplate, isBuiltinTemplate, PasskeySummary, VaultEntry, CustomField } from "../../types";
-import { getCategoryIcon } from "../common/categoryIcon";
+import { EntryIcon } from "../common/EntryIcon";
 import { LabelIcon } from "../common/LabelIcon";
 import { getLabelStyle, LABEL_COLOR_TOKENS, useLabelStylesVersion } from "../../services/labelStyles";
 import { calculatePasswordStrength } from "../../services/passwordGen";
@@ -441,8 +441,13 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 sm:gap-3 min-w-0">
           {/* Identity Icon & Title Group */}
           <div className="flex items-center gap-3 min-w-0 flex-1">
-            <div className="w-11 h-11 rounded-2xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/90 dark:border-zinc-700/80 flex items-center justify-center text-zinc-700 dark:text-zinc-200 shrink-0 shadow-xs">
-              {getCategoryIcon(getEntryTemplate(entry), 20)}
+            <div className="w-11 h-11 rounded-2xl overflow-hidden bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/90 dark:border-zinc-700/80 flex items-center justify-center text-zinc-700 dark:text-zinc-200 shrink-0 shadow-xs">
+              <EntryIcon
+                template={getEntryTemplate(entry)}
+                icon={entry.icon}
+                fallbackSize={20}
+                paddingClass="p-1.5"
+              />
             </div>
             <div className="flex flex-col min-w-0 flex-1">
               <h2

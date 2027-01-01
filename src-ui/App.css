@@ -233,8 +233,8 @@ html.tray-menu-root #root {
 }
 
 @media (min-width: 768px) and (hover: hover) and (pointer: fine) {
-  .overflow-y-auto:not(.scrollbar-none),
-  .overflow-auto:not(.scrollbar-none) {
+  .overflow-y-auto:not(.scrollbar-none):not(.scrollbar-compact),
+  .overflow-auto:not(.scrollbar-none):not(.scrollbar-compact) {
     scrollbar-gutter: stable;
   }
 }
@@ -292,6 +292,21 @@ html.tray-menu-root #root {
   border: 2px solid transparent;
   border-right-width: 3px;
   background-clip: content-box;
+}
+
+/* Compact 6px scrollbar for dropdowns, popovers, and small lists (zero permanent right gutter) */
+.scrollbar-compact::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.scrollbar-compact::-webkit-scrollbar-track {
+  margin-block: 12px;
+}
+
+.scrollbar-compact::-webkit-scrollbar-thumb {
+  border-width: 1px;
+  border-right-width: 1.5px;
 }
 
 @media (hover: hover) {

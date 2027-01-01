@@ -7,7 +7,7 @@
 
 import React, { useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
-import { BuiltinTemplate, CustomCategory, EntrySortBy, isBuiltinTemplate, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
+import { BuiltinTemplate, BulkLabelUpdateResult, CustomCategory, EntrySortBy, isBuiltinTemplate, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
 import { ThemeMode } from "../../hooks/useTheme";
 import { useI18n } from "../../i18n";
 import { MobileAppBar } from "../mobile/MobileAppBar";
@@ -101,7 +101,11 @@ export interface MobileShellProps {
   sortBy?: EntrySortBy;
   onSortChange?: (sort: EntrySortBy) => void;
   onDuplicateEntry?: (id: string) => void;
-  onBulkMoveCategory?: (ids: string[], category: string) => Promise<number>;
+  onBulkUpdateLabels?: (
+    ids: string[],
+    addLabels: string[],
+    removeLabels: string[]
+  ) => Promise<BulkLabelUpdateResult>;
   onBulkSoftDelete?: (ids: string[]) => Promise<number>;
   onBulkRestore?: (ids: string[]) => Promise<number>;
   sharedOverlays: React.ReactNode;
@@ -193,7 +197,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   sortBy = "favorites_first",
   onSortChange,
   onDuplicateEntry,
-  onBulkMoveCategory,
+  onBulkUpdateLabels,
   onBulkSoftDelete,
   onBulkRestore,
   sharedOverlays,
@@ -426,7 +430,8 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                 sortBy={sortBy}
                 onSortChange={onSortChange}
                 customCategories={customCategories}
-                onBulkMoveCategory={onBulkMoveCategory}
+                onOpenCreateCategory={onOpenCreateCategory}
+                onBulkUpdateLabels={onBulkUpdateLabels}
                 onBulkSoftDelete={onBulkSoftDelete}
                 onBulkRestore={onBulkRestore}
                 afterSearch={

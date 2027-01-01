@@ -459,4 +459,29 @@ describe("EntryForm", () => {
     labels = (screen.getAllByPlaceholderText("Field Label") as HTMLInputElement[]).map((i) => i.value);
     expect(labels).toEqual(["Alpha", "Beta"]);
   });
+
+  it("exposes bottom quick-add buttons for Custom Field and Divider", () => {
+    render(
+      <EntryForm
+        initialEntry={{
+          id: "quick-add",
+          title: "Quick Add",
+          category: "login",
+          is_favorite: false,
+          fields: [{ id: "f1", label: "Username", field_type: "text", value: "alice" }],
+          created_at: 1000,
+          updated_at: 1000,
+        }}
+        onSave={vi.fn(async () => true)}
+        onCancel={vi.fn()}
+        onOpenGeneratorForField={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Custom Field" }));
+    expect(screen.getAllByPlaceholderText("Field Label")).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Divider" }));
+    expect(screen.getByRole("separator")).toBeTruthy();
+  });
 });

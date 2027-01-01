@@ -19,10 +19,13 @@ export type DevScreenTarget =
   | "generator"
   | "settings"
   | "new-item"
+  | "edit-item"
   | "new-totp"
   | "new-category"
   | "generator-modal"
   | "shortcuts"
+  | "update-modal"
+  | "update-portable"
   | "sync-settings"
   | "sync-empty"
   | "sync-replace"
@@ -67,10 +70,13 @@ const SCREEN_GROUPS: DevScreenGroup[] = [
     title: "Modals",
     options: [
       { id: "new-item", label: "New Item" },
+      { id: "edit-item", label: "Edit Item" },
       { id: "new-totp", label: "New 2FA" },
       { id: "new-category", label: "New Cat" },
       { id: "generator-modal", label: "Gen Modal" },
       { id: "shortcuts", label: "Shortcuts" },
+      { id: "update-modal", label: "Update" },
+      { id: "update-portable", label: "Update Port." },
       { id: "sync-settings", label: "Sync" },
       { id: "sync-empty", label: "Sync Empty" },
       { id: "sync-replace", label: "Sync Replace" },

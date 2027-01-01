@@ -5,7 +5,7 @@
 // ============================================================================
 
 import React from "react";
-import { CustomCategory, EntrySortBy, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
+import { BulkLabelUpdateResult, CustomCategory, EntrySortBy, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
 import { ThemeMode } from "../../hooks/useTheme";
 import { useDesktopSplitters } from "../../hooks/useDesktopSplitters";
 import { TitleBar } from "../common/TitleBar";
@@ -89,7 +89,11 @@ export interface DesktopShellProps {
   sortBy?: EntrySortBy;
   onSortChange?: (sort: EntrySortBy) => void;
   onDuplicateEntry?: (id: string) => void;
-  onBulkMoveCategory?: (ids: string[], category: string) => Promise<number>;
+  onBulkUpdateLabels?: (
+    ids: string[],
+    addLabels: string[],
+    removeLabels: string[]
+  ) => Promise<BulkLabelUpdateResult>;
   onBulkSoftDelete?: (ids: string[]) => Promise<number>;
   onBulkRestore?: (ids: string[]) => Promise<number>;
   sharedOverlays: React.ReactNode;
@@ -174,7 +178,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   sortBy = "favorites_first",
   onSortChange,
   onDuplicateEntry,
-  onBulkMoveCategory,
+  onBulkUpdateLabels,
   onBulkSoftDelete,
   onBulkRestore,
   sharedOverlays,
@@ -277,7 +281,8 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
               sortBy={sortBy}
               onSortChange={onSortChange}
               customCategories={customCategories}
-              onBulkMoveCategory={onBulkMoveCategory}
+              onOpenCreateCategory={onOpenCreateCategory}
+              onBulkUpdateLabels={onBulkUpdateLabels}
               onBulkSoftDelete={onBulkSoftDelete}
               onBulkRestore={onBulkRestore}
             />

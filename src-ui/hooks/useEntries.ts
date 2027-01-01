@@ -9,6 +9,7 @@ import {
   bulkMoveCategory,
   bulkRestoreEntries,
   bulkSoftDeleteEntries,
+  bulkUpdateEntryLabels,
   createCategory,
   createEntry,
   deleteCategory,
@@ -28,6 +29,7 @@ import {
   updateEntry,
 } from "../services/tauriApi";
 import {
+  BulkLabelUpdateResult,
   CustomCategory,
   EntrySortBy,
   getEntryCategories,
@@ -63,6 +65,11 @@ export interface EntriesHookState {
   saveEntry: (entry: VaultEntry, isNew: boolean) => Promise<boolean>;
   duplicateVaultEntry: (id: string) => Promise<VaultEntry | null>;
   bulkMoveEntriesCategory: (ids: string[], category: string) => Promise<number>;
+  bulkUpdateEntriesLabels: (
+    ids: string[],
+    addLabels: string[],
+    removeLabels: string[]
+  ) => Promise<BulkLabelUpdateResult>;
   bulkRemoveEntries: (ids: string[]) => Promise<number>;
   bulkRestoreTrashedEntries: (ids: string[]) => Promise<number>;
   removeEntry: (id: string) => Promise<boolean>;
@@ -103,7 +110,7 @@ function sortHeaders(list: VaultEntryHeader[], sortBy: EntrySortBy = "favorites_
         if (a.is_favorite !== b.is_favorite) {
           return a.is_favorite ? -1 : 1;
         }
-        return b.updated_at - a.updated_at;
+        return a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
     }
   });
 }
@@ -323,9 +330,12 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
       return trashedHeaders.filter((item) => item.title.toLowerCase().includes(queryLower));
     }
 
-    const metaById = new Map<string, { categories: string[]; template: string | null | undefined }>();
+    const metaById = new Map<
+      string,
+      { categories: string[]; template: string | null | undefined; icon: string | null | undefined }
+    >();
     for (const h of vaultHeaders) {
-      metaById.set(h.id, { categories: getEntryCategories(h), template: h.template });
+      metaById.set(h.id, { categories: getEntryCategories(h), template: h.template, icon: h.icon });
     }
 
     const source = queryLower
@@ -340,6 +350,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
                   ? item.categories
                   : cached?.categories ?? getEntryCategories(item),
               template: item.template ?? cached?.template ?? null,
+              icon: item.icon ?? cached?.icon ?? null,
             };
           })
       : vaultHeaders;
@@ -451,6 +462,34 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
         logSafeError("Failed to bulk move entries:", err);
         setError(getErrorMessage(err));
         return 0;
+      }
+    },
+    [selectedId, selectEntryById, reloadHeaders]
+  );
+
+  // --------------------------------------------------------------------------
+  // Handler: bulkUpdateEntriesLabels
+  // - Adds and/or removes custom labels on multiple entries atomically.
+  // --------------------------------------------------------------------------
+  const bulkUpdateEntriesLabels = useCallback(
+    async (
+      ids: string[],
+      addLabels: string[],
+      removeLabels: string[]
+    ): Promise<BulkLabelUpdateResult> => {
+      try {
+        const result = await bulkUpdateEntryLabels(ids, addLabels, removeLabels);
+        if (result.updated > 0) {
+          if (selectedId && ids.includes(selectedId)) {
+            await selectEntryById(selectedId);
+          }
+          await reloadHeaders();
+        }
+        return result;
+      } catch (err: unknown) {
+        logSafeError("Failed to bulk update entry labels:", err);
+        setError(getErrorMessage(err));
+        return { updated: 0, skipped_limit: 0 };
       }
     },
     [selectedId, selectEntryById, reloadHeaders]
@@ -752,6 +791,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     saveEntry,
     duplicateVaultEntry,
     bulkMoveEntriesCategory,
+    bulkUpdateEntriesLabels,
     bulkRemoveEntries,
     bulkRestoreTrashedEntries,
     removeEntry,

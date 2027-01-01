@@ -11,6 +11,7 @@ import {
   BackupPreview,
   BiometricStatus,
   BreachCheckReport,
+  BulkLabelUpdateResult,
   ConflictMode,
   CustomCategory,
   ExportFormat,
@@ -1966,6 +1967,127 @@ class MockVaultService {
     }
     this.persist();
     return moved;
+  }
+
+  async bulkUpdateEntryLabels(
+    ids: string[],
+    addLabels: string[],
+    removeLabels: string[]
+  ): Promise<BulkLabelUpdateResult> {
+    const idSet = new Set(ids);
+    const validMap = new Map<string, string>();
+    for (const c of this.categories) {
+      validMap.set(c.name.toLowerCase(), c.name);
+    }
+    const resolvedAdds: string[] = [];
+    const addSeen = new Set<string>();
+    for (const raw of addLabels) {
+      const trimmed = raw.trim();
+      const lower = trimmed.toLowerCase();
+      if (!trimmed || isBuiltinTemplate(lower) || addSeen.has(lower)) continue;
+      const canonical = validMap.get(lower);
+      if (!canonical) throw new Error(`Target label '${trimmed}' does not exist.`);
+      addSeen.add(lower);
+      resolvedAdds.push(canonical);
+    }
+    const removeSet = new Set(
+      removeLabels
+        .map((r) => r.trim().toLowerCase())
+        .filter((l) => l && !isBuiltinTemplate(l) && !addSeen.has(l))
+    );
+    if (resolvedAdds.length === 0 && removeSet.size === 0) {
+      return { updated: 0, skipped_limit: 0 };
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    let updated = 0;
+    let skipped_limit = 0;
+    for (const e of this.entries) {
+      if (!idSet.has(e.id) || e.deleted_at || e.category.toLowerCase() === "totp") continue;
+      const tpl = getEntryTemplate(e);
+      const primary = tpl !== "custom" ? tpl : e.category;
+      const orig = getEntryCategories(e);
+      const next: string[] = [primary];
+      const seen = new Set<string>([primary.toLowerCase()]);
+      for (const c of orig) {
+        const lower = c.toLowerCase();
+        if (isBuiltinTemplate(lower) || removeSet.has(lower)) continue;
+        if (!seen.has(lower) && next.length < 20) {
+          seen.add(lower);
+          next.push(c);
+        }
+      }
+      let hitLimit = false;
+      for (const a of resolvedAdds) {
+        const lower = a.toLowerCase();
+        if (seen.has(lower)) continue;
+        if (next.length >= 20) {
+          hitLimit = true;
+          continue;
+        }
+        seen.add(lower);
+        next.push(a);
+      }
+      if (hitLimit) skipped_limit += 1;
+      if (JSON.stringify(next) !== JSON.stringify(orig)) {
+        e.categories = next;
+        if (!e.template && tpl !== "custom") e.template = tpl;
+        e.updated_at = now;
+        updated += 1;
+      }
+    }
+    this.persist();
+    return { updated, skipped_limit };
+  }
+
+  async fetchWebsiteFavicon(url: string): Promise<string> {
+    const trimmed = url.trim();
+    if (!trimmed || trimmed.toLowerCase().includes("fail")) {
+      throw new Error("Could not load favicon.");
+    }
+    const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    let hostname = "";
+    try {
+      const parsed = new URL(normalized);
+      hostname = parsed.hostname.replace(/^www\./i, "");
+    } catch {
+      throw new Error("Invalid URL.");
+    }
+    if (
+      !hostname ||
+      !hostname.includes(".") ||
+      hostname === "localhost" ||
+      hostname.endsWith(".local") ||
+      hostname.endsWith(".invalid")
+    ) {
+      throw new Error("Private, local, or invalid URL.");
+    }
+
+    // Browser dev preview cannot bypass CORS; generate a crisp 64x64 monogram PNG for UI testing
+    if (typeof document !== "undefined") {
+      const canvas = document.createElement("canvas");
+      canvas.width = 64;
+      canvas.height = 64;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        const palette = ["#18181b", "#0f766e", "#1d4ed8", "#7c3aed", "#b45309", "#be123c"];
+        let hash = 0;
+        for (let i = 0; i < hostname.length; i += 1) {
+          hash = (hash * 31 + hostname.charCodeAt(i)) >>> 0;
+        }
+        ctx.fillStyle = palette[hash % palette.length];
+        ctx.beginPath();
+        ctx.roundRect(0, 0, 64, 64, 14);
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "700 32px system-ui, -apple-system, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(hostname.charAt(0).toUpperCase(), 32, 34);
+        return canvas.toDataURL("image/png");
+      }
+    }
+    return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
   }
 
   async bulkSoftDeleteEntries(ids: string[]): Promise<number> {
