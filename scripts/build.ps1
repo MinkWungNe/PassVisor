@@ -66,7 +66,7 @@ function Show-Usage {
   Write-Host "  -AndroidTarget    'aarch64' (default) or 'universal'"
   Write-Host "  -Checksums        Generate .builds\SHA256SUMS.txt after build"
   Write-Host "  -UpdaterKeyPath   Optional path to Tauri Ed25519 private key (or set PASSVISOR_UPDATER_KEY_PATH in .env)"
-  Write-Host "  -ReleaseNotesFile Optional path to plain-text bullet notes embedded in .builds\latest.json"
+  Write-Host "  -ReleaseNotesFile Optional path to curated Markdown notes embedded in .builds\latest.json"
   Write-Host "  -DryRun           Validate environment and print build plan without compiling"
   Write-Host "  -Help             Show this help message"
   Write-Host ""
@@ -516,9 +516,18 @@ try {
         $updaterNotes = "PassVisor v$Version release. See GitHub Release notes for full details."
         if ($ReleaseNotesFile) {
           if (-not (Test-Path $ReleaseNotesFile)) { throw "Release notes file not found: $ReleaseNotesFile" }
-          $updaterNotes = (Get-Content $ReleaseNotesFile -Raw -Encoding UTF8).Trim() -replace "`r`n", "`n"
+          $updaterNotes = (Get-Content $ReleaseNotesFile -Raw -Encoding UTF8).Trim() -replace "`r`n?", "`n"
+          if ([string]::IsNullOrWhiteSpace($updaterNotes)) {
+            throw "Release notes file is empty: $ReleaseNotesFile"
+          }
+          if ($updaterNotes -match '<[a-zA-Z!/][^>]*>') {
+            Write-Warn "Release notes file contains raw HTML-like tags; ReleaseNotesMarkdown treats them as literal text. Remove HTML tags."
+          }
+          if ($updaterNotes -match '!\[[^\]]*\]\([^)]+\)|\[[^\]]+\]\(https?://') {
+            Write-Warn "Release notes file contains Markdown links/images, which are disallowed in latest.json notes."
+          }
         } else {
-          Write-Warn "No -ReleaseNotesFile provided; .builds\latest.json uses placeholder notes. Replace 'notes' with concise plain-text bullets before publishing."
+          Write-Warn "No -ReleaseNotesFile provided; .builds\latest.json uses placeholder notes. Pass curated Markdown notes before publishing."
         }
         $latestManifest = [ordered]@{
           version   = "v$Version"
