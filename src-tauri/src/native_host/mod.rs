@@ -517,6 +517,7 @@ pub fn handle_native_request_json(
                 android_packages: Vec::new(),
                 categories: Vec::new(),
                 template: None,
+                icon: None,
                 created_at: now,
                 updated_at: now,
             };
@@ -995,6 +996,7 @@ mod tests {
                 android_packages: Vec::new(),
                 categories: Vec::new(),
                 template: None,
+                icon: None,
                 created_at: 100,
                 updated_at: 100,
             },
@@ -1061,6 +1063,7 @@ mod tests {
                 android_packages: vec![],
                 categories: vec![],
                 template: None,
+                icon: None,
                 created_at: 1000,
                 updated_at: 1000,
             },

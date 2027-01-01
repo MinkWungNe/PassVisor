@@ -273,6 +273,8 @@ pub fn run() {
             commands::entries::empty_trash,
             commands::entries::duplicate_entry,
             commands::entries::bulk_move_category,
+            commands::entries::bulk_update_entry_labels,
+            commands::entries::fetch_website_favicon,
             commands::entries::bulk_soft_delete_entries,
             commands::entries::bulk_restore_entries,
             commands::attachments::list_entry_attachments,

@@ -34,6 +34,8 @@ struct VaultItemPayloadRef<'a> {
     android_packages: &'a [String],
     categories: &'a [String],
     template: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon: Option<&'a str>,
     passkeys: &'a [PasskeyCredential],
 }
 
@@ -161,6 +163,7 @@ pub fn create_entry(
         android_packages: &normalized_packages,
         categories: &normalized_categories,
         template: resolved_template.as_deref(),
+        icon: entry.icon.as_deref(),
         passkeys: &[],
     };
 
@@ -251,6 +254,7 @@ pub fn get_entry_by_id(
             android_packages: std::mem::take(&mut payload.android_packages),
             categories: resolved_categories,
             template: resolved_template,
+            icon: payload.icon.take(),
             created_at,
             updated_at,
         }))
@@ -287,6 +291,7 @@ pub fn list_entry_headers(conn: &Connection) -> Result<Vec<VaultEntryHeader>, Db
             deleted_at: None,
             categories: Vec::new(),
             template: None,
+            icon: None,
         })
     })?;
 
@@ -336,10 +341,11 @@ pub fn list_entry_headers_with_meta(
     let mut headers = Vec::new();
     for row in rows {
         let (id, title, category, is_fav, encrypted_data, updated_at) = row?;
-        let (categories, template) = if encrypted_data.is_empty() {
+        let (categories, template, icon) = if encrypted_data.is_empty() {
             (
                 sanitize_entry_categories(&category, &[]),
                 normalize_optional_template(None, &category),
+                None,
             )
         } else {
             let decrypted_bytes = cipher::decrypt(master_key, &encrypted_data)?;
@@ -349,7 +355,8 @@ pub fn list_entry_headers_with_meta(
                 .take()
                 .or_else(|| normalize_optional_template(None, &category));
             let cats = sanitize_entry_categories(&category, &payload.categories);
-            (cats, tpl)
+            let icon = payload.icon.take();
+            (cats, tpl, icon)
         };
         headers.push(VaultEntryHeader {
             id,
@@ -360,6 +367,7 @@ pub fn list_entry_headers_with_meta(
             deleted_at: None,
             categories,
             template,
+            icon,
         });
     }
 
@@ -493,6 +501,7 @@ pub fn update_entry(
         android_packages: &merged_android_packages,
         categories: &merged_categories,
         template: merged_template.as_deref(),
+        icon: entry.icon.as_deref(),
         passkeys: &existing_passkeys,
     };
     let json_bytes = Zeroizing::new(serde_json::to_vec(&payload)?);
@@ -585,6 +594,7 @@ pub fn list_trashed_entries(conn: &Connection) -> Result<Vec<VaultEntryHeader>, 
             deleted_at: row.get(5)?,
             categories: Vec::new(),
             template: None,
+            icon: None,
         })
     })?;
 
@@ -720,6 +730,7 @@ pub fn duplicate_entry(
         android_packages: source.android_packages.clone(),
         categories: source.categories.clone(),
         template: source.template.clone(),
+        icon: source.icon.clone(),
         created_at: now,
         updated_at: now,
     };
@@ -782,6 +793,199 @@ pub fn bulk_move_category(
     }
     tx.commit()?;
     Ok(moved)
+}
+
+/// Outcome of an atomic bulk label add/remove operation across active entries.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BulkLabelUpdateResult {
+    pub updated: usize,
+    pub skipped_limit: usize,
+}
+
+// ----------------------------------------------------------------------------
+// 11b. bulk_update_entry_labels
+// - Atomically adds and/or removes custom labels inside each active non-TOTP
+//   entry's encrypted payload without altering its immutable template or fields.
+//
+// Args:
+//   - conn: Active SQLite connection.
+//   - master_key: Active 32-byte vault master key.
+//   - ids: Slice of entry UUIDs to update.
+//   - add_labels: Custom label names to add to each entry.
+//   - remove_labels: Custom label names to remove from each entry.
+//
+// Return:
+//   - Result<BulkLabelUpdateResult, DbError>: Counts of updated entries and
+//     entries that hit `MAX_CATEGORIES_PER_ENTRY`.
+// ----------------------------------------------------------------------------
+pub fn bulk_update_entry_labels(
+    conn: &Connection,
+    master_key: &[u8; 32],
+    ids: &[String],
+    add_labels: &[String],
+    remove_labels: &[String],
+) -> Result<BulkLabelUpdateResult, DbError> {
+    if ids.is_empty() || (add_labels.is_empty() && remove_labels.is_empty()) {
+        return Ok(BulkLabelUpdateResult {
+            updated: 0,
+            skipped_limit: 0,
+        });
+    }
+
+    let mut resolved_adds: Vec<String> = Vec::new();
+    let mut add_seen: HashSet<String> = HashSet::new();
+    for raw in add_labels {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_lowercase();
+        if is_builtin_category(&lower) {
+            return Err(DbError::InvalidCategoryName(format!(
+                "Cannot assign built-in template '{}' as a label.",
+                trimmed
+            )));
+        }
+        if !add_seen.insert(lower) {
+            continue;
+        }
+        let active_custom: Option<String> = conn
+            .query_row(
+                "SELECT name FROM categories WHERE deleted_at IS NULL AND LOWER(name) = LOWER(?1)",
+                params![trimmed],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let canonical = active_custom.ok_or_else(|| {
+            DbError::InvalidCategoryName(format!("Target label '{}' does not exist.", trimmed))
+        })?;
+        resolved_adds.push(canonical);
+    }
+
+    let mut remove_set: HashSet<String> = HashSet::new();
+    for raw in remove_labels {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_lowercase();
+        if !is_builtin_category(&lower) {
+            remove_set.insert(lower);
+        }
+    }
+
+    if resolved_adds.is_empty() && remove_set.is_empty() {
+        return Ok(BulkLabelUpdateResult {
+            updated: 0,
+            skipped_limit: 0,
+        });
+    }
+
+    // If a label is listed in both add and remove, explicit add takes precedence
+    for added in &resolved_adds {
+        remove_set.remove(&added.to_lowercase());
+    }
+
+    let now = current_unix_timestamp();
+    let device_id = get_or_create_local_device_id(conn)?;
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let mut updated = 0usize;
+    let mut skipped_limit = 0usize;
+    let mut seen_ids: HashSet<&str> = HashSet::new();
+
+    for id in ids {
+        if !seen_ids.insert(id.as_str()) {
+            continue;
+        }
+        let row_opt: Option<(String, Vec<u8>)> = tx
+            .query_row(
+                "SELECT category, encrypted_data
+                 FROM entries
+                 WHERE id = ?1 AND deleted_at IS NULL AND purged_at IS NULL AND LOWER(category) != 'totp'",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+
+        let (category, encrypted_data) = match row_opt {
+            Some(r) => r,
+            None => continue,
+        };
+        if encrypted_data.is_empty() {
+            continue;
+        }
+
+        let decrypted = cipher::decrypt(master_key, &encrypted_data)?;
+        let mut payload: VaultItemPayload = serde_json::from_slice(&decrypted)?;
+        let resolved_tpl = payload
+            .template
+            .clone()
+            .or_else(|| normalize_optional_template(None, &category));
+
+        let original_cats = sanitize_entry_categories(&category, &payload.categories);
+        let mut next_cats: Vec<String> = Vec::with_capacity(original_cats.len() + resolved_adds.len());
+        let mut next_seen: HashSet<String> = HashSet::new();
+
+        // Keep immutable primary template/category first
+        let primary = resolved_tpl.as_deref().unwrap_or(&category);
+        if !primary.trim().is_empty() {
+            next_seen.insert(primary.trim().to_lowercase());
+            next_cats.push(primary.trim().to_string());
+        }
+
+        // Keep existing custom labels that are not being removed
+        for existing in &original_cats {
+            let lower = existing.to_lowercase();
+            if is_builtin_category(&lower) || remove_set.contains(&lower) {
+                continue;
+            }
+            if next_seen.insert(lower) && next_cats.len() < MAX_CATEGORIES_PER_ENTRY {
+                next_cats.push(existing.clone());
+            }
+        }
+
+        // Append newly added custom labels up to MAX_CATEGORIES_PER_ENTRY
+        let mut hit_limit = false;
+        for add_lbl in &resolved_adds {
+            let lower = add_lbl.to_lowercase();
+            if next_seen.contains(&lower) {
+                continue;
+            }
+            if next_cats.len() >= MAX_CATEGORIES_PER_ENTRY {
+                hit_limit = true;
+                continue;
+            }
+            next_seen.insert(lower);
+            next_cats.push(add_lbl.clone());
+        }
+
+        if hit_limit {
+            skipped_limit += 1;
+        }
+
+        if next_cats == original_cats && payload.template == resolved_tpl {
+            continue;
+        }
+
+        payload.categories = next_cats;
+        payload.template = resolved_tpl;
+
+        let json_bytes = Zeroizing::new(serde_json::to_vec(&payload)?);
+        let re_encrypted = cipher::encrypt(master_key, &json_bytes)?;
+        tx.execute(
+            "UPDATE entries
+             SET encrypted_data = ?1, updated_at = ?2, revision = revision + 1, updated_by = ?3, sync_dirty = 1
+             WHERE id = ?4",
+            params![re_encrypted, now, device_id, id],
+        )?;
+        updated += 1;
+    }
+
+    tx.commit()?;
+    Ok(BulkLabelUpdateResult {
+        updated,
+        skipped_limit,
+    })
 }
 
 // ----------------------------------------------------------------------------
@@ -985,6 +1189,7 @@ pub fn search_entry_headers(
             deleted_at: None,
             categories: Vec::new(),
             template: None,
+            icon: None,
         })
     })?;
 
@@ -1400,6 +1605,7 @@ pub fn search_entry_headers_deep(
             deleted_at: None,
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         if header.title.to_lowercase().contains(&query_lower) {
@@ -1416,6 +1622,7 @@ pub fn search_entry_headers_deep(
                 .template
                 .take()
                 .or_else(|| normalize_optional_template(None, &header.category));
+            header.icon = payload.icon.take();
             headers.push(header);
         }
     }
@@ -1731,6 +1938,7 @@ pub fn save_passkey_to_vault(
         android_packages: Vec::new(),
         categories: vec!["login".to_string()],
         template: Some("login".to_string()),
+        icon: None,
         created_at: now,
         updated_at: now,
     };

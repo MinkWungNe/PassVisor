@@ -44,13 +44,14 @@ pub use categories::{
 };
 pub use entries::{
     auto_purge_expired_trash, bulk_move_category, bulk_restore_entries, bulk_soft_delete_entries,
-    create_entry, delete_entry_passkey, duplicate_entry, empty_trash, find_passkeys_for_rp,
-    get_entry_by_id, link_totp_to_entry, list_entry_headers, list_entry_headers_with_meta,
-    list_entry_passkeys, list_totp_summaries, list_trashed_entries, purge_entry, restore_entry,
-    sanitize_entry_categories, save_passkey_to_vault, search_entry_headers,
-    search_entry_headers_deep, soft_delete_entry, sync_payload_categories_change, toggle_favorite,
-    touch_passkey_last_used, update_entry, TotpItemSummary, MAX_CATEGORIES_PER_ENTRY,
-    MAX_PASSWORD_HISTORY_ITEMS, TRASH_RETENTION_SECS,
+    bulk_update_entry_labels, create_entry, delete_entry_passkey, duplicate_entry, empty_trash,
+    find_passkeys_for_rp, get_entry_by_id, link_totp_to_entry, list_entry_headers,
+    list_entry_headers_with_meta, list_entry_passkeys, list_totp_summaries, list_trashed_entries,
+    purge_entry, restore_entry, sanitize_entry_categories, save_passkey_to_vault,
+    search_entry_headers, search_entry_headers_deep, soft_delete_entry,
+    sync_payload_categories_change, toggle_favorite, touch_passkey_last_used, update_entry,
+    BulkLabelUpdateResult, TotpItemSummary, MAX_CATEGORIES_PER_ENTRY, MAX_PASSWORD_HISTORY_ITEMS,
+    TRASH_RETENTION_SECS,
 };
 pub use error::DbError;
 pub use health::{
@@ -230,6 +231,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         create_entry(&conn, &master_key, &entry).expect("Create entry failed");
@@ -301,6 +303,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         create_entry(&conn, &master_key, &card_entry).unwrap();
@@ -337,6 +340,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         create_entry(&conn, &master_key, &entry).unwrap();
@@ -372,6 +376,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         create_entry(&conn, &master_key, &entry).unwrap();
@@ -401,6 +406,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
         let newer_entry = VaultEntry {
             id: "fav-02".to_string(),
@@ -416,6 +422,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         create_entry(&conn, &master_key, &older_entry).unwrap();
@@ -465,6 +472,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         let item2 = VaultEntry {
@@ -486,6 +494,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         create_entry(&conn, &master_key, &item1).unwrap();
@@ -531,6 +540,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         create_entry(&conn, &master_key, &entry).unwrap();
@@ -572,6 +582,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         let entry2 = VaultEntry {
@@ -588,6 +599,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         create_entry(&conn, &master_key, &entry1).unwrap();
@@ -630,6 +642,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         let entry2 = VaultEntry {
@@ -646,6 +659,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         let entry3 = VaultEntry {
@@ -662,6 +676,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         create_entry(&conn, &master_key, &entry1).unwrap();
@@ -703,6 +718,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
         let entry2 = VaultEntry {
             id: "esc-2".to_string(),
@@ -718,6 +734,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         create_entry(&conn, &master_key, &entry1).unwrap();
@@ -787,6 +804,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
         create_entry(&conn, &master_key, &entry).unwrap();
 
@@ -842,6 +860,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
         create_entry(&conn, &master_key, &entry).unwrap();
 
@@ -871,6 +890,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
         let entry_other_cat = VaultEntry {
             id: "skip-cat".to_string(),
@@ -886,6 +906,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
         let entry_body_match = VaultEntry {
             id: "decrypt-hit".to_string(),
@@ -901,6 +922,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
 
         create_entry(&conn, &master_key, &entry_title_match).unwrap();
@@ -976,6 +998,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
         let entry2 = VaultEntry {
             id: "rot-2".to_string(),
@@ -991,6 +1014,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
         create_entry(&conn, &old_key, &entry1).unwrap();
         create_entry(&conn, &old_key, &entry2).unwrap();
@@ -1052,6 +1076,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
         let entry2 = VaultEntry {
             id: "rb-2".to_string(),
@@ -1067,6 +1092,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
         create_entry(&conn, &old_key, &entry1).unwrap();
         create_entry(&conn, &old_key, &entry2).unwrap();
@@ -1125,6 +1151,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
             },
         )
         .unwrap();
@@ -1310,6 +1337,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
             },
         )
         .unwrap();
@@ -1371,6 +1399,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
             },
         )
         .unwrap();
@@ -1397,6 +1426,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
             },
         )
         .unwrap();
@@ -1423,6 +1453,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
             },
         )
         .unwrap();
@@ -1484,6 +1515,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         };
         create_entry(&conn, &key, &solo_renamed).unwrap();
         let with_override = list_totp_summaries(&conn, &key).unwrap();
@@ -1541,6 +1573,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
                 created_at: 1000,
                 updated_at: 1000,
             },
@@ -1561,6 +1594,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
                 created_at: 1000,
                 updated_at: 1000,
             },
@@ -1617,6 +1651,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
             },
         )
         .unwrap();
@@ -1693,6 +1728,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
                 created_at: 1000,
                 updated_at: 1000,
             },
@@ -1713,6 +1749,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
                 created_at: 1000,
                 updated_at: 1000,
             },
@@ -1784,6 +1821,7 @@ mod tests {
                 android_packages: vec!["com.github.android".to_string()],
                 categories: vec![],
             template: None,
+            icon: None,
                 created_at: 1000,
                 updated_at: 2000,
             },
@@ -1838,6 +1876,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
                 created_at: 1000,
                 updated_at: 1000,
             },
@@ -1882,6 +1921,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
                 created_at: 1000,
                 updated_at: 1000,
             },
@@ -1945,6 +1985,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
             created_at: 1000,
             updated_at: 1000,
         };
@@ -2016,6 +2057,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
                 created_at: old_ts,
                 updated_at: now, // Even though title/notes updated recently, password_updated_at is stale!
             },
@@ -2051,6 +2093,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
                 created_at: now,
                 updated_at: now,
             },
@@ -2078,6 +2121,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
                 created_at: now,
                 updated_at: now,
             },
@@ -2105,6 +2149,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
                 created_at: now,
                 updated_at: now,
             },
@@ -2132,6 +2177,7 @@ mod tests {
                 android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
                 created_at: now,
                 updated_at: now,
             },
@@ -2185,6 +2231,7 @@ mod tests {
                     android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
                     created_at: 1000,
                     updated_at: 1000,
                 },
@@ -2332,6 +2379,7 @@ mod tests {
             android_packages: vec![],
             categories: vec![],
             template: None,
+            icon: None,
         };
         create_entry(&conn, &new_key, &entry).unwrap();
         assert_eq!(count_pending_changes(&conn).unwrap(), 1);
@@ -2369,6 +2417,7 @@ mod tests {
             android_packages: vec![],
             categories: vec![],
             template: None,
+            icon: None,
             created_at: 1000,
             updated_at: 1000,
         };
@@ -2446,6 +2495,7 @@ mod tests {
             android_packages: vec![],
             categories: vec!["note".to_string(), "Work".to_string(), "work".to_string(), "DevOps".to_string()],
             template: Some("ssh_key".to_string()),
+            icon: None,
             created_at: 1000,
             updated_at: 2000,
         };
@@ -2522,6 +2572,7 @@ mod tests {
             android_packages: vec![],
             categories: vec![],
             template: None,
+            icon: None,
             created_at: now,
             updated_at: now,
         };
@@ -2557,6 +2608,7 @@ mod tests {
             android_packages: vec![],
             categories: vec![],
             template: None,
+            icon: None,
             created_at: 1000,
             updated_at: 1000,
         };

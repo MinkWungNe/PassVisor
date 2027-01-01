@@ -205,6 +205,10 @@ pub struct VaultItemPayload {
     #[serde(default)]
     pub template: Option<String>,
 
+    #[zeroize(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+
     #[serde(default)]
     pub passkeys: Vec<PasskeyCredential>,
 }
@@ -220,6 +224,7 @@ impl Default for VaultItemPayload {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
             passkeys: Vec::new(),
         }
     }
@@ -316,6 +321,10 @@ pub struct VaultEntry {
     pub template: Option<String>,
 
     #[zeroize(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+
+    #[zeroize(skip)]
     pub created_at: i64, // UTC Unix timestamp in seconds
 
     #[zeroize(skip)]
@@ -355,6 +364,8 @@ pub struct VaultEntryHeader {
     pub categories: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// Application vault lifecycle and unlock state.

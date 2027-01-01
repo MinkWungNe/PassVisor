@@ -784,6 +784,7 @@ fn save_autofill_credential_inner(
         android_packages: norm_pkg.into_iter().collect(),
         categories: Vec::new(),
         template: Some("login".to_string()),
+        icon: None,
         created_at: now,
         updated_at: now,
     };
@@ -1038,6 +1039,7 @@ mod tests {
             android_packages: android_packages.into_iter().map(String::from).collect(),
             categories: Vec::new(),
         template: Some("login".to_string()),
+        icon: None,
             created_at: 1000,
             updated_at: 2000,
         }

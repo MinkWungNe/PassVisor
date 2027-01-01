@@ -250,6 +250,7 @@ mod tests {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: Some("login".to_string()),
+            icon: None,
             created_at: ts,
             updated_at: ts,
         }

@@ -4,7 +4,10 @@
 //              commands guarded by active session validation and auto-lock check.
 // ============================================================================
 
+use std::io::Read;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::State;
 
 use crate::db;
@@ -25,6 +28,27 @@ const MAX_ENTRY_ANDROID_PACKAGES: usize = 64;
 const MAX_ANDROID_PACKAGE_CHARS: usize = 255;
 const MAX_BULK_ENTRY_IDS: usize = 5_000;
 const MAX_FUTURE_TIMESTAMP_DRIFT_SECS: i64 = 86_400;
+const MAX_ENTRY_ICON_BYTES: usize = 24 * 1024;
+const MAX_FAVICON_HTML_BYTES: usize = 128 * 1024;
+const MAX_FAVICON_IMAGE_BYTES: usize = 512 * 1024;
+const MAX_FAVICON_REDIRECTS: usize = 3;
+
+fn validate_entry_icon(icon: &str) -> Result<(), CommandError> {
+    if icon.len() > MAX_ENTRY_ICON_BYTES || icon.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(CommandError::InvalidInput(
+            "Entry icon exceeds maximum size or contains invalid characters.".to_string(),
+        ));
+    }
+    let valid_prefix = icon.starts_with("data:image/webp;base64,")
+        || icon.starts_with("data:image/png;base64,")
+        || icon.starts_with("data:image/jpeg;base64,");
+    if !valid_prefix {
+        return Err(CommandError::InvalidInput(
+            "Entry icon must be a base64-encoded WebP, PNG, or JPEG data URL.".to_string(),
+        ));
+    }
+    Ok(())
+}
 
 fn validate_entry_input(entry: &VaultEntry) -> Result<(), CommandError> {
     let trimmed_id = entry.id.trim();
@@ -74,6 +98,9 @@ fn validate_entry_input(entry: &VaultEntry) -> Result<(), CommandError> {
                 "Entry template exceeds maximum length or contains control characters.".to_string(),
             ));
         }
+    }
+    if let Some(ref icon) = entry.icon {
+        validate_entry_icon(icon)?;
     }
     if entry.fields.len() > MAX_ENTRY_FIELDS {
         return Err(CommandError::InvalidInput(format!(
@@ -524,6 +551,471 @@ pub async fn bulk_move_category(
     exec_bulk_move_category(&state, ids, category).await
 }
 
+/// Atomically adds and/or removes custom labels on multiple active entries.
+pub async fn exec_bulk_update_entry_labels(
+    state: &AppState,
+    ids: Vec<String>,
+    add_labels: Vec<String>,
+    remove_labels: Vec<String>,
+) -> Result<db::BulkLabelUpdateResult, CommandError> {
+    let key = state.get_active_session_key()?;
+    validate_bulk_ids(&ids)?;
+    if add_labels.len() > MAX_ENTRY_CATEGORIES || remove_labels.len() > MAX_ENTRY_CATEGORIES {
+        return Err(CommandError::InvalidInput(format!(
+            "Cannot modify more than {} labels in a single operation.",
+            MAX_ENTRY_CATEGORIES
+        )));
+    }
+    let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
+    Ok(db::bulk_update_entry_labels(
+        &conn,
+        &key,
+        &ids,
+        &add_labels,
+        &remove_labels,
+    )?)
+}
+
+#[tauri::command]
+pub async fn bulk_update_entry_labels(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    add_labels: Vec<String>,
+    remove_labels: Vec<String>,
+) -> Result<db::BulkLabelUpdateResult, CommandError> {
+    ensure_window_label(window.label(), "main")?;
+    exec_bulk_update_entry_labels(&state, ids, add_labels, remove_labels).await
+}
+
+// ----------------------------------------------------------------------------
+// Direct-Only SSRF-Hardened Website Favicon Fetcher
+// ----------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+struct ParsedHttpUrl {
+    scheme: String,
+    host: String,
+    port: u16,
+    authority: String,
+    path_and_query: String,
+}
+
+impl ParsedHttpUrl {
+    fn origin(&self) -> String {
+        format!("{}://{}", self.scheme, self.authority)
+    }
+
+    fn full_url(&self) -> String {
+        format!("{}://{}{}", self.scheme, self.authority, self.path_and_query)
+    }
+}
+
+fn parse_http_url(raw: &str) -> Result<ParsedHttpUrl, CommandError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 || trimmed.chars().any(|c| c.is_control()) {
+        return Err(CommandError::InvalidInput("Invalid website URL.".to_string()));
+    }
+    let with_scheme = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else if trimmed.contains("://") {
+        return Err(CommandError::InvalidInput(
+            "Only http and https URLs are supported.".to_string(),
+        ));
+    } else {
+        format!("https://{}", trimmed)
+    };
+
+    let (scheme, rest) = with_scheme
+        .split_once("://")
+        .ok_or_else(|| CommandError::InvalidInput("Invalid website URL.".to_string()))?;
+    let scheme_lower = scheme.to_ascii_lowercase();
+    if scheme_lower != "http" && scheme_lower != "https" {
+        return Err(CommandError::InvalidInput(
+            "Only http and https URLs are supported.".to_string(),
+        ));
+    }
+
+    let (authority_raw, path_part) = match rest.find(['/', '?', '#']) {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, "/"),
+    };
+    if authority_raw.is_empty() || authority_raw.contains('@') {
+        return Err(CommandError::InvalidInput("Invalid website host.".to_string()));
+    }
+
+    let default_port = if scheme_lower == "https" { 443 } else { 80 };
+    let (host, port) = if authority_raw.starts_with('[') {
+        let end = authority_raw
+            .find(']')
+            .ok_or_else(|| CommandError::InvalidInput("Invalid IPv6 host.".to_string()))?;
+        let h = &authority_raw[1..end];
+        let after = &authority_raw[end + 1..];
+        let p = if let Some(port_str) = after.strip_prefix(':') {
+            port_str
+                .parse::<u16>()
+                .map_err(|_| CommandError::InvalidInput("Invalid port.".to_string()))?
+        } else if after.is_empty() {
+            default_port
+        } else {
+            return Err(CommandError::InvalidInput("Invalid host authority.".to_string()));
+        };
+        (h.to_ascii_lowercase(), p)
+    } else if let Some((h, port_str)) = authority_raw.rsplit_once(':') {
+        let p = port_str
+            .parse::<u16>()
+            .map_err(|_| CommandError::InvalidInput("Invalid port.".to_string()))?;
+        (h.to_ascii_lowercase(), p)
+    } else {
+        (authority_raw.to_ascii_lowercase(), default_port)
+    };
+
+    if host.is_empty() || host.contains(char::is_whitespace) {
+        return Err(CommandError::InvalidInput("Invalid website host.".to_string()));
+    }
+
+    let path_and_query = match path_part.split_once('#') {
+        Some((before_hash, _)) => {
+            if before_hash.is_empty() {
+                "/".to_string()
+            } else if before_hash.starts_with('/') {
+                before_hash.to_string()
+            } else {
+                format!("/{}", before_hash)
+            }
+        }
+        None => {
+            if path_part.starts_with('/') {
+                path_part.to_string()
+            } else {
+                format!("/{}", path_part)
+            }
+        }
+    };
+
+    Ok(ParsedHttpUrl {
+        scheme: scheme_lower,
+        host,
+        port,
+        authority: authority_raw.to_string(),
+        path_and_query,
+    })
+}
+
+fn is_public_ipv4(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || ip.is_documentation()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || (o[0] == 100 && (o[1] & 0b1100_0000) == 64) // CGNAT 100.64.0.0/10
+        || o[0] == 0
+        || o[0] >= 240)
+}
+
+fn is_public_ipv6(ip: Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_public_ipv4(v4);
+    }
+    let seg0 = ip.segments()[0];
+    let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
+    let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+    !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || is_unique_local || is_link_local)
+}
+
+fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_public_ipv4(v4),
+        IpAddr::V6(v6) => is_public_ipv6(v6),
+    }
+}
+
+fn validate_ssrf_safe(parsed: &ParsedHttpUrl) -> Result<(), CommandError> {
+    let host = parsed.host.trim_end_matches('.');
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.ends_with(".localdomain")
+    {
+        return Err(CommandError::InvalidInput(
+            "Local or private network addresses are not allowed.".to_string(),
+        ));
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if !is_public_ip(ip) {
+            return Err(CommandError::InvalidInput(
+                "Private IP addresses are not allowed.".to_string(),
+            ));
+        }
+        return Ok(());
+    }
+    let addrs = (host, parsed.port)
+        .to_socket_addrs()
+        .map_err(|_| CommandError::InternalError("Could not resolve website host.".to_string()))?;
+    let mut saw_any = false;
+    for addr in addrs {
+        saw_any = true;
+        if !is_public_ip(addr.ip()) {
+            return Err(CommandError::InvalidInput(
+                "Website resolves to a private or restricted IP address.".to_string(),
+            ));
+        }
+    }
+    if !saw_any {
+        return Err(CommandError::InternalError(
+            "Could not resolve website host.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn resolve_relative_url(base: &ParsedHttpUrl, href: &str) -> Result<ParsedHttpUrl, CommandError> {
+    let h = href.trim();
+    if h.starts_with("http://") || h.starts_with("https://") {
+        return parse_http_url(h);
+    }
+    if h.starts_with("//") {
+        return parse_http_url(&format!("{}:{}", base.scheme, h));
+    }
+    if h.starts_with('/') {
+        return parse_http_url(&format!("{}{}", base.origin(), h));
+    }
+    let dir = match base.path_and_query.split_once('?').map(|(p, _)| p).unwrap_or(&base.path_and_query).rfind('/') {
+        Some(idx) => &base.path_and_query[..=idx],
+        None => "/",
+    };
+    parse_http_url(&format!("{}{}{}", base.origin(), dir, h))
+}
+
+fn fetch_url_capped(start: &ParsedHttpUrl, max_bytes: usize) -> Result<(ParsedHttpUrl, Vec<u8>), CommandError> {
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout_connect(Duration::from_secs(4))
+        .timeout_read(Duration::from_secs(5))
+        .user_agent("PassVisor-Favicon/1.0")
+        .build();
+
+    let mut current = start.clone();
+    for _ in 0..=MAX_FAVICON_REDIRECTS {
+        validate_ssrf_safe(&current)?;
+        let resp = match agent.get(&current.full_url()).call() {
+            Ok(r) => r,
+            Err(ureq::Error::Status(code, r)) if (300..400).contains(&code) => r,
+            Err(_) => {
+                return Err(CommandError::InternalError(
+                    "Could not reach website.".to_string(),
+                ));
+            }
+        };
+
+        let status = resp.status();
+        if (300..400).contains(&status) {
+            if let Some(loc) = resp.header("Location") {
+                current = resolve_relative_url(&current, loc)?;
+                continue;
+            }
+            return Err(CommandError::InternalError("Invalid redirect.".to_string()));
+        }
+        if status < 200 || status >= 300 {
+            return Err(CommandError::InternalError(format!(
+                "Website returned HTTP {}.",
+                status
+            )));
+        }
+
+        let mut buf = Vec::new();
+        let mut reader = resp.into_reader().take((max_bytes + 1) as u64);
+        reader
+            .read_to_end(&mut buf)
+            .map_err(|_| CommandError::InternalError("Failed to read website response.".to_string()))?;
+        if buf.len() > max_bytes {
+            buf.truncate(max_bytes);
+        }
+        return Ok((current, buf));
+    }
+
+    Err(CommandError::InternalError("Too many redirects.".to_string()))
+}
+
+fn extract_attr(tag: &str, attr_name: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let needle = format!("{}=", attr_name);
+    let mut search_from = 0usize;
+    while let Some(pos) = lower[search_from..].find(&needle) {
+        let abs = search_from + pos;
+        let prev_ok = abs == 0
+            || lower.as_bytes()[abs - 1].is_ascii_whitespace()
+            || lower.as_bytes()[abs - 1] == b'<';
+        let after = &tag[abs + needle.len()..];
+        if prev_ok {
+            let trimmed = after.trim_start();
+            if let Some(quote) = trimmed.chars().next().filter(|c| *c == '"' || *c == '\'') {
+                if let Some(end) = trimmed[1..].find(quote) {
+                    return Some(trimmed[1..1 + end].trim().to_string());
+                }
+            } else {
+                let end = trimmed
+                    .find(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
+                    .unwrap_or(trimmed.len());
+                if end > 0 {
+                    return Some(trimmed[..end].trim().to_string());
+                }
+            }
+        }
+        search_from = abs + needle.len();
+    }
+    None
+}
+
+fn extract_icon_hrefs_from_html(html: &str) -> Vec<String> {
+    let mut preferred: Vec<String> = Vec::new();
+    let mut standard: Vec<String> = Vec::new();
+    let lower = html.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(rel_start) = lower[cursor..].find("<link") {
+        let start = cursor + rel_start;
+        let Some(rel_end) = lower[start..].find('>') else {
+            break;
+        };
+        let end = start + rel_end + 1;
+        let tag = &html[start..end];
+        cursor = end;
+
+        let Some(rel_val) = extract_attr(tag, "rel") else {
+            continue;
+        };
+        let rel_lower = rel_val.to_ascii_lowercase();
+        let is_apple = rel_lower.contains("apple-touch-icon") || rel_lower.contains("fluid-icon");
+        let is_icon = is_apple || rel_lower.split_whitespace().any(|tok| tok == "icon");
+        if !is_icon {
+            continue;
+        }
+        let Some(href) = extract_attr(tag, "href") else {
+            continue;
+        };
+        if href.is_empty() || href.to_ascii_lowercase().starts_with("data:") {
+            continue;
+        }
+        let href_lower = href.to_ascii_lowercase();
+        if href_lower.ends_with(".svg") || href_lower.contains(".svg?") {
+            continue;
+        }
+        if is_apple {
+            preferred.push(href);
+        } else {
+            standard.push(href);
+        }
+    }
+    preferred.extend(standard);
+    preferred.truncate(5);
+    preferred
+}
+
+fn sniff_raster_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 8 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some("image/png");
+    }
+    if bytes.len() >= 3 && bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.len() >= 6 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 4 && bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+        return Some("image/x-icon");
+    }
+    None
+}
+
+fn encode_base64_std(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Fetches a website's favicon directly from the target origin (zero 3rd-party services),
+/// returning a raster `data:image/...;base64,...` URL ready for frontend 64x64 normalization.
+pub async fn exec_fetch_website_favicon(
+    state: &AppState,
+    url: String,
+) -> Result<String, CommandError> {
+    let _key = state.get_active_session_key()?;
+    let target = parse_http_url(&url)?;
+    validate_ssrf_safe(&target)?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut candidates: Vec<ParsedHttpUrl> = Vec::new();
+        let mut fallback_origin = target.clone();
+
+        if let Ok((final_page, html_bytes)) = fetch_url_capped(&target, MAX_FAVICON_HTML_BYTES) {
+            fallback_origin = final_page.clone();
+            if let Some(mime) = sniff_raster_image_mime(&html_bytes) {
+                return Ok(format!("data:{};base64,{}", mime, encode_base64_std(&html_bytes)));
+            }
+            let html = String::from_utf8_lossy(&html_bytes);
+            for href in extract_icon_hrefs_from_html(&html) {
+                if let Ok(resolved) = resolve_relative_url(&final_page, &href) {
+                    candidates.push(resolved);
+                }
+            }
+        }
+
+        if let Ok(ico_url) = parse_http_url(&format!("{}/favicon.ico", fallback_origin.origin())) {
+            candidates.push(ico_url);
+        }
+
+        for candidate in candidates {
+            if let Ok((_, img_bytes)) = fetch_url_capped(&candidate, MAX_FAVICON_IMAGE_BYTES) {
+                if let Some(mime) = sniff_raster_image_mime(&img_bytes) {
+                    return Ok(format!("data:{};base64,{}", mime, encode_base64_std(&img_bytes)));
+                }
+            }
+        }
+
+        Err(CommandError::InternalError(
+            "No usable icon found on this website.".to_string(),
+        ))
+    })
+    .await
+    .map_err(|_| CommandError::InternalError("Favicon fetch task failed.".to_string()))?
+}
+
+#[tauri::command]
+pub async fn fetch_website_favicon(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<String, CommandError> {
+    ensure_window_label(window.label(), "main")?;
+    exec_fetch_website_favicon(&state, url).await
+}
+
 /// Atomically soft-deletes multiple active entries into Trash.
 pub async fn exec_bulk_soft_delete_entries(
     state: &AppState,
@@ -679,6 +1171,136 @@ mod tests {
             entry.notes = Some("Ghi chú có tiếng Việt & emoji ✅\nLine 2".to_string());
             assert!(exec_create_entry(&state, entry).await.is_ok());
         });
+    }
+
+    #[test]
+    fn test_bulk_update_entry_labels_preserves_template_and_rejects_builtin() {
+        let state = unlocked_state();
+        tauri::async_runtime::block_on(async {
+            {
+                let conn = state.db.lock().unwrap();
+                db::create_category(&conn, "Work").unwrap();
+                db::create_category(&conn, "Finance").unwrap();
+                db::create_category(&conn, "Personal").unwrap();
+            }
+
+            let mut e1 = VaultEntry::default();
+            e1.id = "lbl-1".to_string();
+            e1.title = "GitHub".to_string();
+            e1.category = "login".to_string();
+            e1.categories = vec!["login".to_string(), "Personal".to_string()];
+            e1.template = Some("login".to_string());
+            e1.created_at = 1000;
+            e1.updated_at = 1000;
+            exec_create_entry(&state, e1).await.unwrap();
+
+            let mut e2 = VaultEntry::default();
+            e2.id = "lbl-2".to_string();
+            e2.title = "Visa".to_string();
+            e2.category = "card".to_string();
+            e2.categories = vec!["card".to_string(), "Work".to_string(), "Personal".to_string()];
+            e2.template = Some("card".to_string());
+            e2.created_at = 1000;
+            e2.updated_at = 1000;
+            exec_create_entry(&state, e2).await.unwrap();
+
+            // Built-in template cannot be added as a label
+            let bad = exec_bulk_update_entry_labels(
+                &state,
+                vec!["lbl-1".to_string()],
+                vec!["card".to_string()],
+                vec![],
+            )
+            .await;
+            assert!(bad.is_err());
+
+            // Add Finance and remove Personal across both; Work on lbl-2 and both templates stay intact
+            let res = exec_bulk_update_entry_labels(
+                &state,
+                vec!["lbl-1".to_string(), "lbl-2".to_string()],
+                vec!["Finance".to_string()],
+                vec!["Personal".to_string()],
+            )
+            .await
+            .unwrap();
+            assert_eq!(res.updated, 2);
+            assert_eq!(res.skipped_limit, 0);
+
+            let loaded1 = exec_get_entry(&state, "lbl-1".to_string()).await.unwrap().unwrap();
+            let loaded2 = exec_get_entry(&state, "lbl-2".to_string()).await.unwrap().unwrap();
+            assert_eq!(loaded1.template.as_deref(), Some("login"));
+            assert_eq!(loaded1.categories, vec!["login", "Finance"]);
+            assert_eq!(loaded2.template.as_deref(), Some("card"));
+            assert_eq!(loaded2.categories, vec!["card", "Work", "Finance"]);
+        });
+    }
+
+    #[test]
+    fn test_entry_icon_validation_and_persistence() {
+        let state = unlocked_state();
+        tauri::async_runtime::block_on(async {
+            let valid_icon = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+            let mut entry = VaultEntry::default();
+            entry.id = "icon-ok".to_string();
+            entry.title = "With Icon".to_string();
+            entry.category = "login".to_string();
+            entry.categories = vec!["login".to_string()];
+            entry.template = Some("login".to_string());
+            entry.icon = Some(valid_icon.to_string());
+            entry.created_at = 1000;
+            entry.updated_at = 1000;
+
+            exec_create_entry(&state, entry.clone()).await.unwrap();
+            let loaded = exec_get_entry(&state, "icon-ok".to_string()).await.unwrap().unwrap();
+            assert_eq!(loaded.icon.as_deref(), Some(valid_icon));
+
+            let headers = exec_list_entry_headers(&state).await.unwrap();
+            assert_eq!(headers[0].icon.as_deref(), Some(valid_icon));
+
+            // Reject SVG data URL
+            entry.id = "icon-svg".to_string();
+            entry.icon = Some("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=".to_string());
+            assert!(matches!(
+                exec_create_entry(&state, entry.clone()).await,
+                Err(CommandError::InvalidInput(_))
+            ));
+
+            // Reject oversized icon
+            entry.id = "icon-big".to_string();
+            entry.icon = Some(format!("data:image/png;base64,{}", "A".repeat(MAX_ENTRY_ICON_BYTES + 1)));
+            assert!(matches!(
+                exec_create_entry(&state, entry).await,
+                Err(CommandError::InvalidInput(_))
+            ));
+        });
+    }
+
+    #[test]
+    fn test_favicon_ssrf_and_magic_byte_guards() {
+        for blocked in [
+            "http://localhost/favicon.ico",
+            "http://127.0.0.1/favicon.ico",
+            "http://192.168.1.1/favicon.ico",
+            "http://10.0.0.1/favicon.ico",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]/favicon.ico",
+            "https://printer.local",
+            "https://admin.internal",
+        ] {
+            let parsed = parse_http_url(blocked).unwrap();
+            assert!(
+                validate_ssrf_safe(&parsed).is_err(),
+                "Expected SSRF guard to block {}",
+                blocked
+            );
+        }
+
+        assert_eq!(sniff_raster_image_mime(b"\x89PNG\r\n\x1a\n1234"), Some("image/png"));
+        assert_eq!(sniff_raster_image_mime(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
+        assert_eq!(sniff_raster_image_mime(b"RIFF\x00\x00\x00\x00WEBP"), Some("image/webp"));
+        assert_eq!(sniff_raster_image_mime(&[0x00, 0x00, 0x01, 0x00]), Some("image/x-icon"));
+        assert_eq!(sniff_raster_image_mime(b"<svg xmlns='http://www.w3.org/2000/svg'></svg>"), None);
+        assert_eq!(sniff_raster_image_mime(b"<!DOCTYPE html><html></html>"), None);
     }
 }
 

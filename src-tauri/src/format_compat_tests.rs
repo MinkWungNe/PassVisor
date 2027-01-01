@@ -92,6 +92,7 @@ fn test_golden_v08_payload_and_backup_envelope_backward_compatibility() {
             android_packages: vec![],
             categories: vec![],
             template: Some("login".to_string()),
+            icon: None,
             created_at: 1_760_000_000,
             updated_at: 1_760_000_000,
         }],
@@ -227,6 +228,7 @@ fn test_large_vault_1000_entries_benchmark_and_deep_search() {
             android_packages: vec![],
             categories: vec![],
             template: Some("login".to_string()),
+            icon: None,
             created_at: now,
             updated_at: now,
         });

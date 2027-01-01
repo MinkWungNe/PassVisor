@@ -310,6 +310,7 @@ pub fn parse_bitwarden_json(raw: &str) -> Result<ParsedImportBatch, DbError> {
             android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
             created_at: now,
             updated_at: now,
         });
@@ -353,6 +354,7 @@ fn build_imported_entry(
         android_packages: Vec::new(),
             categories: Vec::new(),
             template: None,
+            icon: None,
         created_at: now,
         updated_at: now,
     }
