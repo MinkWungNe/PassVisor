@@ -5,20 +5,24 @@
 //              edge auto-scroll, and FLIP drop settlement.
 // ============================================================================
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 interface DragSession {
   pointerId: number;
   originIndex: number;
   targetIndex: number;
+  startX: number;
   startY: number;
   lastClientY: number;
+  activated: boolean;
+  moved: boolean;
   currentDy: number;
   slotShiftY: number;
   gap: number;
   draggedHeight: number;
   originTop: number;
   originBottom: number;
+  placeholderTop: number;
   minDy: number;
   maxDy: number;
   rects: Array<{ top: number; bottom: number; height: number } | null>;
@@ -26,6 +30,8 @@ interface DragSession {
   startScrollTop: number;
   autoScrollRaf: number | null;
 }
+
+const DRAG_ACTIVATION_THRESHOLD_PX = 5;
 
 // ----------------------------------------------------------------------------
 // 1. findScrollParent
@@ -69,13 +75,16 @@ function clearRowStyle(row: HTMLDivElement | null) {
 export interface UsePointerSortableOptions {
   itemCount: number;
   onReorder: (fromIndex: number, toIndex: number) => void;
+  onHandleClick?: (index: number) => void;
 }
 
 export interface PointerSortableHandleProps {
+  "data-sortable-handle": "true";
   onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => void;
   onPointerMove: (e: React.PointerEvent<HTMLButtonElement>) => void;
   onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => void;
   onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => void;
+  onKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>) => void;
 }
 
 export interface UsePointerSortableResult {
@@ -100,6 +109,7 @@ export interface UsePointerSortableResult {
 export function usePointerSortable({
   itemCount,
   onReorder,
+  onHandleClick,
 }: UsePointerSortableOptions): UsePointerSortableResult {
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [placeholderBox, setPlaceholderBox] = useState<{ top: number; height: number } | null>(
@@ -113,8 +123,17 @@ export function usePointerSortable({
   const settleRafRef = useRef<number | null>(null);
   const onReorderRef = useRef(onReorder);
   onReorderRef.current = onReorder;
+  const onHandleClickRef = useRef(onHandleClick);
+  onHandleClickRef.current = onHandleClick;
 
   rowRefs.current.length = itemCount;
+
+  useLayoutEffect(() => {
+    const session = dragSessionRef.current;
+    if (draggedIndex !== null && session && placeholderRef.current && session.slotShiftY !== 0) {
+      placeholderRef.current.style.transform = `translate3d(0px, ${session.slotShiftY}px, 0px)`;
+    }
+  }, [draggedIndex]);
 
   useEffect(() => {
     return () => {
@@ -325,14 +344,18 @@ export function usePointerSortable({
       pointerId: e.pointerId,
       originIndex: index,
       targetIndex: index,
+      startX: e.clientX,
       startY: e.clientY,
       lastClientY: e.clientY,
+      activated: false,
+      moved: false,
       currentDy: 0,
       slotShiftY: 0,
       gap,
       draggedHeight: originRect.height,
       originTop: originRect.top,
       originBottom: originRect.bottom,
+      placeholderTop: originRect.top - (listRect?.top ?? 0),
       minDy: firstRect.top - originRect.top - 20,
       maxDy: lastRect.bottom - originRect.bottom + 20,
       rects,
@@ -340,28 +363,36 @@ export function usePointerSortable({
       startScrollTop: scrollParent ? scrollParent.scrollTop : 0,
       autoScrollRaf: null,
     };
-
-    const draggedEl = rowRefs.current[index];
-    if (draggedEl) {
-      draggedEl.style.transition = "box-shadow 150ms ease, border-color 150ms ease";
-      draggedEl.style.willChange = "transform";
-      draggedEl.style.transform = "translate3d(0px, 0px, 0px) scale(1.02)";
-    }
-
-    setPlaceholderBox({
-      top: originRect.top - (listRect?.top ?? 0),
-      height: originRect.height,
-    });
-    setDraggedIndex(index);
   };
 
   // --------------------------------------------------------------------------
   // Handler: handleDragMove
-  // - Processes pointer movement to update drag transforms and auto-scroll.
+  // - Activates drag after crossing the movement threshold, then updates transforms.
   // --------------------------------------------------------------------------
   const handleDragMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const session = dragSessionRef.current;
     if (!session || session.pointerId !== e.pointerId) return;
+    if (!session.activated) {
+      if (
+        Math.abs(e.clientY - session.startY) < DRAG_ACTIVATION_THRESHOLD_PX &&
+        Math.abs(e.clientX - session.startX) < DRAG_ACTIVATION_THRESHOLD_PX
+      ) {
+        return;
+      }
+      session.activated = true;
+      session.moved = true;
+      const draggedEl = rowRefs.current[session.originIndex];
+      if (draggedEl) {
+        draggedEl.style.transition = "box-shadow 150ms ease, border-color 150ms ease";
+        draggedEl.style.willChange = "transform";
+        draggedEl.style.transform = "translate3d(0px, 0px, 0px) scale(1.02)";
+      }
+      setPlaceholderBox({
+        top: session.placeholderTop,
+        height: session.draggedHeight,
+      });
+      setDraggedIndex(session.originIndex);
+    }
     applyDragFrame(e.clientY);
     updateAutoScroll();
   };
@@ -381,6 +412,13 @@ export function usePointerSortable({
     stopAutoScroll(session);
     dragSessionRef.current = null;
 
+    if (!session.activated) {
+      if (commit) {
+        onHandleClickRef.current?.(session.originIndex);
+      }
+      return;
+    }
+
     const draggedEl = rowRefs.current[session.originIndex];
     const residualY = commit ? session.currentDy - session.slotShiftY : session.currentDy;
 
@@ -392,6 +430,8 @@ export function usePointerSortable({
 
     if (commit && session.targetIndex !== session.originIndex) {
       onReorderRef.current(session.originIndex, session.targetIndex);
+    } else if (commit && !session.moved) {
+      onHandleClickRef.current?.(session.originIndex);
     }
 
     setDraggedIndex(null);
@@ -417,15 +457,44 @@ export function usePointerSortable({
     }
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (e.key === "ArrowUp") {
+      if (index > 0) {
+        e.preventDefault();
+        onReorderRef.current(index, index - 1);
+        requestAnimationFrame(() => {
+          rowRefs.current[index - 1]
+            ?.querySelector<HTMLElement>('[data-sortable-handle="true"]')
+            ?.focus();
+        });
+      }
+    } else if (e.key === "ArrowDown") {
+      if (index < itemCount - 1) {
+        e.preventDefault();
+        onReorderRef.current(index, index + 1);
+        requestAnimationFrame(() => {
+          rowRefs.current[index + 1]
+            ?.querySelector<HTMLElement>('[data-sortable-handle="true"]')
+            ?.focus();
+        });
+      }
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      onHandleClickRef.current?.(index);
+    }
+  };
+
   // --------------------------------------------------------------------------
   // Handler: getHandleProps
-  // - Returns Pointer Event handlers bound to a specific sortable row index.
+  // - Returns Pointer and Keyboard Event handlers bound to a sortable row index.
   // --------------------------------------------------------------------------
   const getHandleProps = (index: number): PointerSortableHandleProps => ({
+    "data-sortable-handle": "true",
     onPointerDown: (e) => handleDragStart(e, index),
     onPointerMove: handleDragMove,
     onPointerUp: (e) => finishDrag(e, true),
     onPointerCancel: (e) => finishDrag(e, false),
+    onKeyDown: (e) => handleKeyDown(e, index),
   });
 
   return {

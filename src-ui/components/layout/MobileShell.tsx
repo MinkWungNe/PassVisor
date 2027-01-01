@@ -72,6 +72,8 @@ export interface MobileShellProps {
   onSelectCategory: (cat: string) => void;
   customCategories: CustomCategory[];
   onOpenCreateCategory: () => void;
+  onCreateCategory?: (name: string) => Promise<CustomCategory>;
+  onRenameCategory?: (cat: CustomCategory) => void;
   onDeleteCategory: (cat: CustomCategory) => void;
   counts: Record<string, number>;
   onLock: () => void;
@@ -162,6 +164,8 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   onSelectCategory,
   customCategories,
   onOpenCreateCategory,
+  onCreateCategory,
+  onRenameCategory,
   onDeleteCategory,
   counts,
   onLock,
@@ -201,6 +205,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
       ? (newEntryCategory as BuiltinTemplate)
       : null
   );
+  const [previousTemplate, setPreviousTemplate] = useState<BuiltinTemplate | null>(null);
 
   useEffect(() => {
     if (!isFormOpen && !isTotpFormOpen) {
@@ -211,6 +216,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   useEffect(() => {
     if (!isFormOpen) {
       setPickedTemplate(null);
+      setPreviousTemplate(null);
       return;
     }
     if (!editingEntry && !isPromotingFromTotp && newEntryCategory && isBuiltinTemplate(newEntryCategory)) {
@@ -286,6 +292,11 @@ export const MobileShell: React.FC<MobileShellProps> = ({
         onBack={() => {
           if (isFormOpen) {
             if (isMobileFormBusy) return;
+            if (showMobileTemplatePicker && previousTemplate) {
+              setPickedTemplate(previousTemplate);
+              setPreviousTemplate(null);
+              return;
+            }
             onCloseForm();
           } else if (isTotpFormOpen) {
             if (isMobileFormBusy) return;
@@ -315,7 +326,10 @@ export const MobileShell: React.FC<MobileShellProps> = ({
           <div className="flex-1 overflow-y-auto animate-view-fade">
             <TemplatePickerContent
               isMobilePage={true}
-              onSelectTemplate={(template) => setPickedTemplate(template)}
+              onSelectTemplate={(template) => {
+                setPreviousTemplate(null);
+                setPickedTemplate(template);
+              }}
             />
           </div>
         ) : isFormOpen ? (
@@ -326,9 +340,15 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               initialTemplate={pickedTemplate}
               initialCategory={pickedTemplate ?? newEntryCategory}
               onChangeTemplate={
-                !editingEntry && !isPromotingFromTotp ? () => setPickedTemplate(null) : undefined
+                !editingEntry && !isPromotingFromTotp
+                  ? () => {
+                      setPreviousTemplate(pickedTemplate);
+                      setPickedTemplate(null);
+                    }
+                  : undefined
               }
               customCategories={customCategories}
+              onCreateLabel={onCreateCategory}
               onSave={onSaveEntry}
               onCancel={onCloseForm}
               onOpenGeneratorForField={onOpenGeneratorForField}
@@ -417,6 +437,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                         onSelectCategory={onSelectCategory}
                         customCategories={customCategories}
                         onOpenCreateCategory={onOpenCreateCategory}
+                        onRenameCategory={onRenameCategory}
                         onDeleteCategory={onDeleteCategory}
                         counts={counts}
                       />

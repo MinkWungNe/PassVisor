@@ -588,12 +588,32 @@ export const EntryDetail: React.FC<EntryDetailProps> = ({
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between px-1">
               <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
-                {t("detail.fieldsHeading", { count: entry.fields.length })}
+                {t("detail.fieldsHeading", {
+                  count: entry.fields.filter((f) => f.field_type !== "divider").length,
+                })}
               </span>
             </div>
 
             <div className="flex flex-col gap-2">
               {entry.fields.map((field) => {
+                if (field.field_type === "divider") {
+                  return (
+                    <div
+                      key={field.id}
+                      role="separator"
+                      aria-orientation="horizontal"
+                      data-testid={`field-divider-${field.id}`}
+                      className="spotlight-card w-4/5 mx-auto py-2.5 flex items-center justify-center select-none"
+                    >
+                      <div className="relative w-full h-px bg-zinc-300/90 dark:bg-zinc-700/90 rounded-full">
+                        <span
+                          aria-hidden="true"
+                          className="divider-spotlight-line pointer-events-none absolute inset-0 rounded-full"
+                        />
+                      </div>
+                    </div>
+                  );
+                }
                 const isTotp = field.field_type === "totp";
                 const isConcealed =
                   field.field_type === "concealed" || field.field_type === "pin";

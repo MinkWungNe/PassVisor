@@ -27,6 +27,7 @@ import { useRubberBand } from "../../hooks/useRubberBand";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { SpotlightBorder } from "../common/SpotlightBorder";
 import { Select } from "../common/Select";
+import { Tooltip } from "../common/Tooltip";
 import { getTrashDaysLeft } from "../../utils/trash";
 
 export interface EntryListProps {
@@ -191,9 +192,9 @@ export const EntryList: React.FC<EntryListProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [moveTarget, setMoveTarget] = useState("");
   const [isBulkBusy, setIsBulkBusy] = useState(false);
-  const [isMobileSortOpen, setIsMobileSortOpen] = useState(false);
+  const [isSortOpen, setIsSortOpen] = useState(false);
   const bulkBusyRef = useRef(false);
-  const mobileSortRef = useRef<HTMLDivElement | null>(null);
+  const sortMenuRef = useRef<HTMLDivElement | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const longPressTriggeredRef = useRef(false);
@@ -216,22 +217,22 @@ export const EntryList: React.FC<EntryListProps> = ({
     longPressTimerRef.current = setTimeout(() => {
       longPressTriggeredRef.current = true;
       longPressTimerRef.current = null;
-      setIsMobileSortOpen(false);
+      setIsSortOpen(false);
       setIsSelectMode(true);
       setSelectedIds([entryId]);
     }, 450);
   };
 
   useEffect(() => {
-    if (!isMobileSortOpen) return;
+    if (!isSortOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (mobileSortRef.current && !mobileSortRef.current.contains(e.target as Node)) {
-        setIsMobileSortOpen(false);
+      if (sortMenuRef.current && !sortMenuRef.current.contains(e.target as Node)) {
+        setIsSortOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setIsMobileSortOpen(false);
+        setIsSortOpen(false);
       }
     };
     document.addEventListener("pointerdown", onPointerDown);
@@ -240,7 +241,19 @@ export const EntryList: React.FC<EntryListProps> = ({
       document.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [isMobileSortOpen]);
+  }, [isSortOpen]);
+
+  useEffect(() => {
+    if (!isSelectMode || isSortOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsSelectMode(false);
+        setSelectedIds([]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isSelectMode, isSortOpen]);
 
   useEffect(() => {
     setSelectedIds((prev) => prev.filter((id) => headers.some((h) => h.id === id)));
@@ -270,6 +283,16 @@ const ESTIMATED_ROW_HEIGHT = 64;
 const VIRTUAL_OVERSCAN = 12;
 
   const canBulk = Boolean(onBulkSoftDelete || onBulkMoveCategory || onBulkRestore);
+  const showSortTrigger = !isTrashMode && Boolean(onSortChange);
+  const showSelectTrigger = !isMobile && canBulk && headers.length > 0;
+  const sortOptions = [
+    { value: "favorites_first" as const, label: t("sort.favoritesFirst") },
+    { value: "updated_desc" as const, label: t("sort.updatedDesc") },
+    { value: "title_asc" as const, label: t("sort.titleAsc") },
+    { value: "title_desc" as const, label: t("sort.titleDesc") },
+  ];
+  const activeSortLabel =
+    sortOptions.find((opt) => opt.value === sortBy)?.label ?? t("sort.favoritesFirst");
 
   // Micro-Tension Bounce: shared zero-re-render physical spring at scroll boundaries
   const {
@@ -337,7 +360,7 @@ const VIRTUAL_OVERSCAN = 12;
         className={
           isMobile
             ? "relative z-30 px-3 pt-2.5 pb-1 bg-zinc-50 dark:bg-zinc-950 flex flex-col gap-2"
-            : "h-[88px] shrink-0 px-3.5 justify-center border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex flex-col gap-2"
+            : "relative z-30 h-[88px] shrink-0 px-3.5 justify-center border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex flex-col gap-2"
         }
       >
         {/* Header (Desktop only; mobile shows category counts via afterSearch chips) */}
@@ -376,8 +399,8 @@ const VIRTUAL_OVERSCAN = 12;
           </div>
         )}
 
-        {/* Search Input Box (with embedded Sort trigger on Mobile) */}
-        <div ref={mobileSortRef} className="relative w-full">
+        {/* Search Input Box (with embedded Sort & Select triggers) */}
+        <div ref={sortMenuRef} className="relative w-full">
           <SearchBar
             value={searchQuery}
             onChange={onSearchChange}
@@ -388,45 +411,77 @@ const VIRTUAL_OVERSCAN = 12;
             isMobile={isMobile}
             shortcutHint="Ctrl+F"
             endSlot={
-              isMobile && !isTrashMode && onSortChange ? (
-                <button
-                  type="button"
-                  aria-label={t("sort.label")}
-                  aria-haspopup="menu"
-                  aria-expanded={isMobileSortOpen}
-                  onClick={() => setIsMobileSortOpen((v) => !v)}
-                  className={`touch-target relative w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
-                    isMobileSortOpen
-                      ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
-                      : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/70 dark:hover:bg-zinc-800"
-                  }`}
-                >
-                  <ArrowUpDown size={14} />
-                  {sortBy !== "favorites_first" && !isMobileSortOpen && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-sky-500"
-                    />
+              showSortTrigger || showSelectTrigger ? (
+                <div className="flex items-center gap-0.5">
+                  {showSortTrigger && (
+                    <Tooltip
+                      content={`${t("sort.label")}: ${activeSortLabel}`}
+                      placement="bottom"
+                      disabled={isMobile || isSortOpen}
+                    >
+                      <button
+                        type="button"
+                        aria-label={t("sort.label")}
+                        aria-haspopup="menu"
+                        aria-expanded={isSortOpen}
+                        onClick={() => setIsSortOpen((v) => !v)}
+                        className={`${
+                          isMobile ? "touch-target w-7 h-7" : "w-6 h-6"
+                        } relative rounded-lg flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
+                          isSortOpen
+                            ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
+                            : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/70 dark:hover:bg-zinc-800"
+                        }`}
+                      >
+                        <ArrowUpDown size={isMobile ? 14 : 13} />
+                        {sortBy !== "favorites_first" && !isSortOpen && (
+                          <span
+                            aria-hidden="true"
+                            className={`absolute ${
+                              isMobile ? "top-1 right-1" : "top-0.5 right-0.5"
+                            } w-1.5 h-1.5 rounded-full bg-sky-500`}
+                          />
+                        )}
+                      </button>
+                    </Tooltip>
                   )}
-                </button>
+
+                  {showSelectTrigger && (
+                    <Tooltip
+                      content={isSelectMode ? t("bulk.cancel") : t("bulk.select")}
+                      placement="bottom"
+                    >
+                      <button
+                        type="button"
+                        aria-label={isSelectMode ? t("bulk.cancel") : t("bulk.select")}
+                        aria-pressed={isSelectMode}
+                        onClick={() => {
+                          setIsSortOpen(false);
+                          setIsSelectMode((v) => !v);
+                          setSelectedIds([]);
+                        }}
+                        className={`w-6 h-6 rounded-lg flex items-center justify-center transition-colors cursor-pointer active:scale-95 ${
+                          isSelectMode
+                            ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
+                            : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/70 dark:hover:bg-zinc-800"
+                        }`}
+                      >
+                        <CheckSquare size={13} />
+                      </button>
+                    </Tooltip>
+                  )}
+                </div>
               ) : undefined
             }
           />
 
-          {isMobile && isMobileSortOpen && !isTrashMode && onSortChange && (
+          {isSortOpen && showSortTrigger && onSortChange && (
             <div
               role="menu"
               aria-label={t("sort.label")}
               className="absolute right-0 top-[calc(100%+6px)] z-50 w-48 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl py-1 animate-pop-in"
             >
-              {(
-                [
-                  { value: "favorites_first", label: t("sort.favoritesFirst") },
-                  { value: "updated_desc", label: t("sort.updatedDesc") },
-                  { value: "title_asc", label: t("sort.titleAsc") },
-                  { value: "title_desc", label: t("sort.titleDesc") },
-                ] as const
-              ).map((opt) => {
+              {sortOptions.map((opt) => {
                 const isActive = sortBy === opt.value;
                 return (
                   <button
@@ -436,9 +491,11 @@ const VIRTUAL_OVERSCAN = 12;
                     aria-checked={isActive}
                     onClick={() => {
                       onSortChange(opt.value);
-                      setIsMobileSortOpen(false);
+                      setIsSortOpen(false);
                     }}
-                    className={`w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left text-xs transition-colors cursor-pointer ${
+                    className={`w-full px-3 ${
+                      isMobile ? "py-2.5" : "py-1.5"
+                    } flex items-center justify-between gap-2 text-left text-xs transition-colors cursor-pointer ${
                       isActive
                         ? "font-semibold text-zinc-950 dark:text-white bg-zinc-100/80 dark:bg-zinc-800/80"
                         : "font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
@@ -464,178 +521,130 @@ const VIRTUAL_OVERSCAN = 12;
         </div>
       )}
 
-      {/* Sort & Bulk Selection Toolbar (Desktop always; Mobile only while Select Mode is active) */}
-      {((!isMobile && (onSortChange || (canBulk && headers.length > 0))) ||
-        (isMobile && isSelectMode)) && (
-        <div className={`px-3 ${isMobile ? "py-1.5" : "py-1.5"} border-b border-zinc-200/70 dark:border-zinc-800/70 bg-white/50 dark:bg-zinc-900/40 flex flex-col gap-1.5 shrink-0`}>
-          {!isMobile && (
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            {!isTrashMode && onSortChange ? (
-              <div className="flex items-center gap-0.5 text-[11px] text-zinc-500 dark:text-zinc-400 min-w-0">
-                <ArrowUpDown size={11} className="shrink-0" />
+      {/* Contextual Bulk Selection Toolbar (shown only while Select Mode is active) */}
+      {isSelectMode && (
+        <div className="px-3 py-1.5 border-b border-zinc-200/70 dark:border-zinc-800/70 bg-white/60 dark:bg-zinc-900/50 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setIsSelectMode(false);
+                setSelectedIds([]);
+              }}
+              className={`font-semibold rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 cursor-pointer ${
+                isMobile ? "h-8 px-2.5 text-[11px]" : "px-2 py-1 text-[10px]"
+              }`}
+            >
+              {t("bulk.cancel")}
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleSelectAll}
+              className={`text-[10px] font-semibold rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer ${
+                isMobile ? "h-8 px-2.5" : "px-2 py-1"
+              }`}
+            >
+              {t("bulk.selectAll")}
+            </button>
+            <span className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400">
+              {t("bulk.selectedCount", { count: selectedIds.length })}
+            </span>
+          </div>
+
+          {selectedIds.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              {!isTrashMode && onBulkMoveCategory && (
                 <Select
-                  ariaLabel={t("sort.label")}
-                  value={sortBy}
-                  onChange={(val) => onSortChange(val as EntrySortBy)}
-                  size="xs"
-                  variant="ghost"
-                  menuMinWidth={165}
+                  ariaLabel={t("bulk.move")}
+                  value={moveTarget}
+                  placeholder={t("bulk.movePlaceholder")}
+                  size={isMobile ? "sm" : "xs"}
+                  align="right"
+                  menuMinWidth={170}
+                  onChange={async (target) => {
+                    if (!target || bulkBusyRef.current) return;
+                    bulkBusyRef.current = true;
+                    setIsBulkBusy(true);
+                    try {
+                      await onBulkMoveCategory(selectedIds, target);
+                      setMoveTarget("");
+                      setSelectedIds([]);
+                      setIsSelectMode(false);
+                    } finally {
+                      bulkBusyRef.current = false;
+                      setIsBulkBusy(false);
+                    }
+                  }}
+                  disabled={isBulkBusy}
                   options={[
-                    { value: "favorites_first", label: t("sort.favoritesFirst") },
-                    { value: "updated_desc", label: t("sort.updatedDesc") },
-                    { value: "title_asc", label: t("sort.titleAsc") },
-                    { value: "title_desc", label: t("sort.titleDesc") },
+                    { value: "login", label: t("cat.login"), group: t("cat.heading") },
+                    { value: "card", label: t("cat.card"), group: t("cat.heading") },
+                    { value: "note", label: t("cat.note"), group: t("cat.heading") },
+                    { value: "identity", label: t("tpl.identity"), group: t("cat.heading") },
+                    { value: "wifi", label: t("tpl.wifi"), group: t("cat.heading") },
+                    { value: "ssh_key", label: t("tpl.sshKey"), group: t("cat.heading") },
+                    { value: "bank", label: t("tpl.bank"), group: t("cat.heading") },
+                    ...customCategories.map((c) => ({
+                      value: c.name,
+                      label: c.name,
+                      icon: <LabelIcon labelName={c.name} size={11} />,
+                      group: t("cat.customHeading"),
+                    })),
                   ]}
                 />
-              </div>
-            ) : (
-              <span />
-            )}
+              )}
 
-            {canBulk && headers.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsSelectMode((v) => !v);
-                  setSelectedIds([]);
-                }}
-                className={`text-[11px] font-semibold rounded-lg transition-colors cursor-pointer px-2 py-0.5 ${
-                  isSelectMode
-                    ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
-                    : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
-                }`}
-              >
-                {isSelectMode ? t("bulk.cancel") : t("bulk.select")}
-              </button>
-            )}
-          </div>
-          )}
-
-          {isSelectMode && (
-            <div className={`flex flex-wrap items-center justify-between gap-1.5 ${isMobile ? "" : "pt-1 border-t border-zinc-200/70 dark:border-zinc-800/70"}`}>
-              <div className="flex items-center gap-1.5">
-                {isMobile && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsSelectMode(false);
-                      setSelectedIds([]);
-                    }}
-                    className="h-8 px-2.5 text-[11px] font-semibold rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 cursor-pointer"
-                  >
-                    {t("bulk.cancel")}
-                  </button>
-                )}
+              {isTrashMode && onBulkRestore ? (
                 <button
                   type="button"
-                  onClick={handleToggleSelectAll}
-                  className={`text-[10px] font-semibold rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer ${
+                  disabled={isBulkBusy}
+                  onClick={async () => {
+                    if (bulkBusyRef.current) return;
+                    bulkBusyRef.current = true;
+                    setIsBulkBusy(true);
+                    try {
+                      await onBulkRestore(selectedIds);
+                      setSelectedIds([]);
+                      setIsSelectMode(false);
+                    } finally {
+                      bulkBusyRef.current = false;
+                      setIsBulkBusy(false);
+                    }
+                  }}
+                  className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                     isMobile ? "h-8 px-2.5" : "px-2 py-1"
                   }`}
                 >
-                  {t("bulk.selectAll")}
+                  <RotateCcw size={11} className="text-emerald-600 dark:text-emerald-400" />
+                  <span>{t("bulk.restore")}</span>
                 </button>
-                <span className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400">
-                  {t("bulk.selectedCount", { count: selectedIds.length })}
-                </span>
-              </div>
-
-              {selectedIds.length > 0 && (
-                <div className="flex items-center gap-1.5">
-                  {!isTrashMode && onBulkMoveCategory && (
-                    <Select
-                      ariaLabel={t("bulk.move")}
-                      value={moveTarget}
-                      placeholder={t("bulk.movePlaceholder")}
-                      size={isMobile ? "sm" : "xs"}
-                      align="right"
-                      menuMinWidth={170}
-                      onChange={async (target) => {
-                        if (!target || bulkBusyRef.current) return;
-                        bulkBusyRef.current = true;
-                        setIsBulkBusy(true);
-                        try {
-                          await onBulkMoveCategory(selectedIds, target);
-                          setMoveTarget("");
-                          setSelectedIds([]);
-                          setIsSelectMode(false);
-                        } finally {
-                          bulkBusyRef.current = false;
-                          setIsBulkBusy(false);
-                        }
-                      }}
-                      disabled={isBulkBusy}
-                      options={[
-                        { value: "login", label: t("cat.login"), group: t("cat.heading") },
-                        { value: "card", label: t("cat.card"), group: t("cat.heading") },
-                        { value: "note", label: t("cat.note"), group: t("cat.heading") },
-                        { value: "identity", label: t("tpl.identity"), group: t("cat.heading") },
-                        { value: "wifi", label: t("tpl.wifi"), group: t("cat.heading") },
-                        { value: "ssh_key", label: t("tpl.sshKey"), group: t("cat.heading") },
-                        { value: "bank", label: t("tpl.bank"), group: t("cat.heading") },
-                        ...customCategories.map((c) => ({
-                          value: c.name,
-                          label: c.name,
-                          icon: <LabelIcon labelName={c.name} size={11} />,
-                          group: t("cat.customHeading"),
-                        })),
-                      ]}
-                    />
-                  )}
-
-                  {isTrashMode && onBulkRestore ? (
-                    <button
-                      type="button"
-                      disabled={isBulkBusy}
-                      onClick={async () => {
-                        if (bulkBusyRef.current) return;
-                        bulkBusyRef.current = true;
-                        setIsBulkBusy(true);
-                        try {
-                          await onBulkRestore(selectedIds);
-                          setSelectedIds([]);
-                          setIsSelectMode(false);
-                        } finally {
-                          bulkBusyRef.current = false;
-                          setIsBulkBusy(false);
-                        }
-                      }}
-                      className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                        isMobile ? "h-8 px-2.5" : "px-2 py-1"
-                      }`}
-                    >
-                      <RotateCcw size={11} className="text-emerald-600 dark:text-emerald-400" />
-                      <span>{t("bulk.restore")}</span>
-                    </button>
-                  ) : (
-                    !isTrashMode &&
-                    onBulkSoftDelete && (
-                      <button
-                        type="button"
-                        disabled={isBulkBusy}
-                        onClick={async () => {
-                          if (bulkBusyRef.current) return;
-                          bulkBusyRef.current = true;
-                          setIsBulkBusy(true);
-                          try {
-                            await onBulkSoftDelete(selectedIds);
-                            setSelectedIds([]);
-                            setIsSelectMode(false);
-                          } finally {
-                            bulkBusyRef.current = false;
-                            setIsBulkBusy(false);
-                          }
-                        }}
-                        className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                          isMobile ? "h-8 px-2.5" : "px-2 py-1"
-                        }`}
-                      >
-                        <Trash2 size={11} />
-                        <span>{t("bulk.delete")}</span>
-                      </button>
-                    )
-                  )}
-                </div>
+              ) : (
+                !isTrashMode &&
+                onBulkSoftDelete && (
+                  <button
+                    type="button"
+                    disabled={isBulkBusy}
+                    onClick={async () => {
+                      if (bulkBusyRef.current) return;
+                      bulkBusyRef.current = true;
+                      setIsBulkBusy(true);
+                      try {
+                        await onBulkSoftDelete(selectedIds);
+                        setSelectedIds([]);
+                        setIsSelectMode(false);
+                      } finally {
+                        bulkBusyRef.current = false;
+                        setIsBulkBusy(false);
+                      }
+                    }}
+                    className={`flex items-center gap-1 rounded-lg text-[10px] font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 hover:bg-rose-500/25 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                      isMobile ? "h-8 px-2.5" : "px-2 py-1"
+                    }`}
+                  >
+                    <Trash2 size={11} />
+                    <span>{t("bulk.delete")}</span>
+                  </button>
+                )
               )}
             </div>
           )}

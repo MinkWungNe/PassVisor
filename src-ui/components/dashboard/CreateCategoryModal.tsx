@@ -14,7 +14,8 @@ import { Input } from "../common/Input";
 import { Button } from "../common/Button";
 import { FormErrorSlot } from "../common/FormErrorSlot";
 import { LabelStyleControls } from "./LabelStyleControls";
-import { DEFAULT_LABEL_STYLE, LabelStyle, saveLabelStyle } from "../../services/labelStyles";
+import { LabelIcon } from "../common/LabelIcon";
+import { DEFAULT_LABEL_STYLE, LABEL_COLOR_TOKENS, LabelStyle, saveLabelStyle } from "../../services/labelStyles";
 
 export interface CreateCategoryModalProps {
   isOpen: boolean;
@@ -82,6 +83,7 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
   // --------------------------------------------------------------------------
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     if (savingRef.current || isSaving) return;
     const check = validateCategoryName(name, existingNames);
     if (!check.ok) {
@@ -159,6 +161,18 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
         <p className="text-[11px] text-zinc-500 dark:text-zinc-400 -mt-1">
           {t("cat.nameHint")}
         </p>
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950/70 border border-zinc-200/70 dark:border-zinc-800/80">
+          <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 shrink-0">
+            {t("labels.previewLabel")}
+          </span>
+          <span
+            data-testid="label-live-preview"
+            className={`inline-flex items-center gap-1 h-6 px-2 rounded-lg border text-xs font-medium leading-none max-w-[180px] transition-colors ${LABEL_COLOR_TOKENS[labelStyle.color].chip}`}
+          >
+            <LabelIcon styleOverride={labelStyle} size={11} />
+            <span className="truncate">{name.trim() || t("cat.modalTitle")}</span>
+          </span>
+        </div>
         <LabelStyleControls style={labelStyle} onChange={setLabelStyle} disabled={isSaving} />
         <FormErrorSlot error={error} />
       </form>

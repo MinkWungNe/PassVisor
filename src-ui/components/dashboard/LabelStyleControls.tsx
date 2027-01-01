@@ -66,7 +66,7 @@ export const LabelStyleControls: React.FC<LabelStyleControlsProps> = ({
                 aria-label={`${t("labels.colorLabel")} ${color}`}
                 aria-pressed={active}
                 onClick={() => handleColor(color)}
-                className={`w-8 h-8 sm:w-6 sm:h-6 rounded-full flex items-center justify-center transition-transform cursor-pointer ${
+                className={`touch-target-compact w-8 h-8 sm:w-6 sm:h-6 rounded-full flex items-center justify-center transition-transform cursor-pointer ${
                   LABEL_COLOR_TOKENS[color].swatch
                 } ${active ? "ring-2 ring-offset-2 ring-zinc-900 dark:ring-zinc-100 dark:ring-offset-zinc-900 scale-105" : "hover:scale-105"}`}
               >

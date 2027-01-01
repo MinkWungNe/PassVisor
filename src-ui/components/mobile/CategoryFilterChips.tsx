@@ -4,7 +4,7 @@
 //              supporting built-in and custom user categories.
 // ============================================================================
 
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import {
   KeyRound,
   FileText,
@@ -16,18 +16,22 @@ import {
   Wifi,
   Terminal,
   Landmark,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 import { CustomCategory } from "../../types";
 import { useI18n } from "../../i18n";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { LabelIcon } from "../common/LabelIcon";
+import { Modal } from "../common/Modal";
 
 export interface CategoryFilterChipsProps {
   selectedCategory: string;
   onSelectCategory: (category: string) => void;
   customCategories: CustomCategory[];
   onOpenCreateCategory: () => void;
+  onRenameCategory?: (cat: CustomCategory) => void;
   onDeleteCategory: (cat: CustomCategory) => void;
   counts?: Record<string, number>;
 }
@@ -52,10 +56,12 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
   onSelectCategory,
   customCategories,
   onOpenCreateCategory,
+  onRenameCategory,
   onDeleteCategory,
   counts,
 }) => {
   const { t } = useI18n();
+  const [actionTarget, setActionTarget] = useState<CustomCategory | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTriggeredRef = useRef(false);
   const { scrollRef, innerRef, startGlowRef, endGlowRef, handlers } = useRubberBand({
@@ -72,12 +78,20 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
     }
   };
 
+  const openCategoryActions = (cat: CustomCategory) => {
+    if (onRenameCategory) {
+      setActionTarget(cat);
+    } else {
+      onDeleteCategory(cat);
+    }
+  };
+
   const startLongPress = (cat: CustomCategory) => {
     cancelLongPress();
     longPressTriggeredRef.current = false;
     longPressTimerRef.current = setTimeout(() => {
       longPressTriggeredRef.current = true;
-      onDeleteCategory(cat);
+      openCategoryActions(cat);
     }, 550);
   };
 
@@ -177,7 +191,7 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
             onTouchCancel={cancelLongPress}
             onContextMenu={(e) => {
               e.preventDefault();
-              onDeleteCategory(cat);
+              openCategoryActions(cat);
             }}
             onClick={() => {
               if (longPressTriggeredRef.current) {
@@ -218,6 +232,44 @@ export const CategoryFilterChips: React.FC<CategoryFilterChipsProps> = ({
       </button>
         </div>
       </div>
+
+      <Modal
+        isOpen={actionTarget !== null}
+        onClose={() => setActionTarget(null)}
+        title={actionTarget?.name ?? t("labels.heading")}
+        maxWidth="sm"
+      >
+        <div className="flex flex-col gap-2">
+          {onRenameCategory && actionTarget && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = actionTarget;
+                setActionTarget(null);
+                onRenameCategory(target);
+              }}
+              className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-zinc-800 dark:text-zinc-200 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+            >
+              <Pencil size={15} className="text-zinc-500 dark:text-zinc-400 shrink-0" />
+              <span>{t("cat.renameTitle")}</span>
+            </button>
+          )}
+          {actionTarget && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = actionTarget;
+                setActionTarget(null);
+                onDeleteCategory(target);
+              }}
+              className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/20 hover:bg-rose-500/15 transition-colors cursor-pointer"
+            >
+              <Trash2 size={15} className="shrink-0" />
+              <span>{t("cat.deleteTitle")}</span>
+            </button>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 };

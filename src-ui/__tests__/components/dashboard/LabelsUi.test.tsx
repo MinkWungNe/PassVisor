@@ -19,7 +19,7 @@ describe("Labels UI (LabelBar, LabelPickerModal, LabelStyleControls)", () => {
     vi.clearAllMocks();
   });
 
-  it("LabelBar renders up to 3 inline chips, shows +N overflow popover, and removes labels", () => {
+  it("LabelBar renders up to 3 inline chips, opens multi-select dropdown on desktop, and removes labels", () => {
     const onToggle = vi.fn();
     render(
       <I18nProvider>
@@ -34,11 +34,52 @@ describe("Labels UI (LabelBar, LabelPickerModal, LabelStyleControls)", () => {
     expect(screen.getByText("Work")).toBeTruthy();
     expect(screen.getByText("+1")).toBeTruthy();
 
+    // Clicking the bar opens the desktop dropdown popover (no modal) showing all labels
     fireEvent.click(screen.getByText("+1"));
-    expect(screen.getByText("Personal")).toBeTruthy();
+    expect(screen.getByRole("listbox", { name: "Select Labels" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Personal" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Remove Work" }));
     expect(onToggle).toHaveBeenCalledWith("Work");
+  });
+
+  it("LabelBar desktop dropdown opens CreateCategoryModal with live preview and auto-selects created label", async () => {
+    const onToggle = vi.fn();
+    const onParentSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());
+    const onCreate = vi.fn(async (name: string) => ({
+      id: "new-99",
+      name,
+      created_at: 300,
+    }));
+
+    render(
+      <I18nProvider>
+        <form onSubmit={onParentSubmit}>
+          <LabelBar
+            selectedLabels={[]}
+            availableLabels={sampleLabels}
+            onToggleLabel={onToggle}
+            onCreateLabel={onCreate}
+          />
+        </form>
+      </I18nProvider>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Labels" }));
+    fireEvent.click(screen.getByRole("button", { name: /New Label/i }));
+
+    // Dropdown closes and CreateCategoryModal opens with live chip preview
+    expect(screen.queryByRole("listbox", { name: "Select Labels" })).toBeNull();
+    const nameInput = screen.getByPlaceholderText(/Banking, DevOps/i);
+    fireEvent.change(nameInput, { target: { value: "Cloud" } });
+    expect(screen.getByTestId("label-live-preview").textContent).toContain("Cloud");
+
+    fireEvent.click(screen.getByRole("button", { name: /emerald/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Create Label$/i }));
+
+    await vi.waitFor(() => expect(onCreate).toHaveBeenCalledWith("Cloud"));
+    expect(onToggle).toHaveBeenCalledWith("Cloud");
+    expect(onParentSubmit).not.toHaveBeenCalled();
   });
 
   it("LabelPickerModal filters labels by search query and toggles selection", () => {
@@ -79,5 +120,42 @@ describe("Labels UI (LabelBar, LabelPickerModal, LabelStyleControls)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Filled/i }));
     expect(onChange).toHaveBeenCalledWith({ color: "zinc", iconStyle: "filled" });
+  });
+
+  it("LabelPickerModal opens CreateCategoryModal, prevents parent form submit bubbling, and auto-selects created label", async () => {
+    const onToggle = vi.fn();
+    const onParentSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());
+    const onCreate = vi.fn(async (name: string) => ({
+      id: "new-1",
+      name,
+      created_at: 200,
+    }));
+
+    render(
+      <I18nProvider>
+        <form onSubmit={onParentSubmit}>
+          <LabelPickerModal
+            isOpen={true}
+            onClose={vi.fn()}
+            availableLabels={sampleLabels}
+            selectedLabels={[]}
+            onToggleLabel={onToggle}
+            onCreateLabel={onCreate}
+          />
+        </form>
+      </I18nProvider>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /New Label/i }));
+
+    const nameInput = screen.getByPlaceholderText(/Banking, DevOps/i);
+    fireEvent.change(nameInput, { target: { value: "Crypto" } });
+    fireEvent.click(screen.getByRole("button", { name: /emerald/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Filled/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Create Label$/i }));
+
+    await vi.waitFor(() => expect(onCreate).toHaveBeenCalledWith("Crypto"));
+    expect(onToggle).toHaveBeenCalledWith("Crypto");
+    expect(onParentSubmit).not.toHaveBeenCalled();
   });
 });

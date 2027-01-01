@@ -6,7 +6,7 @@
 // ============================================================================
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Copy, RefreshCw, ShieldCheck } from "lucide-react";
+import { Check, Copy, HelpCircle, RefreshCw, ShieldCheck } from "lucide-react";
 import {
   calculatePassphraseStrength,
   calculatePasswordStrength,
@@ -109,7 +109,27 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
   });
   const [password, setPassword] = useState("");
   const [copied, setCopied] = useState(false);
+  const [isSecurityInfoOpen, setIsSecurityInfoOpen] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
+  const securityInfoRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isSecurityInfoOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (securityInfoRef.current && !securityInfoRef.current.contains(e.target as Node)) {
+        setIsSecurityInfoOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsSecurityInfoOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isSecurityInfoOpen]);
 
   useEffect(() => {
     setPassword(
@@ -183,8 +203,12 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
   };
 
   const metricRows = [
-    { label: t("gen.lengthLabel"), value: t("gen.chars", { count: password.length }) },
-    { label: t("gen.poolLabel"), value: t("gen.poolChars", { count: activePoolSize }) },
+    ...(mode === "passphrase"
+      ? [{ label: t("gen.lengthLabel"), value: t("gen.chars", { count: password.length }) }]
+      : []),
+    mode === "passphrase"
+      ? { label: t("gen.wordlistLabel"), value: t("gen.wordlistWords", { count: activePoolSize }) }
+      : { label: t("gen.poolLabel"), value: t("gen.poolChars", { count: activePoolSize }) },
     { label: t("gen.entropyLabel"), value: t("strength.entropyBits", { entropy: strength.entropy }) },
     { label: t("gen.crackTimeLabel"), value: formatCrackTime(strength.entropy, t) },
   ];
@@ -192,15 +216,54 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-left transition-colors duration-150 select-none">
       {/* Fixed Desktop Header */}
-      <header className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center">
+      <header className="relative z-30 h-[60px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center">
         <div className="max-w-4xl w-full mx-auto flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h1 className="text-base font-bold tracking-tight text-zinc-900 dark:text-white truncate">
               {t("gen.title")}
             </h1>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-              {t("gen.subtitle")}
-            </p>
+
+            <div ref={securityInfoRef} className="relative shrink-0">
+              <Tooltip
+                content={t("gen.securityInfoTooltip")}
+                placement="bottom"
+                disabled={isSecurityInfoOpen}
+              >
+                <button
+                  type="button"
+                  onClick={() => setIsSecurityInfoOpen((prev) => !prev)}
+                  aria-expanded={isSecurityInfoOpen}
+                  aria-haspopup="dialog"
+                  aria-label={t("gen.securityInfoTooltip")}
+                  className={`touch-target-compact p-1.5 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                    isSecurityInfoOpen
+                      ? "text-zinc-950 dark:text-white bg-zinc-200/70 dark:bg-zinc-800"
+                      : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800/70"
+                  }`}
+                >
+                  <HelpCircle size={16} strokeWidth={2} />
+                </button>
+              </Tooltip>
+
+              {isSecurityInfoOpen && (
+                <div
+                  role="dialog"
+                  aria-label={t("gen.securityInfoTooltip")}
+                  className="absolute left-0 top-[calc(100%+8px)] z-50 w-72 sm:w-80 p-3.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-2xl flex flex-col gap-2 text-left animate-pop-in"
+                >
+                  <div className="flex items-center gap-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    <ShieldCheck
+                      size={14}
+                      className="shrink-0 text-emerald-600 dark:text-emerald-400"
+                    />
+                    <span>{t("gen.securityInfoTitle")}</span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                    {t("gen.securityNote")}
+                  </p>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Mode Switcher: Password vs Passphrase */}
@@ -240,7 +303,7 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                     onClick={handleRegenerate}
                     aria-label={t("gen.regenerate")}
                     icon={<RefreshCw size={15} />}
-                    className="spotlight-card relative"
+                    className="spotlight-card relative h-9"
                   >
                     <SpotlightBorder radius={12} glowSize={110} />
                     <span className="sr-only sm:not-sr-only">{t("gen.regenerate")}</span>
@@ -252,20 +315,18 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                   size="md"
                   onClick={handleCopyPassword}
                   icon={copied ? <Check size={15} /> : <Copy size={15} />}
+                  className="h-9"
                 >
                   <span>{copied ? t("gen.copiedBtn") : t("gen.copyBtn")}</span>
                 </Button>
               </div>
             </div>
 
-            {/* 4-tier Entropy Gauge */}
+            {/* 4-tier Strength Gauge */}
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-zinc-600 dark:text-zinc-300">
                   {t("strength.label", { label: strengthLabel })}
-                </span>
-                <span className="font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-                  {t("strength.entropyBits", { entropy: strength.entropy })}
                 </span>
               </div>
               <div className="w-full h-2 bg-zinc-200 dark:bg-zinc-800 rounded-full overflow-hidden flex gap-1">
@@ -294,7 +355,7 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                   {/* Length Slider */}
                   <div className="flex flex-col gap-2.5">
                     <div className="flex items-center justify-between text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                      <span>{t("gen.lengthMobile")}</span>
+                      <span>{t("gen.length")}</span>
                       <span className="font-mono tabular-nums text-sm font-semibold text-zinc-950 dark:text-white">
                         {t("gen.chars", { count: options.length })}
                       </span>
@@ -304,7 +365,7 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
                       min="8"
                       max="64"
                       value={options.length}
-                      aria-label={t("gen.lengthMobile")}
+                      aria-label={t("gen.length")}
                       aria-valuetext={t("gen.chars", { count: options.length })}
                       onChange={(e) => setOptions({ ...options, length: Number(e.target.value) })}
                       className="w-full h-1.5 bg-zinc-200 dark:bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-zinc-900 dark:accent-zinc-100"
@@ -453,37 +514,25 @@ export const DesktopGeneratorView: React.FC<DesktopGeneratorViewProps> = ({
               )}
             </section>
 
-            {/* Right Column: Live Strength Metrics & Security Note */}
-            <section className="lg:col-span-2 p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col justify-between gap-5">
-              <div className="flex flex-col gap-4">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                  {t("gen.metricsHeading")}
-                </h3>
+            {/* Right Column: Live Strength Metrics */}
+            <section className="lg:col-span-2 p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col gap-4 self-start">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                {t("gen.metricsHeading")}
+              </h3>
 
-                <dl className="flex flex-col divide-y divide-zinc-200/80 dark:divide-zinc-800/80">
-                  {metricRows.map((row) => (
-                    <div
-                      key={row.label}
-                      className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs"
-                    >
-                      <dt className="text-zinc-500 dark:text-zinc-400">{row.label}</dt>
-                      <dd className="font-mono font-semibold tabular-nums text-zinc-900 dark:text-zinc-100 text-right">
-                        {row.value}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-
-              <div className="pt-3.5 border-t border-zinc-200/80 dark:border-zinc-800/80 flex items-start gap-2.5">
-                <ShieldCheck
-                  size={15}
-                  className="shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400"
-                />
-                <p className="text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-400">
-                  {t("gen.securityNote")}
-                </p>
-              </div>
+              <dl className="flex flex-col divide-y divide-zinc-200/80 dark:divide-zinc-800/80">
+                {metricRows.map((row) => (
+                  <div
+                    key={row.label}
+                    className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <dt className="text-zinc-500 dark:text-zinc-400">{row.label}</dt>
+                    <dd className="font-mono font-semibold tabular-nums text-zinc-900 dark:text-zinc-100 text-right">
+                      {row.value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
             </section>
           </div>
         </div>

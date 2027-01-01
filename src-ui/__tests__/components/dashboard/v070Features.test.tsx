@@ -56,34 +56,34 @@ describe("v0.7.0 UI features", () => {
     expect(screen.getByText("Choose a Card Template")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Identity/i }));
 
-    // Step 2: EntryForm loaded with Identity fields; type stale title then Change template
+    // Step 2: EntryForm loaded with Identity fields; type stale title then Change template via dropdown
     expect(screen.getByDisplayValue("Expiration Date")).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText(/e\.g\./i), { target: { value: "Stale Passport" } });
     fireEvent.click(screen.getByRole("button", { name: /Change template/i }));
-    expect(screen.getByText("Choose a Card Template")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Wi-Fi/i }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Wi-Fi/i }));
 
     // Form must be completely cleared
     expect((screen.getByPlaceholderText(/e\.g\./i) as HTMLInputElement).value).toBe("");
     expect(screen.getByDisplayValue("Network Name (SSID)")).toBeTruthy();
 
-    // Open dedicated Label checklist modal and select 4 labels -> single row shows 3 + "+1" overflow button
+    // Open compact Label multi-select dropdown and select 4 labels -> shows 3 + "+1"
     fireEvent.click(screen.getByRole("button", { name: "Labels" }));
     fireEvent.click(screen.getByRole("option", { name: "Work" }));
     fireEvent.click(screen.getByRole("option", { name: "Finance" }));
     fireEvent.click(screen.getByRole("option", { name: "Travel" }));
     fireEvent.click(screen.getByRole("option", { name: "Family" }));
-    fireEvent.click(screen.getByRole("button", { name: /Done/i }));
+    fireEvent.keyDown(document, { key: "Escape" });
 
-    // Overflow "+1" button opens portaled popover showing "Family"
+    // Overflow "+1" button opens the multi-select dropdown showing "Family"
     const overflowBtn = screen.getByRole("button", { name: "1 more labels" });
     expect(overflowBtn.textContent).toBe("+1");
     fireEvent.click(overflowBtn);
-    expect(within(screen.getByRole("region", { name: "Labels" })).getByText("Family")).toBeTruthy();
+    expect(within(screen.getByRole("listbox", { name: "Select Labels" })).getByText("Family")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
 
     const titleInput = screen.getByPlaceholderText(/e\.g\./i);
     fireEvent.change(titleInput, { target: { value: "Office WiFi" } });
-    fireEvent.submit(titleInput.closest("form")!);
+    fireEvent.click(screen.getByRole("button", { name: /Create Item/i }));
 
     await waitFor(() => {
       expect(onSave).toHaveBeenCalledTimes(1);
@@ -116,8 +116,8 @@ describe("v0.7.0 UI features", () => {
     );
 
     expect(screen.getByText("Work")).toBeTruthy();
-    fireEvent.click(screen.getByRole("combobox", { name: "Sort" }));
-    fireEvent.click(screen.getByRole("option", { name: "Title A → Z" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sort" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Title A → Z" }));
     expect(onSortChange).toHaveBeenCalledWith("title_asc");
 
     fireEvent.click(screen.getByRole("button", { name: "Select" }));

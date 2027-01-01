@@ -358,15 +358,18 @@ export const AuthenticatorView: React.FC<AuthenticatorViewProps> = ({
     <div className="flex-1 flex flex-col bg-zinc-50/50 dark:bg-zinc-950/60 overflow-hidden select-none">
       {/* Desktop Header */}
       {!isMobile && (
-        <header className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center">
+        <header className="h-[60px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center">
           <div className="max-w-4xl w-full mx-auto flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <h1 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-base font-bold tracking-tight text-zinc-900 dark:text-white truncate">
                 {t("auth2fa.title")}
               </h1>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                {t("list.itemsCount", { count: items.length })}
-              </p>
+              <span
+                aria-label={t("list.itemsCount", { count: items.length })}
+                className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold tabular-nums bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 shrink-0"
+              >
+                {items.length}
+              </span>
             </div>
 
             <Button

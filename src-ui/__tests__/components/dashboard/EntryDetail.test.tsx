@@ -321,4 +321,38 @@ describe("EntryDetail", () => {
     fireEvent.click(screen.getByLabelText("Copy Code"));
     expect(onCopy).toHaveBeenCalledWith("2468", "f1", true);
   });
+
+  it("renders divider fields as an 80% horizontal separator and excludes them from field count", () => {
+    const entry: VaultEntry = {
+      id: "div-detail",
+      title: "Grouped Card",
+      category: "login",
+      is_favorite: false,
+      fields: [
+        { id: "f1", label: "Username", field_type: "text", value: "alice" },
+        { id: "d1", label: "", field_type: "divider", value: "" },
+        { id: "f2", label: "Email", field_type: "text", value: "alice@example.com" },
+      ],
+      created_at: 1000,
+      updated_at: 1000,
+    };
+
+    render(
+      <EntryDetail
+        entry={entry}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onToggleFavorite={vi.fn()}
+        onCopy={vi.fn()}
+        copiedFieldId={null}
+      />
+    );
+
+    const sep = screen.getByTestId("field-divider-d1");
+    expect(sep.getAttribute("role")).toBe("separator");
+    expect(sep.className).toContain("w-4/5");
+    expect(sep.className).toContain("spotlight-card");
+    // Only 2 real data fields counted (divider excluded)
+    expect(screen.getByText(/2/)).toBeTruthy();
+  });
 });

@@ -65,8 +65,8 @@ describe("Modal LIFO Escape stack, focus trap, layering, and variants", () => {
     const dialog = screen.getByRole("dialog");
     const heading = screen.getByRole("heading", { level: 2, name: "Confirm" });
     expect(dialog.getAttribute("aria-labelledby")).toBe(heading.id);
-    expect(dialog.className).toContain("rounded-t-3xl");
-    expect(dialog.className).toContain("sm:rounded-3xl");
+    expect(dialog.className).toContain("rounded-t-2xl");
+    expect(dialog.className).toContain("sm:rounded-2xl");
 
     fireEvent.click(dialog.parentElement!);
     expect(onClose).toHaveBeenCalledTimes(1);

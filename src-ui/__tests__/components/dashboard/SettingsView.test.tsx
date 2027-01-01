@@ -302,7 +302,7 @@ describe("SettingsView biometric settings", () => {
     expect(screen.getByText("Appearance & Language")).toBeTruthy();
     expect(screen.getByText("Security & Unlock")).toBeTruthy();
     expect(screen.getByText("Cloud Sync")).toBeTruthy();
-    expect(screen.getByText("Backup & Vault Health")).toBeTruthy();
+    expect(screen.getByText("Backup & Data")).toBeTruthy();
     expect(screen.getByText("About PassVisor")).toBeTruthy();
 
     // Long desktop buttons are NOT rendered in the mobile menu level 1
@@ -364,7 +364,7 @@ describe("SettingsView biometric settings", () => {
         onMobileSectionChange={onMobileSectionChange}
       />
     );
-    expect(screen.queryByText("Backup & Transfer")).toBeNull();
+    expect(screen.queryByText("Backup & Data")).toBeNull();
 
     rerender(
       <SettingsView
@@ -435,12 +435,12 @@ describe("SettingsView biometric settings", () => {
     await waitFor(() => expect(tauriApi.revokeRecoveryKey).toHaveBeenCalledTimes(1));
 
     // Toggle System Tray preference & Browser Extension host (Desktop section)
-    fireEvent.click(screen.getByRole("button", { name: /System Tray/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Off" }));
+    fireEvent.click(screen.getByRole("button", { name: /System & Browser/i }));
+    fireEvent.click(screen.getByRole("switch", { name: "Keep running when closed" }));
     await waitFor(() => expect(tauriApi.setMinimizeToTray).toHaveBeenCalledWith(true));
 
     // Register Browser Extension ID -> hides Connect button and shows Disconnect only
-    const extInput = screen.getByPlaceholderText("abcdefghijklmnopabcdefghijklmnop");
+    const extInput = screen.getByPlaceholderText("32-character Extension ID");
     fireEvent.change(extInput, { target: { value: "abcdefghijklmnopabcdefghijklmnop" } });
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() =>

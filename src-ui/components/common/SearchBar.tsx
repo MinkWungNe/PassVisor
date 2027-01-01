@@ -80,7 +80,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
               onClick={() => onChange("")}
               aria-label={clearAriaLabel}
               className={`touch-target-compact flex items-center justify-center rounded-lg text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-200 cursor-pointer transition-colors ${
-                isMobile ? "w-7 h-7" : "p-1 mr-0.5"
+                isMobile ? "w-7 h-7" : endSlot ? "w-6 h-6" : "p-1 mr-0.5"
               }`}
             >
               <X size={13} />
@@ -88,7 +88,8 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           </Tooltip>
         ) : (
           !isMobile &&
-          shortcutHint && (
+          shortcutHint &&
+          !endSlot && (
             <kbd className="pr-2 text-[10px] font-mono text-zinc-400 dark:text-zinc-500 pointer-events-none select-none">
               {shortcutHint}
             </kbd>

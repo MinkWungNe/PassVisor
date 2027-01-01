@@ -1634,6 +1634,8 @@ export function App() {
           onSelectCategory={handleSelectCategory}
           customCategories={customCategories}
           onOpenCreateCategory={() => setIsCategoryModalOpen(true)}
+          onCreateCategory={handleAddCategorySynced}
+          onRenameCategory={(cat) => setRenameCategoryCandidate(cat)}
           onDeleteCategory={(cat) => setDeleteCategoryCandidate(cat)}
           counts={counts}
           onLock={lock}
@@ -1688,6 +1690,7 @@ export function App() {
           onSelectCategory={handleSelectCategory}
           customCategories={customCategories}
           onOpenCreateCategory={() => setIsCategoryModalOpen(true)}
+          onCreateCategory={handleAddCategorySynced}
           onRenameCategory={(cat) => setRenameCategoryCandidate(cat)}
           onDeleteCategory={(cat) => setDeleteCategoryCandidate(cat)}
           onOpenGenerator={handleOpenStandaloneGenerator}

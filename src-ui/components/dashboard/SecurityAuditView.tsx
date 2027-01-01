@@ -4,16 +4,17 @@
 //              and unprotected logins with strict opt-in HIBP k-Anonymity check.
 // ============================================================================
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
-  ChevronDown,
   Clock,
+  HelpCircle,
   Lock,
   RefreshCw,
   Repeat,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   Calendar,
@@ -25,6 +26,7 @@ import { useRubberBand } from "../../hooks/useRubberBand";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { Button } from "../common/Button";
 import { SpotlightBorder } from "../common/SpotlightBorder";
+import { Tooltip } from "../common/Tooltip";
 import { getCategoryIcon } from "../common/categoryIcon";
 
 type IssueKind = "weak" | "reused" | "stale" | "missing_2fa" | "breached" | "expired" | "expiring_soon";
@@ -66,8 +68,38 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
   const [breachError, setBreachError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isCheckingBreaches, setIsCheckingBreaches] = useState(false);
+  const [showBreachSpinner, setShowBreachSpinner] = useState(false);
+  const [breachResultTick, setBreachResultTick] = useState(0);
   const [isPrivacyNoteOpen, setIsPrivacyNoteOpen] = useState(false);
   const [activeFilter, setActiveFilter] = useState<FilterTab>("all");
+  const privacyPopoverRef = useRef<HTMLDivElement | null>(null);
+  const spinnerDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (spinnerDelayRef.current) clearTimeout(spinnerDelayRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isPrivacyNoteOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (privacyPopoverRef.current && !privacyPopoverRef.current.contains(e.target as Node)) {
+        setIsPrivacyNoteOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsPrivacyNoteOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isPrivacyNoteOpen]);
 
   const { scrollRef, innerRef, startGlowRef, endGlowRef, handlers } = useRubberBand({
     axis: "y",
@@ -110,13 +142,24 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
     if (!isUnlocked || isCheckingBreaches) return;
     setIsCheckingBreaches(true);
     setBreachError(null);
+    if (spinnerDelayRef.current) clearTimeout(spinnerDelayRef.current);
+    spinnerDelayRef.current = setTimeout(() => {
+      setShowBreachSpinner(true);
+    }, 180);
     try {
       const res = await checkVaultBreaches();
       setBreachReport(res);
+      setBreachResultTick((n) => n + 1);
     } catch (err) {
       console.error("Failed to check HIBP breaches:", err);
       setBreachError(t("health.hibpOfflineError"));
+      setBreachResultTick((n) => n + 1);
     } finally {
+      if (spinnerDelayRef.current) {
+        clearTimeout(spinnerDelayRef.current);
+        spinnerDelayRef.current = null;
+      }
+      setShowBreachSpinner(false);
       setIsCheckingBreaches(false);
     }
   };
@@ -209,10 +252,16 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
     switch (entry.kind) {
       case "weak":
         return (
-          <span className={neutralChip}>
-            <ShieldAlert size={11} className="text-rose-600 dark:text-rose-400 shrink-0" />
-            {t("health.badgeWeak", { entropy: entry.item.entropy ?? 0 })}
-          </span>
+          <Tooltip
+            content={`${entry.item.entropy ?? 0} bits`}
+            placement="top"
+            disabled={entry.item.entropy == null}
+          >
+            <span className={neutralChip}>
+              <ShieldAlert size={11} className="text-rose-600 dark:text-rose-400 shrink-0" />
+              {t("health.badgeWeak")}
+            </span>
+          </Tooltip>
         );
       case "reused":
         return (
@@ -298,32 +347,35 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
     return Array.from(map.values());
   }, [filteredIssues]);
 
+  const totalFlaggedEntries = useMemo(() => {
+    const ids = new Set<string>();
+    for (const issue of allIssues) {
+      ids.add(issue.item.entry_id);
+    }
+    return ids.size;
+  }, [allIssues]);
+
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-left transition-colors duration-150">
       {/* Desktop Header (fixed above rubber-band scroll container) */}
       {!isMobile && (
-        <header className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center">
+        <header className="h-[60px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center">
           <div className="max-w-4xl w-full mx-auto flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <h1 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
-                {t("health.title")}
-              </h1>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                {t("health.subtitle")}
-              </p>
-            </div>
+            <h1 className="text-base font-bold tracking-tight text-zinc-900 dark:text-white truncate">
+              {t("health.title")}
+            </h1>
 
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => void runLocalAudit()}
-              isLoading={isLoading}
-              icon={<RefreshCw size={13} />}
-              className="shrink-0"
-            >
-              <span>{t("health.refresh")}</span>
-            </Button>
+            <Tooltip content={t("health.refresh")} placement="left">
+              <button
+                type="button"
+                aria-label={t("health.refresh")}
+                disabled={isLoading}
+                onClick={() => void runLocalAudit()}
+                className="w-8 h-8 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                <RefreshCw size={14} className={isLoading ? "animate-spin" : ""} />
+              </button>
+            </Tooltip>
           </div>
         </header>
       )}
@@ -341,161 +393,219 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
             className="flex flex-col transition-transform duration-150 ease-out will-change-transform"
           >
             <div className="py-5 sm:py-6 pb-10 flex flex-col gap-5 max-w-4xl w-full mx-auto">
-            {/* Summary Score Card */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-4">
-                <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
-                  <svg className="w-16 h-16 -rotate-90" viewBox="0 0 64 64" aria-hidden="true">
-                    <circle
-                      cx="32"
-                      cy="32"
-                      r="26"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="5"
-                      className="text-zinc-200 dark:text-zinc-800"
-                    />
-                    <circle
-                      cx="32"
-                      cy="32"
-                      r="26"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="5"
-                      strokeLinecap="round"
-                      strokeDasharray={circumference}
-                      strokeDashoffset={strokeDashoffset}
-                      className={`${scoreStrokeClass} transition-all duration-500`}
-                    />
-                  </svg>
-                  <span className="absolute text-sm font-bold font-mono tabular-nums text-zinc-900 dark:text-white">
-                    {score}
-                  </span>
-                </div>
-
-                <div className="flex flex-col gap-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                    {t("health.scoreLabel")}
-                  </span>
-                  <h3 className="text-base font-bold text-zinc-950 dark:text-white">
-                    {statusLabel}
-                  </h3>
-                  <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                    <span>{t("health.statsEntries", { count: report?.total_entries ?? 0 })}</span>
-                    <span>•</span>
-                    <span>
-                      {t("health.statsPasswords", { count: report?.passwords_analyzed ?? 0 })}
+            {/* Unified Hero Summary Card: Health Score + Opt-in Leaked Password Check */}
+            <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs grid grid-cols-1 md:grid-cols-[minmax(240px,38%)_1fr] divide-y md:divide-y-0 md:divide-x divide-zinc-200/80 dark:divide-zinc-800/80">
+              {/* Left: Vault Health Score */}
+              <div className="p-4 sm:p-5 flex flex-col sm:flex-row md:flex-col lg:flex-row sm:items-center md:items-start lg:items-center justify-between gap-4 min-w-0">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
+                    <svg className="w-16 h-16 -rotate-90" viewBox="0 0 64 64" aria-hidden="true">
+                      <circle
+                        cx="32"
+                        cy="32"
+                        r="26"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="5"
+                        className="text-zinc-200 dark:text-zinc-800"
+                      />
+                      <circle
+                        cx="32"
+                        cy="32"
+                        r="26"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="5"
+                        strokeLinecap="round"
+                        strokeDasharray={circumference}
+                        strokeDashoffset={strokeDashoffset}
+                        className={`${scoreStrokeClass} transition-all duration-500`}
+                      />
+                    </svg>
+                    <span className="absolute text-sm font-bold font-mono tabular-nums text-zinc-900 dark:text-white">
+                      {score}
                     </span>
                   </div>
+
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <h3 className="text-base font-bold text-zinc-950 dark:text-white truncate">
+                      {statusLabel}
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      <span>{t("health.statsEntries", { count: report?.total_entries ?? 0 })}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {t("health.statsPasswords", { count: report?.passwords_analyzed ?? 0 })}
+                      </span>
+                    </div>
+                    {totalFlaggedEntries > 0 && (
+                      <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 tabular-nums mt-0.5">
+                        {t("health.statsToReview", { count: totalFlaggedEntries })}
+                      </span>
+                    )}
+                  </div>
                 </div>
+
+                {isMobile && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void runLocalAudit()}
+                    isLoading={isLoading}
+                    icon={<RefreshCw size={13} />}
+                  >
+                    <span>{t("health.refresh")}</span>
+                  </Button>
+                )}
               </div>
 
-              {isMobile && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void runLocalAudit()}
-                  isLoading={isLoading}
-                  icon={<RefreshCw size={13} />}
-                >
-                  <span>{t("health.refresh")}</span>
-                </Button>
-              )}
-            </div>
-
-            {/* Friendly Opt-in Leaked Password Check Card (Rule 6 Action Card + Rule 4/8 neutral surface) */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex-1 min-w-0 flex flex-col gap-3">
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200/80 dark:border-zinc-700/80 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
-                    <ShieldCheck size={18} />
+              {/* Right: Opt-in Leaked Password Check */}
+              <div className="relative p-4 sm:p-5 flex items-center justify-between gap-3 min-w-0">
+                {/* Left: Hero Heading + Single In-place Status Line (zero layout shift) */}
+                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                  <div
+                    className={`flex items-center justify-center shrink-0 transition-colors duration-200 ${
+                      breachError
+                        ? "text-amber-600 dark:text-amber-400"
+                        : breachReport
+                          ? breachReport.breached.length === 0
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-rose-600 dark:text-rose-400"
+                          : "text-zinc-600 dark:text-zinc-300"
+                    }`}
+                  >
+                    {breachError || (breachReport && breachReport.breached.length > 0) ? (
+                      <ShieldAlert size={36} strokeWidth={2.2} />
+                    ) : breachReport ? (
+                      <ShieldCheck size={36} strokeWidth={2.2} />
+                    ) : (
+                      <Shield size={36} strokeWidth={2.2} />
+                    )}
                   </div>
-                  <div className="flex flex-col gap-0.5 min-w-0">
-                    <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                  <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                    <h3 className="text-base font-bold tracking-tight text-zinc-950 dark:text-white truncate">
                       {t("health.hibpTitle")}
-                    </span>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                      {t("health.hibpDesc")}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Plain-language Privacy Reassurance Hairline Row (Rule 8: no nested card) */}
-                <div className="pt-2.5 border-t border-zinc-200/80 dark:border-zinc-800/80 flex flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
-                      <Lock size={12} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
-                      <span>{t("health.hibpPrivacyBadge")}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setIsPrivacyNoteOpen((prev) => !prev)}
-                      aria-expanded={isPrivacyNoteOpen}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors cursor-pointer"
-                    >
-                      <span>{t("health.hibpHowItWorks")}</span>
-                      <ChevronDown
-                        size={12}
-                        className={`transition-transform duration-150 ${
-                          isPrivacyNoteOpen ? "rotate-180" : ""
-                        }`}
-                      />
-                    </button>
-                  </div>
-                  {isPrivacyNoteOpen && (
-                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed pt-1">
-                      {t("health.hibpHowItWorksBody")}
-                    </p>
-                  )}
-                </div>
-
-                {breachError && (
-                  <div className="pt-2.5 border-t border-zinc-200/80 dark:border-zinc-800/80 text-zinc-700 dark:text-zinc-300 text-xs flex items-center gap-2">
-                    <AlertTriangle size={14} className="shrink-0 text-amber-500 dark:text-amber-400" />
-                    <span>{breachError}</span>
-                  </div>
-                )}
-
-                {breachReport && !breachError && (
-                  <div className="pt-2.5 border-t border-zinc-200/80 dark:border-zinc-800/80 text-xs text-zinc-800 dark:text-zinc-200 flex items-center gap-2">
-                    {breachReport.breached.length === 0 ? (
-                      <>
-                        <CheckCircle2 size={14} className="shrink-0 text-emerald-500 dark:text-emerald-400" />
-                        <span>
-                          {t("health.hibpResultClean", {
+                    </h3>
+                    {breachError ? (
+                      <Tooltip content={breachError} placement="bottom">
+                        <span
+                          key={`err-${breachResultTick}`}
+                          className="text-xs font-medium text-amber-600 dark:text-amber-400 truncate animate-fade-in"
+                        >
+                          {breachError}
+                        </span>
+                      </Tooltip>
+                    ) : breachReport ? (
+                      breachReport.breached.length === 0 ? (
+                        <Tooltip
+                          content={t("health.hibpResultClean", {
                             count: breachReport.checked_passwords,
                           })}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <AlertTriangle size={14} className="shrink-0 text-rose-500 dark:text-rose-400" />
-                        <span>
-                          {t("health.hibpResultFound", {
+                          placement="bottom"
+                        >
+                          <span
+                            key={`clean-${breachResultTick}`}
+                            className="text-xs font-medium text-emerald-600 dark:text-emerald-400 tabular-nums truncate animate-fade-in"
+                          >
+                            {t("health.hibpResultClean", {
+                              count: breachReport.checked_passwords,
+                            })}
+                          </span>
+                        </Tooltip>
+                      ) : (
+                        <Tooltip
+                          content={t("health.hibpResultFound", {
                             found: breachReport.breached.length,
                             count: breachReport.checked_passwords,
                           })}
-                        </span>
-                      </>
+                          placement="bottom"
+                        >
+                          <span
+                            key={`found-${breachResultTick}`}
+                            className="text-xs font-medium text-rose-600 dark:text-rose-400 tabular-nums truncate animate-fade-in"
+                          >
+                            {t("health.hibpResultFound", {
+                              found: breachReport.breached.length,
+                              count: breachReport.checked_passwords,
+                            })}
+                          </span>
+                        </Tooltip>
+                      )
+                    ) : (
+                      <span className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                        {t("health.hibpEyebrow")}
+                      </span>
                     )}
                   </div>
-                )}
-              </div>
+                </div>
 
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                onClick={() => void handleCheckBreaches()}
-                isLoading={isCheckingBreaches}
-                icon={<ShieldAlert size={13} />}
-                className="shrink-0 w-full sm:w-auto"
-              >
-                <span>
-                  {isCheckingBreaches ? t("health.hibpChecking") : t("health.hibpBtn")}
-                </span>
-              </Button>
+                {/* Right: Question-mark Privacy Popover + CTA */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <div ref={privacyPopoverRef} className="relative shrink-0">
+                    <Tooltip
+                      content={t("health.hibpHowItWorks")}
+                      placement="top"
+                      disabled={isPrivacyNoteOpen}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setIsPrivacyNoteOpen((prev) => !prev)}
+                        aria-expanded={isPrivacyNoteOpen}
+                        aria-haspopup="dialog"
+                        aria-label={t("health.hibpHowItWorks")}
+                        className={`touch-target-compact p-1.5 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                          isPrivacyNoteOpen
+                            ? "text-zinc-950 dark:text-white bg-zinc-200/70 dark:bg-zinc-800"
+                            : "text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800/70"
+                        }`}
+                      >
+                        <HelpCircle size={17} strokeWidth={2} />
+                      </button>
+                    </Tooltip>
+
+                    {isPrivacyNoteOpen && (
+                      <div
+                        role="dialog"
+                        aria-label={t("health.hibpHowItWorks")}
+                        className="absolute right-0 top-[calc(100%+8px)] z-50 w-72 sm:w-80 p-3.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-2xl flex flex-col gap-2 text-left animate-pop-in"
+                      >
+                        <div className="flex items-start gap-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                          <Lock
+                            size={13}
+                            className="shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400"
+                          />
+                          <span>{t("health.hibpPrivacyBadge")}</span>
+                        </div>
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                          {t("health.hibpHowItWorksBody")}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => void handleCheckBreaches()}
+                    disabled={showBreachSpinner}
+                    className="relative shrink-0 active:!scale-100 active:bg-zinc-800 dark:active:bg-zinc-200"
+                  >
+                    <span className={showBreachSpinner ? "opacity-0" : ""}>
+                      {t("health.hibpBtn")}
+                    </span>
+                    {showBreachSpinner && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-0 flex items-center justify-center"
+                      >
+                        <span className="inline-block w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                      </span>
+                    )}
+                  </Button>
+                </div>
+              </div>
             </div>
 
             {/* Filter Tabs (only All + non-zero categories) */}
@@ -547,9 +657,12 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
             ) : (
               <div className="flex flex-col gap-2">
                 {groupedIssues.map((group) => (
-                  <div
+                  <button
                     key={group.entry_id}
-                    className="relative group spotlight-card p-3.5 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    type="button"
+                    onClick={() => onOpenEntry(group.entry_id)}
+                    aria-label={`${t("health.openCard")}: ${group.entry_title}`}
+                    className="relative group spotlight-card w-full text-left p-3.5 rounded-2xl bg-white dark:bg-zinc-900 hover:bg-zinc-50/90 dark:hover:bg-zinc-800/60 border border-zinc-200/90 dark:border-zinc-800/90 hover:border-zinc-300 dark:hover:border-zinc-700 shadow-xs flex items-center justify-between gap-3 transition-colors cursor-pointer active:scale-[0.995]"
                   >
                     <SpotlightBorder radius={16} />
                     <div className="flex items-center gap-3 min-w-0">
@@ -563,7 +676,7 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
                           </span>
                           {group.field_labels.length > 0 && (
                             <span className="text-[11px] text-zinc-400 dark:text-zinc-500 truncate">
-                              • {group.field_labels.join(", ")}
+                              · {group.field_labels.join(", ")}
                             </span>
                           )}
                         </div>
@@ -577,15 +690,12 @@ export const SecurityAuditView: React.FC<SecurityAuditViewProps> = ({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onOpenEntry(group.entry_id)}
-                      className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 transition-colors cursor-pointer shrink-0"
-                    >
-                      <span>{t("health.openCard")}</span>
-                      <ArrowUpRight size={13} />
-                    </button>
-                  </div>
+                    <ArrowUpRight
+                      size={15}
+                      aria-hidden="true"
+                      className="text-zinc-400 dark:text-zinc-500 group-hover:text-zinc-900 dark:group-hover:text-zinc-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0"
+                    />
+                  </button>
                 ))}
               </div>
             )}

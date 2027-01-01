@@ -7,7 +7,7 @@
 // Section: Entry Fields, Templates & Attachments
 // - Core field types, sorting/export enums, attachments, and template helpers.
 // --------------------------------------------------------------------------
-export type FieldType = "text" | "concealed" | "pin" | "note" | "url" | "totp" | "date";
+export type FieldType = "text" | "concealed" | "pin" | "note" | "url" | "totp" | "date" | "divider";
 
 export type EntrySortBy = "updated_desc" | "title_asc" | "title_desc" | "favorites_first";
 

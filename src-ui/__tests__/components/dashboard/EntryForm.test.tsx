@@ -89,8 +89,8 @@ describe("EntryForm", () => {
     );
 
     const handles = screen.getAllByRole("button", { name: "Drag to reorder" });
-    const row0 = handles[0].closest("div.rounded-2xl") as HTMLElement;
-    const row1 = handles[1].closest("div.rounded-2xl") as HTMLElement;
+    const row0 = handles[0].closest("div.rounded-xl") as HTMLElement;
+    const row1 = handles[1].closest("div.rounded-xl") as HTMLElement;
     row0.getBoundingClientRect = () => ({ top: 0, height: 100, bottom: 100, left: 0, right: 300, width: 300, x: 0, y: 0, toJSON: () => ({}) });
     row1.getBoundingClientRect = () => ({ top: 110, height: 100, bottom: 210, left: 0, right: 300, width: 300, x: 0, y: 110, toJSON: () => ({}) });
 
@@ -126,8 +126,8 @@ describe("EntryForm", () => {
     );
 
     const handles = screen.getAllByRole("button", { name: "Drag to reorder" });
-    const row0 = handles[0].closest("div.rounded-2xl") as HTMLElement;
-    const row1 = handles[1].closest("div.rounded-2xl") as HTMLElement;
+    const row0 = handles[0].closest("div.rounded-xl") as HTMLElement;
+    const row1 = handles[1].closest("div.rounded-xl") as HTMLElement;
     row0.getBoundingClientRect = () => ({ top: 0, height: 100, bottom: 100, left: 0, right: 300, width: 300, x: 0, y: 0, toJSON: () => ({}) });
     row1.getBoundingClientRect = () => ({ top: 110, height: 100, bottom: 210, left: 0, right: 300, width: 300, x: 0, y: 110, toJSON: () => ({}) });
 
@@ -174,8 +174,8 @@ describe("EntryForm", () => {
     );
 
     const handles = screen.getAllByRole("button", { name: "Drag to reorder" });
-    const row0 = handles[0].closest("div.rounded-2xl") as HTMLElement;
-    const row1 = handles[1].closest("div.rounded-2xl") as HTMLElement;
+    const row0 = handles[0].closest("div.rounded-xl") as HTMLElement;
+    const row1 = handles[1].closest("div.rounded-xl") as HTMLElement;
     row0.getBoundingClientRect = () => ({ top: 0, height: 100, bottom: 100, left: 0, right: 300, width: 300, x: 0, y: 0, toJSON: () => ({}) });
     row1.getBoundingClientRect = () => ({ top: 110, height: 100, bottom: 210, left: 0, right: 300, width: 300, x: 0, y: 110, toJSON: () => ({}) });
 
@@ -211,8 +211,8 @@ describe("EntryForm", () => {
     );
 
     const handles = screen.getAllByRole("button", { name: "Drag to reorder" });
-    const row0 = handles[0].closest("div.rounded-2xl") as HTMLElement;
-    const row1 = handles[1].closest("div.rounded-2xl") as HTMLElement;
+    const row0 = handles[0].closest("div.rounded-xl") as HTMLElement;
+    const row1 = handles[1].closest("div.rounded-xl") as HTMLElement;
     row0.getBoundingClientRect = () => ({ top: 0, height: 100, bottom: 100, left: 0, right: 300, width: 300, x: 0, y: 0, toJSON: () => ({}) });
     row1.getBoundingClientRect = () => ({ top: 112, height: 140, bottom: 252, left: 0, right: 300, width: 300, x: 0, y: 112, toJSON: () => ({}) });
 
@@ -385,5 +385,78 @@ describe("EntryForm", () => {
       "Expiry Date (MM/YY)",
       "Security Code (CVV)",
     ]);
+  });
+
+  it("adds a divider via the add field popover menu and saves it with field_type divider", async () => {
+    const onSave = vi.fn(async () => true);
+    render(
+      <EntryForm
+        initialEntry={{
+          id: "div-entry",
+          title: "Divider Card",
+          category: "login",
+          is_favorite: false,
+          fields: [{ id: "f1", label: "Username", field_type: "text", value: "alice" }],
+          created_at: 1000,
+          updated_at: 1000,
+        }}
+        onSave={onSave}
+        onCancel={vi.fn()}
+        onOpenGeneratorForField={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Divider" }));
+
+    expect(screen.getByRole("separator")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Save/i }));
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    const saved = (onSave.mock.calls[0] as unknown[])[0] as VaultEntry;
+    expect(saved.fields).toHaveLength(2);
+    expect(saved.fields[1].field_type).toBe("divider");
+    expect(saved.fields[1].value).toBe("");
+  });
+
+  it("reorders fields via single-click reorder menu and keyboard arrows on the grip handle", () => {
+    render(
+      <EntryForm
+        initialEntry={{
+          id: "kbd-reorder",
+          title: "Keyboard Reorder",
+          category: "login",
+          is_favorite: false,
+          fields: [
+            { id: "f1", label: "Alpha", field_type: "text", value: "1" },
+            { id: "f2", label: "Beta", field_type: "text", value: "2" },
+          ],
+          created_at: 1000,
+          updated_at: 1000,
+        }}
+        onSave={vi.fn(async () => true)}
+        onCancel={vi.fn()}
+        onOpenGeneratorForField={vi.fn()}
+      />
+    );
+
+    // Inline move up/down buttons are no longer rendered on headers
+    expect(screen.queryByRole("button", { name: "Move up" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Move down" })).toBeNull();
+
+    // Single-click (pointerDown + pointerUp without drag) opens contextual reorder menu
+    const handles = screen.getAllByRole("button", { name: "Drag to reorder" });
+    fireEvent.pointerDown(handles[0], { pointerId: 10, clientX: 10, clientY: 10, button: 0, pointerType: "mouse" });
+    fireEvent.pointerUp(handles[0], { pointerId: 10, clientX: 10, clientY: 10, pointerType: "mouse" });
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move down" }));
+    let labels = (screen.getAllByPlaceholderText("Field Label") as HTMLInputElement[]).map((i) => i.value);
+    expect(labels).toEqual(["Beta", "Alpha"]);
+
+    // Keyboard ArrowUp on the second handle moves it back to index 0
+    const updatedHandles = screen.getAllByRole("button", { name: "Drag to reorder" });
+    fireEvent.keyDown(updatedHandles[1], { key: "ArrowUp" });
+    labels = (screen.getAllByPlaceholderText("Field Label") as HTMLInputElement[]).map((i) => i.value);
+    expect(labels).toEqual(["Alpha", "Beta"]);
   });
 });

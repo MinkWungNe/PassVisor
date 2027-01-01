@@ -106,3 +106,60 @@ describe("EntryList boundary tension glow", () => {
     expect(inner.style.transform).toBe("translateY(0px)");
   });
 });
+
+describe("EntryList compact desktop sort & select controls", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("embeds sort menu and select mode toggle inside desktop search bar and reveals bulk toolbar on demand", () => {
+    const onSortChange = vi.fn();
+    const onBulkSoftDelete = vi.fn(async () => 1);
+
+    render(
+      <I18nProvider>
+        <EntryList
+          headers={[
+            {
+              id: "e1",
+              title: "GitHub",
+              category: "login",
+              is_favorite: false,
+              updated_at: 1700000000,
+            },
+          ]}
+          selectedId={null}
+          onSelectId={() => {}}
+          searchQuery=""
+          onSearchChange={() => {}}
+          onAddNew={() => {}}
+          isLoading={false}
+          isMobile={false}
+          sortBy="favorites_first"
+          onSortChange={onSortChange}
+          onBulkSoftDelete={onBulkSoftDelete}
+        />
+      </I18nProvider>
+    );
+
+    // Bulk toolbar is hidden until Select Mode is enabled
+    expect(screen.queryByText("All")).toBeNull();
+
+    // Open embedded sort dropdown and choose Title A -> Z
+    const sortBtn = screen.getByRole("button", { name: "Sort" });
+    fireEvent.click(sortBtn);
+    const titleAscOpt = screen.getByRole("menuitemradio", { name: /Title A/ });
+    fireEvent.click(titleAscOpt);
+    expect(onSortChange).toHaveBeenCalledWith("title_asc");
+    expect(screen.queryByRole("menu", { name: "Sort" })).toBeNull();
+
+    // Toggle Select Mode via embedded Select icon button
+    const selectBtn = screen.getByRole("button", { name: "Select" });
+    fireEvent.click(selectBtn);
+    expect(screen.getByText("All")).toBeTruthy();
+
+    // Pressing Escape exits Select Mode
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByText("All")).toBeNull();
+  });
+});

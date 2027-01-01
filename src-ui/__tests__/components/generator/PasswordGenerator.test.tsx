@@ -35,8 +35,8 @@ describe("Password Generator UI", () => {
     fireEvent.click(copyBtns[0]);
     expect(onCopy).toHaveBeenCalledTimes(1);
 
-    // Click Use This Password button
-    fireEvent.click(screen.getByRole("button", { name: /Use This Password/i }));
+    // Click Apply button
+    fireEvent.click(screen.getByRole("button", { name: /Apply/i }));
     expect(onApply).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
   });

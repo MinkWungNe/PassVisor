@@ -594,46 +594,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <div className="p-1 rounded-2xl bg-zinc-200 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 grid grid-cols-3 gap-1 relative shadow-inner">
-            <button
-              type="button"
-              onClick={() => onThemeChange("light")}
-              className={`flex items-center justify-center gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 min-w-0 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
-                theme === "light"
-                  ? "bg-white text-zinc-950 shadow-xs"
-                  : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              }`}
-            >
-              <Sun size={15} className="shrink-0" />
-              <span className="truncate">{t("settings.themeLight")}</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => onThemeChange("light")}
+            className={`flex items-center justify-center gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 min-w-0 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
+              theme === "light"
+                ? "bg-white text-zinc-950 shadow-xs"
+                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            }`}
+          >
+            <Sun size={15} className="shrink-0" />
+            <span className="truncate">{t("settings.themeLight")}</span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => onThemeChange("dark")}
-              className={`flex items-center justify-center gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 min-w-0 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
-                theme === "dark"
-                  ? "bg-zinc-800 text-white shadow-xs"
-                  : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              }`}
-            >
-              <Moon size={15} className="shrink-0" />
-              <span className="truncate">{t("settings.themeDark")}</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => onThemeChange("dark")}
+            className={`flex items-center justify-center gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 min-w-0 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
+              theme === "dark"
+                ? "bg-zinc-800 text-white shadow-xs"
+                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            }`}
+          >
+            <Moon size={15} className="shrink-0" />
+            <span className="truncate">{t("settings.themeDark")}</span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => onThemeChange("system")}
-              className={`flex items-center justify-center gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 min-w-0 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
-                theme === "system"
-                  ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
-                  : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              }`}
-            >
-              <span className="w-3.5 h-3.5 shrink-0 rounded-full border border-current flex items-center justify-center text-[9px] font-bold">
-                A
-              </span>
-              <span className="truncate">{t("settings.themeSystem")}</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => onThemeChange("system")}
+            className={`flex items-center justify-center gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 min-w-0 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
+              theme === "system"
+                ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
+                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            }`}
+          >
+            <span className="w-3.5 h-3.5 shrink-0 rounded-full border border-current flex items-center justify-center text-[9px] font-bold">
+              A
+            </span>
+            <span className="truncate">{t("settings.themeSystem")}</span>
+          </button>
         </div>
         <p className="text-[11px] text-zinc-500 px-1">
           {theme === "system"
@@ -695,13 +695,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {t("settings.timeoutDesc")}
           </p>
         </div>
-        <div className="p-1 rounded-2xl bg-zinc-200 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 grid grid-cols-4 gap-1 shadow-inner">
+        <div className="p-1 rounded-xl bg-zinc-200/80 dark:bg-zinc-950 border border-zinc-300/80 dark:border-zinc-800 grid grid-cols-4 gap-1 shadow-inner">
           {AUTO_LOCK_PRESETS.map((preset) => (
             <button
               key={preset.secs}
               type="button"
               onClick={() => void handleSelectTimeout(preset.secs)}
-              className={`py-2 px-1.5 sm:px-2 min-w-0 rounded-xl text-xs font-semibold whitespace-nowrap truncate transition-colors duration-150 cursor-pointer ${
+              className={`py-1.5 px-1.5 sm:px-2 min-w-0 rounded-lg text-xs font-semibold whitespace-nowrap truncate transition-colors duration-150 cursor-pointer ${
                 timeoutSecs === preset.secs
                   ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
                   : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900"
@@ -711,7 +711,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           ))}
         </div>
-        <p className="text-[11px] text-zinc-500">{t("settings.timeoutNote")}</p>
       </div>
 
       <div
@@ -765,13 +764,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
             </div>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-              {t("settings.bioDesc")}
+              {isMobile ? t("settings.bioDescMobile") : t("settings.bioDesc")}
             </p>
           </div>
           {biometricStatus?.available && !biometricStatus.blocked_by_portable && (
             <Button
               type="button"
-              variant={biometricStatus.enabled ? "secondary" : "primary"}
+              variant="secondary"
               size={isMobile ? "md" : "sm"}
               isLoading={isBioBusy}
               onClick={() => void handleToggleBiometric()}
@@ -795,7 +794,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           biometricStatus &&
           !biometricStatus.available && (
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400 bg-zinc-100 dark:bg-zinc-950/70 border border-zinc-200 dark:border-zinc-800 rounded-xl px-3 py-2 leading-relaxed">
-              {t("settings.bioUnavailableNote")}
+              {isMobile ? t("settings.bioUnavailableNoteMobile") : t("settings.bioUnavailableNote")}
             </p>
           )
         )}
@@ -834,7 +833,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className={isMobile ? "flex flex-col gap-2" : "flex items-center gap-2 shrink-0"}>
             <Button
               type="button"
-              variant={recoveryStatus?.enabled ? "secondary" : "primary"}
+              variant="secondary"
               size={isMobile ? "md" : "sm"}
               isLoading={isRecoveryBusy}
               onClick={() => void handleGenerateRecoveryKey()}
@@ -951,7 +950,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="flex flex-col gap-3">
       <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
         <Monitor size={14} />
-        <span>{t("tray.cardTitle")}</span>
+        <span>{t("settings.menuDesktop")}</span>
       </div>
 
       <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 shadow-xs">
@@ -963,16 +962,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {t("tray.cardDesc")}
           </p>
         </div>
-        <Button
+        <button
           type="button"
-          variant={minimizeToTray ? "primary" : "secondary"}
-          size="sm"
-          isLoading={isTrayBusy}
+          role="switch"
+          aria-checked={minimizeToTray}
+          aria-label={t("tray.toggleLabel")}
+          disabled={isTrayBusy}
           onClick={() => void handleToggleTray()}
-          className="shrink-0"
+          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+            minimizeToTray
+              ? "bg-zinc-900 dark:bg-zinc-100"
+              : "bg-zinc-200 dark:bg-zinc-700"
+          }`}
         >
-          {minimizeToTray ? t("settings.bioEnabledBadge") : t("settings.bioDisabledBadge")}
-        </Button>
+          <span
+            className={`inline-block h-4 w-4 transform rounded-full bg-white dark:bg-zinc-950 transition-transform ${
+              minimizeToTray ? "translate-x-6" : "translate-x-1"
+            }`}
+          />
+        </button>
       </div>
 
       {extStatus?.supported && (
@@ -1493,10 +1501,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       id: "security",
       title: t("settings.menuSecurity"),
       subtitle: biometricStatus?.available
-        ? `${timeoutSummary} • ${
-            biometricStatus.enabled ? t("settings.bioEnabledBadge") : t("settings.bioDisabledBadge")
+        ? `${t("settings.timeoutTitle")} ${timeoutSummary} · ${
+            biometricStatus.enabled ? t("settings.bioSummaryOn") : t("settings.bioSummaryOff")
           }`
-        : timeoutSummary,
+        : `${t("settings.timeoutTitle")} ${timeoutSummary}`,
       icon: Fingerprint,
     },
     ...(autofillStatus?.supported
@@ -1550,7 +1558,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     {
       id: "about",
       title: t("settings.menuAbout"),
-      subtitle: `PassVisor v${__APP_VERSION__}`,
+      subtitle: `v${__APP_VERSION__}`,
       icon: Info,
     },
   ];
@@ -1562,7 +1570,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }> = [
     { id: "appearance", label: t("settings.menuAppearance"), icon: Sun },
     { id: "security", label: t("settings.menuSecurity"), icon: Fingerprint },
-    { id: "desktop", label: t("tray.cardTitle"), icon: Monitor },
+    { id: "desktop", label: t("settings.menuDesktop"), icon: Monitor },
     { id: "sync", label: t("settings.menuSync"), icon: Cloud },
     { id: "data", label: t("settings.dataHeading"), icon: DatabaseBackup },
     { id: "about", label: t("settings.menuAbout"), icon: Info },
@@ -1585,16 +1593,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-left transition-colors duration-150">
       {/* Top Header (Desktop only; fixed above rubber-band scroll container) */}
       {!isMobile && (
-        <header className="h-[72px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center">
+        <header className="h-[60px] shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/60 flex items-center">
           <div className="max-w-4xl w-full mx-auto flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <h1 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white truncate">
-                {t("settings.title")}
-              </h1>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                {t("settings.subtitle")}
-              </p>
-            </div>
+            <h1 className="text-base font-bold tracking-tight text-zinc-900 dark:text-white truncate">
+              {t("settings.title")}
+            </h1>
           </div>
         </header>
       )}

@@ -18,6 +18,7 @@ export interface ModalProps {
   isOpen: boolean;
   onClose: () => void;
   title: string;
+  headerContent?: React.ReactNode;
   children: React.ReactNode;
   footer?: React.ReactNode;
   maxWidth?: "sm" | "md" | "lg" | "xl";
@@ -104,6 +105,7 @@ export const Modal: React.FC<ModalProps> = ({
   isOpen,
   onClose,
   title,
+  headerContent,
   children,
   footer,
   maxWidth = "md",
@@ -262,8 +264,8 @@ export const Modal: React.FC<ModalProps> = ({
         tabIndex={-1}
         className={`w-full ${maxWidthClasses} ${
           isSheet
-            ? "max-sm:max-w-none rounded-t-3xl rounded-b-none sm:rounded-3xl max-h-[90%]"
-            : "rounded-3xl max-h-[90%]"
+            ? "max-sm:max-w-none rounded-t-2xl rounded-b-none sm:rounded-2xl max-h-[90%]"
+            : "rounded-2xl max-h-[90%]"
         } bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden flex flex-col text-left outline-none ${
           isOpen ? "animate-pop-in" : "animate-pop-out"
         }`}
@@ -277,26 +279,39 @@ export const Modal: React.FC<ModalProps> = ({
             <span className="w-9 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700" />
           </div>
         )}
-        <div className="flex items-center justify-between gap-3 px-5 sm:px-6 py-3.5 sm:py-4 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            {variant !== "default" && (
-              <AlertTriangle
-                size={18}
-                aria-hidden="true"
-                className={
-                  variant === "danger"
-                    ? "text-rose-600 dark:text-rose-400 shrink-0"
-                    : "text-amber-600 dark:text-amber-400 shrink-0"
-                }
-              />
-            )}
-            <h2
-              id={titleId}
-              className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 leading-snug truncate"
-            >
-              {title}
-            </h2>
-          </div>
+        <div
+          className={`flex ${
+            headerContent ? "items-start pt-3.5 pb-3" : "items-center py-3 sm:py-3.5"
+          } justify-between gap-2.5 px-4 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 shrink-0`}
+        >
+          {headerContent ? (
+            <div className="flex items-center gap-2.5 flex-1 min-w-0">
+              <span id={titleId} className="sr-only">
+                {title}
+              </span>
+              {headerContent}
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 min-w-0">
+              {variant !== "default" && (
+                <AlertTriangle
+                  size={18}
+                  aria-hidden="true"
+                  className={
+                    variant === "danger"
+                      ? "text-rose-600 dark:text-rose-400 shrink-0"
+                      : "text-amber-600 dark:text-amber-400 shrink-0"
+                  }
+                />
+              )}
+              <h2
+                id={titleId}
+                className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 leading-snug truncate"
+              >
+                {title}
+              </h2>
+            </div>
+          )}
           {dismissible && (
             <Tooltip content={t("common.closeDialog")} placement="left">
               <button
@@ -314,18 +329,18 @@ export const Modal: React.FC<ModalProps> = ({
           ref={bodyRef}
           className={`overflow-y-auto flex-1 overscroll-contain ${
             footer
-              ? "p-5 sm:px-6 sm:py-5"
+              ? "p-4"
               : isSheet
-              ? "p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6"
-              : "p-5 sm:p-6"
+              ? "p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-4"
+              : "p-4"
           }`}
         >
           {children}
         </div>
         {footer && (
           <div
-            className={`px-5 sm:px-6 py-3 sm:py-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/95 shrink-0 [&_button]:min-h-[38px] sm:[&_button]:min-h-0 ${
-              isSheet ? "pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-4" : ""
+            className={`px-4 py-3 sm:py-3.5 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/95 shrink-0 [&_button]:min-h-[38px] sm:[&_button]:min-h-0 ${
+              isSheet ? "pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-3.5" : ""
             }`}
           >
             {footer}

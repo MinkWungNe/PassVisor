@@ -27,6 +27,7 @@ export interface DesktopShellProps {
   onSelectCategory: (cat: string) => void;
   customCategories: CustomCategory[];
   onOpenCreateCategory: () => void;
+  onCreateCategory?: (name: string) => Promise<CustomCategory>;
   onRenameCategory?: (cat: CustomCategory) => void;
   onDeleteCategory: (cat: CustomCategory) => void;
   onOpenGenerator: () => void;
@@ -111,6 +112,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
   onSelectCategory,
   customCategories,
   onOpenCreateCategory,
+  onCreateCategory,
   onRenameCategory,
   onDeleteCategory,
   onOpenGenerator,
@@ -380,6 +382,7 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
           initialEntry={editingEntry}
           initialCategory={newEntryCategory}
           customCategories={customCategories}
+          onCreateLabel={onCreateCategory}
           onOpenGeneratorForField={onOpenGeneratorForField}
           generatedPassword={generatedPassword}
           onConsumeGeneratedPassword={onConsumeGeneratedPassword}

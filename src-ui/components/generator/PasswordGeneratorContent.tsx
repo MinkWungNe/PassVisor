@@ -26,6 +26,8 @@ import { SegmentedControl } from "../common/SegmentedControl";
 export interface PasswordGeneratorContentProps {
   active?: boolean;
   variant?: "modal" | "mobile";
+  hideModalActions?: boolean;
+  onPasswordChange?: (password: string) => void;
   onCopy: (text: string, fieldId?: string, isSensitive?: boolean) => void;
   onApply?: (password: string) => void;
   onClose?: () => void;
@@ -66,6 +68,8 @@ const SEPARATOR_CHOICES: Array<{ value: PassphraseSeparator; labelKey: Translati
 export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> = ({
   active = true,
   variant = "modal",
+  hideModalActions = false,
+  onPasswordChange,
   onCopy,
   onApply,
   onClose,
@@ -96,17 +100,19 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
   // - Generates a fresh CSPRNG password or passphrase using current options.
   // --------------------------------------------------------------------------
   const handleRegenerate = () => {
-    setPassword(
-      mode === "passphrase" ? generatePassphrase(passphraseOptions) : generatePassword(options)
-    );
+    const next =
+      mode === "passphrase" ? generatePassphrase(passphraseOptions) : generatePassword(options);
+    setPassword(next);
+    onPasswordChange?.(next);
     setCopied(false);
   };
 
   useEffect(() => {
     if (active) {
-      setPassword(
-        mode === "passphrase" ? generatePassphrase(passphraseOptions) : generatePassword(options)
-      );
+      const next =
+        mode === "passphrase" ? generatePassphrase(passphraseOptions) : generatePassword(options);
+      setPassword(next);
+      onPasswordChange?.(next);
       setCopied(false);
     }
   }, [active, mode, options, passphraseOptions]);
@@ -362,11 +368,11 @@ export const PasswordGeneratorContent: React.FC<PasswordGeneratorContentProps> =
         </div>
       )}
 
-      {/* Modal Actions */}
-      {!isMobile && onClose && (
-        <div className="flex justify-end gap-2.5 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+      {/* Modal Actions (hidden when PasswordGeneratorModal renders its own pinned footer) */}
+      {!isMobile && !hideModalActions && onClose && (
+        <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
           <Button variant="secondary" size="sm" onClick={onClose}>
-            {t("common.close")}
+            {t("common.cancel")}
           </Button>
           {onApply ? (
             <Button variant="primary" size="sm" onClick={handleApplyPassword}>

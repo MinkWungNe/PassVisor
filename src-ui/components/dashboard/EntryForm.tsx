@@ -6,7 +6,7 @@
 // ============================================================================
 
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Plus, Trash2, Sparkles, Check, X, ChevronUp, ChevronDown, GripVertical, QrCode, Smartphone, ArrowLeftRight } from "lucide-react";
+import { Plus, Trash2, Sparkles, Check, X, ChevronUp, ChevronDown, GripVertical, QrCode, Smartphone, ArrowLeftRight, TextCursorInput, SeparatorHorizontal } from "lucide-react";
 import {
   BuiltinTemplate,
   CustomCategory,
@@ -53,6 +53,7 @@ export interface EntryFormProps {
   initialTemplate?: BuiltinTemplate | null;
   onChangeTemplate?: () => void;
   customCategories?: CustomCategory[];
+  onCreateLabel?: (name: string) => Promise<CustomCategory>;
   onSave: (entry: VaultEntry, isNew: boolean) => Promise<boolean>;
   onSaved?: () => void;
   onCancel: () => void;
@@ -64,6 +65,10 @@ export interface EntryFormProps {
   isAndroid?: boolean;
   formId?: string;
   hideFooterActions?: boolean;
+  externalTitle?: string;
+  onExternalTitleChange?: (value: string) => void;
+  externalLabels?: string[];
+  onExternalToggleLabel?: (labelName: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onSavingChange?: (saving: boolean) => void;
 }
@@ -96,6 +101,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   initialTemplate,
   onChangeTemplate,
   customCategories = [],
+  onCreateLabel,
   onSave,
   onSaved,
   onCancel,
@@ -107,21 +113,47 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   isAndroid,
   formId,
   hideFooterActions = false,
+  externalTitle,
+  onExternalTitleChange,
+  externalLabels,
+  onExternalToggleLabel,
   onDirtyChange,
   onSavingChange,
 }) => {
   const { t } = useI18n();
   const notesId = useId();
   const showAndroidAppLinker = isAndroid ?? isAndroidPlatform();
-  const [title, setTitle] = useState("");
+  const [internalTitle, setInternalTitle] = useState("");
+  const isTitleControlled = externalTitle !== undefined;
+  const title = isTitleControlled ? externalTitle : internalTitle;
+  const setTitle = useCallback(
+    (next: string) => {
+      if (isTitleControlled) {
+        onExternalTitleChange?.(next);
+      } else {
+        setInternalTitle(next);
+      }
+    },
+    [isTitleControlled, onExternalTitleChange]
+  );
   const resolvedInitialTpl = initialTemplate
     ? initialTemplate
     : initialCategory && isBuiltinTemplate(initialCategory) && initialCategory !== "totp"
       ? initialCategory
       : "login";
   const [template, setTemplate] = useState<string>(resolvedInitialTpl);
-  const [selectedLabels, setSelectedLabels] = useState<string[]>(() =>
+  const [internalLabels, setInternalLabels] = useState<string[]>(() =>
     initialCategory && !isBuiltinTemplate(initialCategory) ? [initialCategory] : []
+  );
+  const isLabelsControlled = externalLabels !== undefined;
+  const selectedLabels = isLabelsControlled ? externalLabels : internalLabels;
+  const setSelectedLabels = useCallback(
+    (updater: string[] | ((prev: string[]) => string[])) => {
+      if (!isLabelsControlled) {
+        setInternalLabels(updater);
+      }
+    },
+    [isLabelsControlled]
   );
   const [fields, setFields] = useState<CustomField[]>([]);
   const [notes, setNotes] = useState("");
@@ -132,8 +164,14 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   const [newPackageInput, setNewPackageInput] = useState("");
   const [packageError, setPackageError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isAddMenuOpen, setIsAddMenuOpen] = useState(false);
+  const [openReorderMenuId, setOpenReorderMenuId] = useState<string | null>(null);
   const savingRef = useRef(false);
   const isMountedRef = useRef(true);
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
+  const reorderMenuRef = useRef<HTMLDivElement | null>(null);
+  const fieldsRef = useRef(fields);
+  fieldsRef.current = fields;
   const { error, isShaking, triggerError, clearError } = useFormError();
   const promotedAccountRef = useRef<string>("");
   const [scanTargetFieldId, setScanTargetFieldId] = useState<string | null>(null);
@@ -154,6 +192,15 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     });
   }, []);
 
+  const handleGripClick = useCallback((index: number) => {
+    const list = fieldsRef.current;
+    if (list.length <= 1) return;
+    const target = list[index];
+    if (!target) return;
+    setIsAddMenuOpen(false);
+    setOpenReorderMenuId((prev) => (prev === target.id ? null : target.id));
+  }, []);
+
   const {
     listContainerRef,
     placeholderRef,
@@ -164,7 +211,51 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   } = usePointerSortable({
     itemCount: fields.length,
     onReorder: handleReorderField,
+    onHandleClick: handleGripClick,
   });
+
+  useEffect(() => {
+    if (draggedIndex !== null) {
+      setOpenReorderMenuId(null);
+      setIsAddMenuOpen(false);
+    }
+  }, [draggedIndex]);
+
+  useEffect(() => {
+    if (!isAddMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (addMenuRef.current && !addMenuRef.current.contains(e.target as Node)) {
+        setIsAddMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsAddMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isAddMenuOpen]);
+
+  useEffect(() => {
+    if (!openReorderMenuId) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (reorderMenuRef.current && !reorderMenuRef.current.contains(e.target as Node)) {
+        setOpenReorderMenuId(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenReorderMenuId(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openReorderMenuId]);
 
   // --------------------------------------------------------------------------
   // Handler: getTemplateFields
@@ -285,7 +376,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
     const hasTypedContent =
       title.trim().length > 0 ||
       notes.trim().length > 0 ||
-      fields.some((f) => f.value.trim().length > 0) ||
+      fields.some((f) => f.value.trim().length > 0 || f.field_type === "divider") ||
       androidPackages.length > 0 ||
       JSON.stringify(selectedLabels) !== JSON.stringify(defaultLabels);
     onDirtyChange?.(hasTypedContent);
@@ -347,6 +438,10 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   };
 
   const handleToggleLabel = (labelName: string) => {
+    if (isLabelsControlled) {
+      onExternalToggleLabel?.(labelName);
+      return;
+    }
     setSelectedLabels((prev) =>
       prev.includes(labelName) ? prev.filter((l) => l !== labelName) : [...prev, labelName]
     );
@@ -370,11 +465,26 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   // --------------------------------------------------------------------------
   const handleAddField = () => {
     if (fields.length >= MAX_FIELDS_PER_ENTRY) return;
-    const newId = `field_${Date.now()}`;
+    const newId = `field_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     setFields((prev) => [
       ...prev,
       { id: newId, label: t("form.tplCustomField"), field_type: "text", value: "" },
     ]);
+    setIsAddMenuOpen(false);
+  };
+
+  // --------------------------------------------------------------------------
+  // Handler: handleAddDivider
+  // - Appends a visual divider separator field up to MAX_FIELDS_PER_ENTRY.
+  // --------------------------------------------------------------------------
+  const handleAddDivider = () => {
+    if (fields.length >= MAX_FIELDS_PER_ENTRY) return;
+    const newId = `divider_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setFields((prev) => [
+      ...prev,
+      { id: newId, label: "", field_type: "divider", value: "" },
+    ]);
+    setIsAddMenuOpen(false);
   };
 
   const handleMoveField = (index: number, direction: "up" | "down") => {
@@ -385,6 +495,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
 
   const handleRemoveField = (id: string) => {
     setFields((prev) => prev.filter((f) => f.id !== id));
+    setOpenReorderMenuId((prev) => (prev === id ? null : prev));
   };
 
   // --------------------------------------------------------------------------
@@ -512,8 +623,10 @@ export const EntryForm: React.FC<EntryFormProps> = ({
         isMobilePage ? "p-4 pb-20" : ""
       }`}
     >
-      {/* Title & Template Switcher (combined on 1 row when creating) + Labels */}
+      {/* Title & Template Switcher + Labels (hidden when rendered in EntryFormModal header) */}
+      {(!isTitleControlled || !isLabelsControlled || isPromotingFromTotp) && (
       <div className="flex flex-col gap-3">
+        {!isTitleControlled && (
         <div
           className={
             !initialEntry && onChangeTemplate
@@ -564,6 +677,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
             </div>
           )}
         </div>
+        )}
 
         {isPromotingFromTotp ? (
           <div className="flex flex-col gap-1.5">
@@ -596,13 +710,18 @@ export const EntryForm: React.FC<EntryFormProps> = ({
             />
           </div>
         ) : (
-          <LabelBar
-            selectedLabels={selectedLabels}
-            availableLabels={customCategories}
-            onToggleLabel={handleToggleLabel}
-          />
+          !isLabelsControlled && (
+            <LabelBar
+              selectedLabels={selectedLabels}
+              availableLabels={customCategories}
+              onToggleLabel={handleToggleLabel}
+              onCreateLabel={onCreateLabel}
+              isMobile={isMobilePage}
+            />
+          )
         )}
       </div>
+      )}
 
       {/* Dynamic Fields Section */}
       <div className="flex flex-col gap-3">
@@ -620,21 +739,56 @@ export const EntryForm: React.FC<EntryFormProps> = ({
             placement="top"
             disabled={fields.length < MAX_FIELDS_PER_ENTRY}
           >
-            <span className="inline-flex">
+            <div ref={addMenuRef} className="relative inline-flex items-center">
               <button
                 type="button"
-                onClick={handleAddField}
+                onClick={() => setIsAddMenuOpen((v) => !v)}
                 disabled={fields.length >= MAX_FIELDS_PER_ENTRY}
-                className={`flex items-center gap-1 text-xs font-medium transition-colors ${
+                aria-haspopup="menu"
+                aria-expanded={isAddMenuOpen}
+                className={`flex items-center gap-1 text-xs font-medium px-2 py-1 rounded-lg transition-colors ${
                   fields.length >= MAX_FIELDS_PER_ENTRY
                     ? "text-zinc-400 dark:text-zinc-600 cursor-not-allowed"
-                    : "text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                    : isAddMenuOpen
+                      ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 cursor-pointer"
+                      : "text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200/60 dark:hover:bg-zinc-800 cursor-pointer"
                 }`}
               >
                 <Plus size={14} />
-                <span>{t("form.addField")}</span>
+                <span>{t("form.addMenu")}</span>
+                <ChevronDown
+                  size={12}
+                  className={`transition-transform duration-150 ${isAddMenuOpen ? "rotate-180" : ""}`}
+                />
               </button>
-            </span>
+
+              {isAddMenuOpen && fields.length < MAX_FIELDS_PER_ENTRY && (
+                <div
+                  role="menu"
+                  aria-label={t("form.addMenu")}
+                  className="absolute right-0 top-[calc(100%+6px)] z-50 w-max max-w-[calc(100vw-2rem)] rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl py-1 animate-pop-in"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={handleAddField}
+                    className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium whitespace-nowrap text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                  >
+                    <TextCursorInput size={13} className="shrink-0 text-zinc-500 dark:text-zinc-400" />
+                    <span>{t("form.tplCustomField")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={handleAddDivider}
+                    className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium whitespace-nowrap text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                  >
+                    <SeparatorHorizontal size={13} className="shrink-0 text-zinc-500 dark:text-zinc-400" />
+                    <span>{t("form.addDivider")}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </Tooltip>
         </div>
 
@@ -645,35 +799,123 @@ export const EntryForm: React.FC<EntryFormProps> = ({
               aria-hidden="true"
               data-testid="field-drop-placeholder"
               style={{ top: placeholderBox.top, height: placeholderBox.height }}
-              className="absolute inset-x-0 z-0 pointer-events-none rounded-2xl border-2 border-dashed border-zinc-400/70 dark:border-zinc-600/80 bg-zinc-200/40 dark:bg-zinc-900/50 transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              className="absolute inset-x-0 z-0 pointer-events-none rounded-xl border-2 border-dashed border-zinc-400/70 dark:border-zinc-600/80 bg-zinc-200/40 dark:bg-zinc-900/50 transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)]"
             />
           )}
-          {fields.map((field, index) => (
+          {fields.map((field, index) => {
+            const isDivider = field.field_type === "divider";
+            const isReorderMenuOpen = openReorderMenuId === field.id;
+            const dragHandleNode = (
+              <div
+                ref={isReorderMenuOpen ? reorderMenuRef : undefined}
+                className="relative shrink-0"
+              >
+                <Tooltip
+                  content={t("form.dragReorder")}
+                  placement="top"
+                  disabled={draggedIndex !== null || isReorderMenuOpen}
+                >
+                  <button
+                    type="button"
+                    aria-label={t("form.dragReorder")}
+                    aria-haspopup={fields.length > 1 ? "menu" : undefined}
+                    aria-expanded={fields.length > 1 ? isReorderMenuOpen : undefined}
+                    {...getHandleProps(index)}
+                    className={`touch-target-compact touch-none w-6 h-7 sm:w-auto sm:h-auto sm:p-1 flex items-center justify-center rounded-md cursor-grab active:cursor-grabbing select-none shrink-0 transition-colors ${
+                      isReorderMenuOpen
+                        ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950"
+                        : "text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300"
+                    }`}
+                  >
+                    <GripVertical size={15} />
+                  </button>
+                </Tooltip>
+
+                {isReorderMenuOpen && fields.length > 1 && (
+                  <div
+                    role="menu"
+                    aria-label={t("form.dragReorder")}
+                    className="absolute left-0 top-[calc(100%+4px)] z-50 w-40 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl py-1 animate-pop-in"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={index === 0}
+                      onClick={() => handleMoveField(index, "up")}
+                      className={`w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium transition-colors ${
+                        index === 0
+                          ? "text-zinc-300 dark:text-zinc-600 cursor-not-allowed"
+                          : "text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                      }`}
+                    >
+                      <ChevronUp size={13} className="shrink-0" />
+                      <span className="truncate">{t("form.moveUp")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={index === fields.length - 1}
+                      onClick={() => handleMoveField(index, "down")}
+                      className={`w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs font-medium transition-colors ${
+                        index === fields.length - 1
+                          ? "text-zinc-300 dark:text-zinc-600 cursor-not-allowed"
+                          : "text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                      }`}
+                    >
+                      <ChevronDown size={13} className="shrink-0" />
+                      <span className="truncate">{t("form.moveDown")}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+
+            return (
             <div
               key={field.id}
               ref={(el) => {
                 fieldRowRefs.current[index] = el;
               }}
-              className={`p-2.5 sm:p-3.5 border rounded-2xl flex flex-col gap-1.5 sm:gap-2.5 shadow-2xs w-full max-w-full overflow-hidden transition-colors relative ${
+              data-testid={isDivider ? `form-divider-${field.id}` : undefined}
+              className={`${
+                isDivider ? "px-2.5 py-2 sm:px-3.5 sm:py-2.5" : "p-2.5 sm:p-3.5"
+              } border rounded-xl flex flex-col gap-1.5 sm:gap-2.5 shadow-2xs w-full max-w-full transition-colors relative ${
                 draggedIndex === index
                   ? "bg-white dark:bg-zinc-900 border-zinc-500 dark:border-zinc-400 ring-2 ring-zinc-400/35 dark:ring-zinc-500/40 shadow-xl z-30 select-none"
-                  : "bg-zinc-100 dark:bg-zinc-950 border-zinc-300 dark:border-zinc-800 z-10"
+                  : isReorderMenuOpen
+                    ? "bg-zinc-100 dark:bg-zinc-950 border-zinc-400 dark:border-zinc-700 z-40"
+                    : "bg-zinc-100 dark:bg-zinc-950 border-zinc-300 dark:border-zinc-800 z-10"
               }`}
             >
-              {/* Single compact header row on mobile (drag handle + label + type + actions) */}
+              {isDivider ? (
+                <div className="flex items-center justify-between gap-2 w-full">
+                  {dragHandleNode}
+                  <div
+                    role="separator"
+                    aria-orientation="horizontal"
+                    className="flex-1 flex items-center px-1"
+                  >
+                    <div className="w-full h-px bg-zinc-300 dark:bg-zinc-700 rounded-full" />
+                  </div>
+                  <div className="flex items-center shrink-0 select-none">
+                    <Tooltip content={t("form.removeField")} placement="top">
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveField(field.id)}
+                        aria-label={t("form.removeField")}
+                        className="touch-target-compact w-7 h-7 sm:w-auto sm:h-auto flex items-center justify-center sm:p-1 rounded-md text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </Tooltip>
+                  </div>
+                </div>
+              ) : (
+                <>
+              {/* Single compact header row (drag/reorder handle + label + type + actions) */}
               <div className="flex items-center justify-between gap-1 sm:gap-2 w-full">
                 <div className="flex items-center gap-1 sm:gap-1.5 flex-1 min-w-0">
-                  {/* Touch & Mouse Pointer Drag Handle */}
-                  <Tooltip content={t("form.dragReorder")} placement="top" disabled={draggedIndex !== null}>
-                    <button
-                      type="button"
-                      aria-label={t("form.dragReorder")}
-                      {...getHandleProps(index)}
-                      className="touch-target-compact touch-none w-6 h-7 sm:w-auto sm:h-auto sm:p-1 flex items-center justify-center rounded-md text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 cursor-grab active:cursor-grabbing select-none shrink-0"
-                    >
-                      <GripVertical size={15} />
-                    </button>
-                  </Tooltip>
+                  {dragHandleNode}
                   <input
                     type="text"
                     value={field.label}
@@ -689,40 +931,6 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                 </div>
 
                 <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 select-none">
-                  {/* Reorder Arrows (Desktop keyboard/click fallback; Mobile uses drag handle) */}
-                  <div className="hidden sm:flex items-center gap-0.5">
-                    <Tooltip content={t("form.moveUp")} placement="top" disabled={index === 0}>
-                      <button
-                        type="button"
-                        onClick={() => handleMoveField(index, "up")}
-                        disabled={index === 0}
-                        aria-label={t("form.moveUp")}
-                        className={`flex items-center justify-center p-1 rounded-md transition-colors ${
-                          index === 0
-                            ? "text-zinc-300 dark:text-zinc-700 cursor-not-allowed"
-                            : "text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
-                        }`}
-                      >
-                        <ChevronUp size={13} />
-                      </button>
-                    </Tooltip>
-                    <Tooltip content={t("form.moveDown")} placement="top" disabled={index === fields.length - 1}>
-                      <button
-                        type="button"
-                        onClick={() => handleMoveField(index, "down")}
-                        disabled={index === fields.length - 1}
-                        aria-label={t("form.moveDown")}
-                        className={`flex items-center justify-center p-1 rounded-md transition-colors ${
-                          index === fields.length - 1
-                            ? "text-zinc-300 dark:text-zinc-700 cursor-not-allowed"
-                            : "text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
-                        }`}
-                      >
-                        <ChevronDown size={13} />
-                      </button>
-                    </Tooltip>
-                  </div>
-
                   <Select
                     ariaLabel={field.label || t("form.fieldsLabel")}
                     value={field.field_type}
@@ -809,8 +1017,11 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                     : t("form.valuePlaceholder", { label: field.label.toLowerCase() })
                 }
               />
+                </>
+              )}
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 

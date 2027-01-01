@@ -137,6 +137,12 @@ html.tray-menu-root #root {
   .spotlight-card :is(input, textarea, [data-sidebar-row-btn]):focus-visible {
     outline: none;
   }
+
+  /* Hide native Edge/WebView2 password reveal & clear controls so only PassVisor's toggle icon renders */
+  input[type="password"]::-ms-reveal,
+  input[type="password"]::-ms-clear {
+    display: none;
+  }
 }
 
 /* Numeric alignment */
@@ -354,6 +360,35 @@ html.tray-menu-root #root {
 .group:hover .splitter-line,
 .splitter-active .splitter-line {
   opacity: 1;
+}
+
+/* Horizontal Spotlight Divider Beam (EntryDetail & EntryForm) */
+.divider-spotlight-line {
+  opacity: 0;
+  transition: opacity 180ms ease;
+  background: radial-gradient(
+    182px 36px at var(--mouse-x, -9999px) 50%,
+    rgba(9, 9, 11, 0.69) 0%,
+    rgba(9, 9, 11, 0.26) 55%,
+    rgba(9, 9, 11, 0) 100%
+  );
+  filter: drop-shadow(0 0 4px rgba(9, 9, 11, 0.26));
+}
+
+.dark .divider-spotlight-line {
+  background: radial-gradient(
+    182px 36px at var(--mouse-x, -9999px) 50%,
+    rgba(255, 255, 255, 0.71) 0%,
+    rgba(255, 255, 255, 0.28) 55%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.56));
+}
+
+@media (hover: hover) {
+  .spotlight-card:hover .divider-spotlight-line {
+    opacity: 1;
+  }
 }
 
 /* Sidebar Mode Snap Fade */
