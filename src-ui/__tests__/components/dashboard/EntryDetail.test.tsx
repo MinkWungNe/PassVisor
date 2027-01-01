@@ -353,6 +353,6 @@ describe("EntryDetail", () => {
     expect(sep.className).toContain("w-4/5");
     expect(sep.className).toContain("spotlight-card");
     // Only 2 real data fields counted (divider excluded)
-    expect(screen.getByText(/2/)).toBeTruthy();
+    expect(screen.getByText(/\(2\)/)).toBeTruthy();
   });
 });
