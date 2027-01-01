@@ -510,7 +510,6 @@ try {
       Copy-Item $nsisSrc (Join-Path $BuildsDir "PassVisor_${Version}_x64-setup.exe") -Force
       $nsisSigSrc = "$nsisSrc.sig"
       if (Test-Path $nsisSigSrc) {
-        Copy-Item $nsisSigSrc (Join-Path $BuildsDir "PassVisor_${Version}_x64-setup.exe.sig") -Force
         $sigContent = (Get-Content $nsisSigSrc -Raw).Trim()
         $latestManifest = [ordered]@{
           version   = "v$Version"
