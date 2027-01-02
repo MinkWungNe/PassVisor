@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { EntryForm } from "../../../components/dashboard/EntryForm";
 import { EntryDetail } from "../../../components/dashboard/EntryDetail";
 import { TotpForm } from "../../../components/dashboard/TotpForm";
-import { DeleteLocalVaultModal } from "../../../components/dashboard/DeleteLocalVaultModal";
+import { DeleteLocalVaultModal } from "../../../components/dashboard/DeleteVaultModals";
 import { SyncProviderFields } from "../../../components/common/SyncProviderFields";
 import { I18nProvider } from "../../../i18n";
 import { saveLabelStyle } from "../../../services/labelStyles";

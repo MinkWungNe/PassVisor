@@ -1588,6 +1588,17 @@ class MockVaultService {
     return this.loadMockSync();
   }
 
+  async deleteRemoteSyncData(masterPassword: string): Promise<SyncStatus> {
+    if (!this.isUnlocked) {
+      throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
+    }
+    if (!masterPassword || (this.masterPassword && masterPassword !== this.masterPassword)) {
+      throw { code: "INVALID_MASTER_PASSWORD", message: "Invalid master password" };
+    }
+    localStorage.removeItem(SYNC_STORAGE_KEY);
+    return this.loadMockSync();
+  }
+
   async replaceLocalVaultWithPendingSync(_masterPassword: string): Promise<JoinSyncResult> {
     if (!this.isUnlocked) {
       throw { code: "VAULT_LOCKED", message: "Vault is currently locked" };
@@ -1670,6 +1681,27 @@ class MockVaultService {
 
   async setMinimizeToTray(enabled: boolean): Promise<void> {
     localStorage.setItem("passvisor_mock_tray", enabled ? "1" : "0");
+  }
+
+  async getAutoStartStatus(): Promise<{
+    supported: boolean;
+    enabled: boolean;
+    is_portable: boolean;
+  }> {
+    return {
+      supported: true,
+      enabled: localStorage.getItem("passvisor_mock_autostart") === "1",
+      is_portable: false,
+    };
+  }
+
+  async setAutoStart(enabled: boolean): Promise<{
+    supported: boolean;
+    enabled: boolean;
+    is_portable: boolean;
+  }> {
+    localStorage.setItem("passvisor_mock_autostart", enabled ? "1" : "0");
+    return await this.getAutoStartStatus();
   }
 
   async getBrowserExtensionStatus(): Promise<{

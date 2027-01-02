@@ -37,7 +37,9 @@ export const BulkLabelPicker: React.FC<BulkLabelPickerProps> = ({
   const { t } = useI18n();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const applyingRef = useRef(false);
   const [isOpen, setIsOpen] = useState(false);
+  const [isApplying, setIsApplying] = useState(false);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [staged, setStaged] = useState<Record<string, TriState>>({});
 
@@ -227,11 +229,18 @@ export const BulkLabelPicker: React.FC<BulkLabelPickerProps> = ({
               <div className="p-2 border-t border-zinc-100 dark:border-zinc-800 flex justify-end">
                 <button
                   type="button"
-                  disabled={!hasChanges || disabled}
+                  disabled={!hasChanges || disabled || isApplying}
                   onClick={async () => {
-                    if (!hasChanges || disabled) return;
+                    if (!hasChanges || disabled || applyingRef.current) return;
+                    applyingRef.current = true;
+                    setIsApplying(true);
                     setIsOpen(false);
-                    await onApply(addLabels, removeLabels);
+                    try {
+                      await onApply(addLabels, removeLabels);
+                    } finally {
+                      applyingRef.current = false;
+                      setIsApplying(false);
+                    }
                   }}
                   className="w-full h-7 rounded-lg text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-950 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >

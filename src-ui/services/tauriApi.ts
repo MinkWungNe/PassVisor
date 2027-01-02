@@ -8,6 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   AndroidAutofillStatus,
   AttachmentMeta,
+  AutoStartStatus,
   BackupPreview,
   BiometricPromptOptions,
   BiometricStatus,
@@ -562,6 +563,13 @@ export async function disconnectSync(): Promise<SyncStatus> {
   return await invoke<SyncStatus>("disconnect_sync");
 }
 
+export async function deleteRemoteSyncData(masterPassword: string): Promise<SyncStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).deleteRemoteSyncData(masterPassword);
+  }
+  return await invoke<SyncStatus>("delete_remote_sync_data", { masterPassword });
+}
+
 export async function syncNow(): Promise<SyncCycleReport> {
   if (!isTauri()) {
     return await (await getMockVaultService()).syncNow();
@@ -703,6 +711,20 @@ export async function setMinimizeToTray(enabled: boolean): Promise<void> {
     return await (await getMockVaultService()).setMinimizeToTray(enabled);
   }
   await invoke<void>("set_minimize_to_tray", { enabled });
+}
+
+export async function getAutoStartStatus(): Promise<AutoStartStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).getAutoStartStatus();
+  }
+  return await invoke<AutoStartStatus>("get_auto_start_status");
+}
+
+export async function setAutoStart(enabled: boolean): Promise<AutoStartStatus> {
+  if (!isTauri()) {
+    return await (await getMockVaultService()).setAutoStart(enabled);
+  }
+  return await invoke<AutoStartStatus>("set_auto_start", { enabled });
 }
 
 export async function trayOpenMainWindow(view?: string | null): Promise<void> {

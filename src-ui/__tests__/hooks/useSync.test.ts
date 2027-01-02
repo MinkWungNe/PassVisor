@@ -138,4 +138,53 @@ describe("useSync", () => {
     expect(result.current.needsRemoteReauth).toBe(false);
     expect(onRemoteChangesApplied).toHaveBeenCalledTimes(1);
   });
+
+  it("queues a follow-up debounced sync when edits occur while a sync cycle is in flight", async () => {
+    let resolveFirstSync!: (value: unknown) => void;
+    const firstSyncPromise = new Promise((resolve) => {
+      resolveFirstSync = resolve;
+    });
+    vi.mocked(tauriApi.syncNow)
+      .mockImplementationOnce(() => firstSyncPromise as Promise<never>)
+      .mockResolvedValueOnce({
+        applied_deltas: 0,
+        pushed_items: 1,
+        conflicts_preserved: 0,
+        compacted: false,
+        synced_at: 1700000100,
+      });
+
+    const { result } = renderHook(() => useSync({ isUnlocked: true }));
+
+    // Trigger 1 on unlock starts first sync
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(tauriApi.syncNow).toHaveBeenCalledTimes(1);
+
+    // Edit arrives while first sync is still in flight
+    act(() => {
+      result.current.scheduleSync();
+    });
+
+    // Finish first sync -> should automatically schedule a follow-up debounced sync
+    await act(async () => {
+      resolveFirstSync({
+        applied_deltas: 0,
+        pushed_items: 0,
+        conflicts_preserved: 0,
+        compacted: false,
+        synced_at: 1700000000,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SYNC_DEBOUNCE_MS);
+    });
+
+    expect(tauriApi.syncNow).toHaveBeenCalledTimes(2);
+  });
 });

@@ -6,7 +6,7 @@
 
 import React from "react";
 import { BulkLabelUpdateResult, CustomCategory, EntrySortBy, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
-import { ThemeMode } from "../../hooks/useTheme";
+import { ThemeMode, ThemeTransitionOrigin } from "../../hooks/useTheme";
 import { useDesktopSplitters } from "../../hooks/useDesktopSplitters";
 import { TitleBar } from "../common/TitleBar";
 import { Sidebar } from "../dashboard/Sidebar";
@@ -22,7 +22,7 @@ import { isAndroidPlatform } from "../../utils/platform";
 
 export interface DesktopShellProps {
   theme: ThemeMode;
-  onThemeChange: (theme: ThemeMode) => void;
+  onThemeChange: (theme: ThemeMode, origin?: ThemeTransitionOrigin) => void;
   selectedCategory: string;
   onSelectCategory: (cat: string) => void;
   customCategories: CustomCategory[];

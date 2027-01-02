@@ -405,6 +405,12 @@ export interface GeneratedRecoveryKey {
   created_at: number;
 }
 
+export interface AutoStartStatus {
+  supported: boolean;
+  enabled: boolean;
+  is_portable: boolean;
+}
+
 export interface BrowserExtensionStatus {
   supported: boolean;
   registered: boolean;

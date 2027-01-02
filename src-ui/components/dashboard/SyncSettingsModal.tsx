@@ -610,14 +610,14 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
                 setIsMismatchChoice(false);
                 setIsOverwriteRemoteConfirm(true);
               }}
-              className="group spotlight-card relative w-full p-3.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800/70 hover:border-rose-300/80 dark:hover:border-rose-500/35 transition-colors flex items-center gap-3.5 text-left cursor-pointer disabled:opacity-50 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
-              style={{ "--glow-color": "rgb(244 63 94)" } as React.CSSProperties}
+              className="group spotlight-card relative w-full p-3.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800/70 hover:border-red-300/80 dark:hover:border-red-500/35 transition-colors flex items-center gap-3.5 text-left cursor-pointer disabled:opacity-50 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
+              style={{ "--glow-color": "rgb(220 38 38)" } as React.CSSProperties}
             >
               <SpotlightBorder radius={12} glowSize={160} />
               <UploadCloud
                 size={18}
                 strokeWidth={1.75}
-                className="text-rose-500 dark:text-rose-400 shrink-0"
+                className="text-red-600 dark:text-red-500 shrink-0"
               />
               <div className="flex-1 flex flex-col gap-0.5 min-w-0">
                 <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
@@ -629,7 +629,7 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
               </div>
               <ChevronRight
                 size={15}
-                className="text-zinc-400 dark:text-zinc-500 group-hover:text-rose-500 dark:group-hover:text-rose-400 transition-colors shrink-0"
+                className="text-zinc-400 dark:text-zinc-500 group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors shrink-0"
               />
             </button>
           </div>
@@ -735,14 +735,14 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
                 clearError();
                 setIsCreateFreshVault(true);
               }}
-              className="group spotlight-card relative w-full p-3.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800/70 hover:border-rose-300/80 dark:hover:border-rose-500/35 transition-colors flex items-center gap-3.5 text-left cursor-pointer disabled:opacity-50 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
-              style={{ "--glow-color": "rgb(244 63 94)" } as React.CSSProperties}
+              className="group spotlight-card relative w-full p-3.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800/70 hover:border-red-300/80 dark:hover:border-red-500/35 transition-colors flex items-center gap-3.5 text-left cursor-pointer disabled:opacity-50 shadow-xs dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
+              style={{ "--glow-color": "rgb(220 38 38)" } as React.CSSProperties}
             >
               <SpotlightBorder radius={12} glowSize={160} />
               <Trash2
                 size={18}
                 strokeWidth={1.75}
-                className="text-rose-500 dark:text-rose-400 shrink-0"
+                className="text-red-600 dark:text-red-500 shrink-0"
               />
               <div className="flex-1 flex flex-col gap-0.5 min-w-0">
                 <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
@@ -754,7 +754,7 @@ export const SyncSettingsModal: React.FC<SyncSettingsModalProps> = ({
               </div>
               <ChevronRight
                 size={15}
-                className="text-zinc-400 dark:text-zinc-500 group-hover:text-rose-500 dark:group-hover:text-rose-400 transition-colors shrink-0"
+                className="text-zinc-400 dark:text-zinc-500 group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors shrink-0"
               />
             </button>
           </div>

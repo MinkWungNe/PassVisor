@@ -13,6 +13,15 @@ vi.mock("../../../services/tauriApi", () => ({
   openAndroidAutofillSettings: vi.fn(async () => true),
   changeMasterPassword: vi.fn(),
   deleteLocalVault: vi.fn(async () => undefined),
+  deleteRemoteSyncData: vi.fn(async () => ({
+    configured: false,
+    provider_type: "none",
+    provider_label: null,
+    last_synced_at: null,
+    last_error: null,
+    is_syncing: false,
+    pending_changes: 0,
+  })),
   exportVaultBackup: vi.fn(),
   previewVaultBackup: vi.fn(),
   importVaultBackup: vi.fn(),
@@ -62,6 +71,16 @@ vi.mock("../../../services/tauriApi", () => ({
   revokeRecoveryKey: vi.fn(async () => true),
   getMinimizeToTray: vi.fn(async () => false),
   setMinimizeToTray: vi.fn(async () => undefined),
+  getAutoStartStatus: vi.fn(async () => ({
+    supported: true,
+    enabled: false,
+    is_portable: false,
+  })),
+  setAutoStart: vi.fn(async (enabled: boolean) => ({
+    supported: true,
+    enabled,
+    is_portable: false,
+  })),
   getBrowserExtensionStatus: vi.fn(async () => ({
     supported: true,
     registered: false,
@@ -430,14 +449,22 @@ describe("SettingsView biometric settings", () => {
     expect(doneBtn.disabled).toBe(false);
     fireEvent.click(doneBtn);
 
-    // Revoke active Recovery Key
+    // Revoke active Recovery Key (now protected by confirmation modal)
     fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    await screen.findByRole("alertdialog", { name: "Remove Recovery Key?" });
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" }).pop()!);
     await waitFor(() => expect(tauriApi.revokeRecoveryKey).toHaveBeenCalledTimes(1));
 
-    // Toggle System Tray preference & Browser Extension host (Desktop section)
+    // Toggle System Tray preference, Auto-Startup, & Browser Extension host (Desktop section)
     fireEvent.click(screen.getByRole("button", { name: /System & Browser/i }));
     fireEvent.click(screen.getByRole("switch", { name: "Keep running when closed" }));
     await waitFor(() => expect(tauriApi.setMinimizeToTray).toHaveBeenCalledWith(true));
+
+    const autoStartSwitch = await screen.findByRole("switch", {
+      name: "Start at login",
+    });
+    fireEvent.click(autoStartSwitch);
+    await waitFor(() => expect(tauriApi.setAutoStart).toHaveBeenCalledWith(true));
 
     // Register Browser Extension ID -> hides Connect button and shows Disconnect only
     const extInput = screen.getByPlaceholderText("32-character Extension ID");
@@ -479,5 +506,76 @@ describe("SettingsView biometric settings", () => {
 
     expect(searchInput.value).toBe("");
     expect(await screen.findByText(/Security Keys/i)).toBeTruthy();
+  });
+
+  it("displays sync provider icon badge and deletes remote cloud data after Master Password verification", async () => {
+    const onNotify = vi.fn();
+    const onRefreshSyncStatus = vi.fn();
+
+    render(
+      <SettingsView
+        theme="dark"
+        onThemeChange={vi.fn()}
+        onClose={vi.fn()}
+        onNotify={onNotify}
+        syncStatus={{
+          configured: true,
+          provider_type: "g_drive",
+          provider_label: "alice@gmail.com",
+          last_synced_at: 1700000000,
+          last_error: null,
+          is_syncing: false,
+          pending_changes: 0,
+        }}
+        onRefreshSyncStatus={onRefreshSyncStatus}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Cloud Sync/i }));
+    expect(screen.getByTestId("sync-provider-icon-badge")).toBeTruthy();
+    expect(screen.getByText("Google Drive")).toBeTruthy();
+    expect(screen.getByText("alice@gmail.com")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Sync Data" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete Sync Data?" });
+    const pwdInput = dialog.querySelector('input[type="password"]') as HTMLInputElement;
+    expect(pwdInput).toBeTruthy();
+    fireEvent.change(pwdInput, { target: { value: "MyMaster#2026" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete Sync Data" }).pop()!);
+
+    await waitFor(() => {
+      expect(tauriApi.deleteRemoteSyncData).toHaveBeenCalledWith("MyMaster#2026");
+      expect(onRefreshSyncStatus).toHaveBeenCalled();
+      expect(onNotify).toHaveBeenCalledWith(
+        "Sync data deleted and disconnected",
+        "info"
+      );
+    });
+  });
+
+  it("requires confirmation before regenerating or revoking an active Recovery Key", async () => {
+    vi.mocked(tauriApi.getRecoveryKeyStatus).mockResolvedValueOnce({
+      enabled: true,
+      hint: "ABCD",
+      created_at: 1700000000,
+    });
+    vi.mocked(tauriApi.revokeRecoveryKey).mockResolvedValueOnce(true);
+
+    render(
+      <SettingsView theme="dark" onThemeChange={vi.fn()} onClose={vi.fn()} />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Security & Unlock/i }));
+    const revokeBtn = await screen.findByRole("button", { name: "Remove" });
+    fireEvent.click(revokeBtn);
+
+    // Must open confirmation modal instead of immediately calling revokeRecoveryKey
+    expect(tauriApi.revokeRecoveryKey).not.toHaveBeenCalled();
+    expect(await screen.findByRole("alertdialog", { name: "Remove Recovery Key?" })).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" }).pop()!);
+    await waitFor(() => {
+      expect(tauriApi.revokeRecoveryKey).toHaveBeenCalledTimes(1);
+    });
   });
 });

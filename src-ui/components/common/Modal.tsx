@@ -295,11 +295,11 @@ export const Modal: React.FC<ModalProps> = ({
             <div className="flex items-center gap-2 min-w-0">
               {variant !== "default" && (
                 <AlertTriangle
-                  size={18}
+                  size={20}
                   aria-hidden="true"
                   className={
                     variant === "danger"
-                      ? "text-rose-600 dark:text-rose-400 shrink-0"
+                      ? "text-red-600 dark:text-red-500 shrink-0"
                       : "text-amber-600 dark:text-amber-400 shrink-0"
                   }
                 />

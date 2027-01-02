@@ -8,7 +8,7 @@
 import React, { useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { BuiltinTemplate, BulkLabelUpdateResult, CustomCategory, EntrySortBy, isBuiltinTemplate, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
-import { ThemeMode } from "../../hooks/useTheme";
+import { ThemeMode, ThemeTransitionOrigin } from "../../hooks/useTheme";
 import { useI18n } from "../../i18n";
 import { MobileAppBar } from "../mobile/MobileAppBar";
 import { BottomNav, MobileTab } from "../mobile/BottomNav";
@@ -27,7 +27,7 @@ import { ErrorBoundary } from "../common/ErrorBoundary";
 
 export interface MobileShellProps {
   theme: ThemeMode;
-  onThemeChange: (theme: ThemeMode) => void;
+  onThemeChange: (theme: ThemeMode, origin?: ThemeTransitionOrigin) => void;
   mobileTab: MobileTab;
   onMobileTabChange: (tab: MobileTab) => void;
   mobileSettingsSection: MobileSettingsSection | null;

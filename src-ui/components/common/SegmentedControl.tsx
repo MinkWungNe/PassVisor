@@ -17,7 +17,7 @@ export interface SegmentedOption<T extends string | number> {
 export interface SegmentedControlProps<T extends string | number> {
   options: Array<SegmentedOption<T>>;
   value: T;
-  onChange: (value: T) => void;
+  onChange: (value: T, event: React.MouseEvent<HTMLButtonElement>) => void;
   ariaLabel?: string;
   role?: "tablist" | "group";
   size?: "sm" | "md";
@@ -90,7 +90,7 @@ export function SegmentedControl<T extends string | number>({
             aria-label={opt.ariaLabel}
             aria-selected={isTablist ? isActive : undefined}
             aria-pressed={isTablist ? undefined : isActive}
-            onClick={() => onChange(opt.value)}
+            onClick={(e) => onChange(opt.value, e)}
             className={`spotlight-card relative touch-target-compact ${heightClass} px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors duration-150 cursor-pointer flex items-center justify-center ${
               mono ? "font-mono tabular-nums" : ""
             } ${

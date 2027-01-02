@@ -145,11 +145,6 @@ html.tray-menu-root #root {
   }
 }
 
-/* Numeric alignment */
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
-}
-
 /* Mobile View Transitions */
 @keyframes view-slide-fade {
   0% {
@@ -325,11 +320,34 @@ html.tray-menu-root #root {
 }
 
 .spotlight-danger {
-  --glow-color: rgba(225, 29, 72, 0.65);
+  --glow-color: rgba(220, 38, 38, 0.65);
 }
 
 .dark .spotlight-danger {
-  --glow-color: rgba(251, 113, 133, 0.75);
+  --glow-color: rgba(239, 68, 68, 0.72);
+}
+
+/* Liquid theme View Transition: disable default cross-fade and never block pointer/hover interaction */
+::view-transition,
+::view-transition-group(root),
+::view-transition-image-pair(root),
+::view-transition-old(root),
+::view-transition-new(root) {
+  pointer-events: none;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
 }
 
 .spotlight-svg {
@@ -354,7 +372,7 @@ html.tray-menu-root #root {
   opacity: 0;
   transition: opacity 150ms ease;
   background: radial-gradient(
-    var(--splitter-glow-x, 120px) var(--splitter-glow-y, 210px) at 50% var(--mouse-y, 50%),
+    120px 210px at 50% var(--mouse-y, -9999px),
     rgba(9, 9, 11, 0.95) 0%,
     rgba(9, 9, 11, 0.35) 55%,
     rgba(9, 9, 11, 0.08) 100%
@@ -364,7 +382,7 @@ html.tray-menu-root #root {
 
 .dark .splitter-line {
   background: radial-gradient(
-    var(--splitter-glow-x, 120px) var(--splitter-glow-y, 210px) at 50% var(--mouse-y, 50%),
+    120px 210px at 50% var(--mouse-y, -9999px),
     rgba(255, 255, 255, 0.98) 0%,
     rgba(255, 255, 255, 0.35) 55%,
     rgba(255, 255, 255, 0.08) 100%

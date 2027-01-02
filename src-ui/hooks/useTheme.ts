@@ -4,11 +4,63 @@
 //              with local storage persistence and system preference detection.
 // ============================================================================
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 
 export type ThemeMode = "dark" | "light" | "system";
+export interface ThemeTransitionOrigin {
+  x: number;
+  y: number;
+}
 
 const THEME_STORAGE_KEY = "passvisor_theme_preference";
+const LIQUID_VERTICES = 48;
+const LIQUID_STEPS = [0, 0.16, 0.34, 0.54, 0.74, 0.9, 1];
+
+function resolveEffectiveTheme(mode: ThemeMode): "dark" | "light" {
+  if (mode === "system") {
+    const isSystemLight =
+      typeof window !== "undefined" &&
+      window.matchMedia &&
+      window.matchMedia("(prefers-color-scheme: light)").matches;
+    return isSystemLight ? "light" : "dark";
+  }
+  return mode;
+}
+
+function applyRootThemeClass(effectiveTheme: "dark" | "light") {
+  const root = document.documentElement;
+  if (effectiveTheme === "light") {
+    root.classList.add("light");
+    root.classList.remove("dark");
+  } else {
+    root.classList.add("dark");
+    root.classList.remove("light");
+  }
+  window.AndroidInsets?.setLightSystemBars?.(effectiveTheme === "light");
+}
+
+function buildLiquidRevealKeyframes(x: number, y: number, endRadius: number): string[] {
+  const maxR = endRadius * 1.16;
+  return LIQUID_STEPS.map((t) => {
+    const baseR = maxR * t;
+    const amp = Math.sin(t * Math.PI) * 0.08;
+    const phase = t * 1.8;
+    const points: string[] = [];
+    for (let i = 0; i < LIQUID_VERTICES; i++) {
+      const theta = (i / LIQUID_VERTICES) * Math.PI * 2;
+      const wobble =
+        0.52 * Math.sin(3 * theta + phase) +
+        0.3 * Math.sin(5 * theta - phase * 1.4) +
+        0.18 * Math.cos(2 * theta + phase * 0.7);
+      const r = Math.max(0, baseR * (1 + amp * wobble));
+      const px = (x + Math.cos(theta) * r).toFixed(1);
+      const py = (y + Math.sin(theta) * r).toFixed(1);
+      points.push(`${px}px ${py}px`);
+    }
+    return `polygon(${points.join(", ")})`;
+  });
+}
 
 // ----------------------------------------------------------------------------
 // 1. useTheme
@@ -18,7 +70,7 @@ const THEME_STORAGE_KEY = "passvisor_theme_preference";
 //   - None.
 //
 // Return:
-//   - { theme: ThemeMode; setTheme: (theme: ThemeMode) => void; toggleTheme: () => void }
+//   - { theme: ThemeMode; setTheme: (theme: ThemeMode, origin?: ThemeTransitionOrigin) => void }
 // ----------------------------------------------------------------------------
 export function useTheme() {
   const [theme, setThemeState] = useState<ThemeMode>(() => {
@@ -37,24 +89,7 @@ export function useTheme() {
   useEffect(() => {
     // Step 2. Resolve effective theme based on system preference
     const applyTheme = () => {
-      const root = document.documentElement;
-      let effectiveTheme: "dark" | "light" = "dark";
-
-      if (theme === "system") {
-        const isSystemLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
-        effectiveTheme = isSystemLight ? "light" : "dark";
-      } else {
-        effectiveTheme = theme;
-      }
-
-      if (effectiveTheme === "light") {
-        root.classList.add("light");
-        root.classList.remove("dark");
-      } else {
-        root.classList.add("dark");
-        root.classList.remove("light");
-      }
-      window.AndroidInsets?.setLightSystemBars?.(effectiveTheme === "light");
+      applyRootThemeClass(resolveEffectiveTheme(theme));
     };
 
     applyTheme();
@@ -90,21 +125,66 @@ export function useTheme() {
     };
   }, [theme]);
 
-  const setTheme = (newTheme: ThemeMode) => {
-    setThemeState(newTheme);
-  };
+  const setTheme = useCallback((newTheme: ThemeMode, origin?: ThemeTransitionOrigin) => {
+    const doc = document as Document & {
+      startViewTransition?: (cb: () => void) => { ready: Promise<void> };
+    };
+    const nextEffective = resolveEffectiveTheme(newTheme);
+    const currentEffective: "dark" | "light" = document.documentElement.classList.contains("light")
+      ? "light"
+      : "dark";
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  const toggleTheme = () => {
-    setThemeState((prev) => {
-      if (prev === "dark") return "light";
-      if (prev === "light") return "system";
-      return "dark";
-    });
-  };
+    if (
+      !origin ||
+      prefersReducedMotion ||
+      nextEffective === currentEffective ||
+      typeof doc.startViewTransition !== "function"
+    ) {
+      setThemeState(newTheme);
+      return;
+    }
+
+    const x = Math.max(0, Math.min(origin.x, window.innerWidth));
+    const y = Math.max(0, Math.min(origin.y, window.innerHeight));
+    const endRadius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y)
+    );
+    const clipFrames = buildLiquidRevealKeyframes(x, y, endRadius);
+
+    try {
+      const transition = doc.startViewTransition(() => {
+        flushSync(() => {
+          setThemeState(newTheme);
+        });
+        applyRootThemeClass(nextEffective);
+      });
+
+      transition.ready
+        .then(() => {
+          document.documentElement.animate(
+            { clipPath: clipFrames },
+            {
+              duration: 750,
+              easing: "cubic-bezier(0.4, 0, 0.2, 1)",
+              pseudoElement: "::view-transition-new(root)",
+            }
+          );
+        })
+        .catch(() => {
+          // Ignore aborted transitions on rapid successive clicks
+        });
+    } catch {
+      setThemeState(newTheme);
+    }
+  }, []);
 
   return {
     theme,
     setTheme,
-    toggleTheme,
   };
 }

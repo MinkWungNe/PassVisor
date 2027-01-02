@@ -33,7 +33,7 @@ import {
 } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ThemeMode } from "../../hooks/useTheme";
+import { ThemeMode, ThemeTransitionOrigin } from "../../hooks/useTheme";
 import { useRubberBand } from "../../hooks/useRubberBand";
 import { Language, TranslationKey, useI18n } from "../../i18n";
 import {
@@ -43,6 +43,7 @@ import {
   generateRecoveryKey,
   getAndroidAutofillStatus,
   getAutoLockTimeout,
+  getAutoStartStatus,
   getBiometricStatus,
   getBrowserExtensionStatus,
   getHardwareKeyStatus,
@@ -56,11 +57,13 @@ import {
   removeHardwareKey,
   revokeRecoveryKey,
   setAutoLockTimeout,
+  setAutoStart,
   setMinimizeToTray,
   unregisterBrowserHost,
 } from "../../services/tauriApi";
 import {
   AndroidAutofillStatus,
+  AutoStartStatus,
   BiometricStatus,
   BrowserExtensionStatus,
   HardwareKeyStatus,
@@ -70,6 +73,7 @@ import {
 } from "../../types";
 import { RubberBandGlowBars } from "../common/RubberBandGlowBars";
 import { SpotlightBorder } from "../common/SpotlightBorder";
+import { SegmentedControl } from "../common/SegmentedControl";
 import { Button } from "../common/Button";
 import { Input } from "../common/Input";
 import { Modal } from "../common/Modal";
@@ -84,7 +88,7 @@ import {
   setIgnoredUpdateVersion,
   triggerAndroidPlayUpdateCheck,
 } from "../../services/updater";
-import { getErrorMessage } from "../../utils/error";
+import { getErrorCode, getErrorMessage } from "../../utils/error";
 import { isAndroidPlatform } from "../../utils/platform";
 import {
   filterSettingsSearchItems,
@@ -96,7 +100,8 @@ import { saveTextFile } from "../../services/fileTransfer";
 import { ChangePasswordModal } from "./ChangePasswordModal";
 import { BackupImportModal } from "./BackupImportModal";
 import { SyncSettingsModal } from "./SyncSettingsModal";
-import { DeleteLocalVaultModal } from "./DeleteLocalVaultModal";
+import { DeleteCloudVaultModal, DeleteLocalVaultModal } from "./DeleteVaultModals";
+import { SyncProviderIcon } from "../common/SyncProviderIcon";
 import logoBlack from "../../../assets/brand/PassVisor_Logo-Detail-Black.svg";
 import logoWhite from "../../../assets/brand/PassVisor_Logo-Detail-White.svg";
 
@@ -125,7 +130,7 @@ const AUTO_LOCK_PRESETS: Array<{ secs: number; labelKey: TranslationKey }> = [
 
 export interface SettingsViewProps {
   theme: ThemeMode;
-  onThemeChange: (theme: ThemeMode) => void;
+  onThemeChange: (theme: ThemeMode, origin?: ThemeTransitionOrigin) => void;
   onClose: () => void;
   onCopy?: (text: string, fieldId?: string, isSensitive?: boolean) => Promise<boolean> | void;
   onNotify?: (message: string, type?: "info" | "error") => void;
@@ -197,18 +202,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [localSyncStatus, setLocalSyncStatus] = useState<SyncStatus | null>(null);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
   const [isDisconnectConfirmOpen, setIsDisconnectConfirmOpen] = useState(false);
+  const [isDeleteCloudOpen, setIsDeleteCloudOpen] = useState(false);
   const [isSyncActionBusy, setIsSyncActionBusy] = useState(false);
+  const syncActionRef = useRef(false);
   const [isChangePwdOpen, setIsChangePwdOpen] = useState(false);
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
   const [isDeleteVaultOpen, setIsDeleteVaultOpen] = useState(false);
   const [recoveryStatus, setRecoveryStatus] = useState<RecoveryKeyStatus | null>(null);
   const [isRecoveryBusy, setIsRecoveryBusy] = useState(false);
+  const recoveryBusyRef = useRef(false);
+  const [recoveryConfirmAction, setRecoveryConfirmAction] = useState<"regenerate" | "revoke" | null>(
+    null
+  );
   const [generatedKey, setGeneratedKey] = useState<string | null>(null);
   const [recoveryAckChecked, setRecoveryAckChecked] = useState(false);
   const [hasCopiedRecovery, setHasCopiedRecovery] = useState(false);
   const [hasDownloadedRecovery, setHasDownloadedRecovery] = useState(false);
   const [minimizeToTray, setMinimizeToTrayState] = useState(false);
   const [isTrayBusy, setIsTrayBusy] = useState(false);
+  const [autoStartStatus, setAutoStartStatus] = useState<AutoStartStatus | null>(null);
+  const [isAutoStartBusy, setIsAutoStartBusy] = useState(false);
+  const autoStartBusyRef = useRef(false);
   const [extStatus, setExtStatus] = useState<BrowserExtensionStatus | null>(null);
   const [extIdInput, setExtIdInput] = useState("");
   const [isExtBusy, setIsExtBusy] = useState(false);
@@ -221,12 +235,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [isHwKeyBusy, setIsHwKeyBusy] = useState(false);
   const hwKeyFormId = useId();
   const recoveryWarnId = useId();
+  const recoveryConfirmDescId = useId();
+  const recoveryConfirmCancelRef = useRef<HTMLButtonElement | null>(null);
   const disconnectDescId = useId();
   const disconnectCancelRef = useRef<HTMLButtonElement | null>(null);
   const [autoCheckUpdates, setAutoCheckUpdatesState] = useState<boolean>(() =>
     getAutoCheckUpdates()
   );
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const updateCheckRef = useRef(false);
+  const lastUpdateCheckAtRef = useRef(0);
   const [foundUpdate, setFoundUpdate] = useState<AppUpdateInfo | null>(null);
   const [internalMobileSection, setInternalMobileSection] =
     useState<MobileSettingsSection | null>(null);
@@ -296,6 +314,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       getMinimizeToTray()
         .then((enabled) => {
           if (active) setMinimizeToTrayState(enabled);
+        })
+        .catch(() => {});
+      getAutoStartStatus()
+        .then((st) => {
+          if (active) setAutoStartStatus(st);
         })
         .catch(() => {});
       getBrowserExtensionStatus()
@@ -370,14 +393,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleTriggerSync = async () => {
+    if (syncActionRef.current || effectiveSyncing) return;
     if (onSyncNow) {
-      await onSyncNow();
+      syncActionRef.current = true;
+      try {
+        await onSyncNow();
+      } finally {
+        syncActionRef.current = false;
+      }
       return;
     }
+    syncActionRef.current = true;
     setIsSyncActionBusy(true);
     try {
       await handleRefreshSync();
     } finally {
+      syncActionRef.current = false;
       setIsSyncActionBusy(false);
     }
   };
@@ -387,6 +418,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // - Disconnects the configured BYOS sync provider and refreshes sync status.
   // --------------------------------------------------------------------------
   const handleConfirmDisconnect = async () => {
+    if (syncActionRef.current || isSyncActionBusy) return;
+    syncActionRef.current = true;
     setIsSyncActionBusy(true);
     try {
       const next = await disconnectSync();
@@ -397,6 +430,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     } catch {
       onNotify?.(t("sync.errGeneric"), "error");
     } finally {
+      syncActionRef.current = false;
       setIsSyncActionBusy(false);
     }
   };
@@ -455,6 +489,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // - Generates a new recovery key and displays it once for user backup acknowledgment.
   // --------------------------------------------------------------------------
   const handleGenerateRecoveryKey = async () => {
+    if (recoveryBusyRef.current || isRecoveryBusy) return;
+    recoveryBusyRef.current = true;
     setIsRecoveryBusy(true);
     try {
       const res = await generateRecoveryKey();
@@ -463,22 +499,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setHasCopiedRecovery(false);
       setHasDownloadedRecovery(false);
       setRecoveryStatus({ enabled: true, hint: res.hint, created_at: res.created_at });
-    } catch {
-      onNotify?.(t("recovery.errGenerate"), "error");
+      setRecoveryConfirmAction(null);
+    } catch (err: unknown) {
+      if (getErrorCode(err) === "RATE_LIMITED") {
+        onNotify?.(t("sync.errRateLimited"), "error");
+      } else {
+        onNotify?.(t("recovery.errGenerate"), "error");
+      }
     } finally {
+      recoveryBusyRef.current = false;
       setIsRecoveryBusy(false);
     }
   };
 
   const handleRevokeRecoveryKey = async () => {
+    if (recoveryBusyRef.current || isRecoveryBusy) return;
+    recoveryBusyRef.current = true;
     setIsRecoveryBusy(true);
     try {
       await revokeRecoveryKey();
       setRecoveryStatus({ enabled: false, hint: null, created_at: null });
+      setRecoveryConfirmAction(null);
       onNotify?.(t("recovery.revokedToast"), "info");
     } catch {
       onNotify?.(t("recovery.errRevoke"), "error");
     } finally {
+      recoveryBusyRef.current = false;
       setIsRecoveryBusy(false);
     }
   };
@@ -539,6 +585,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       onNotify?.(t("tray.errSave"), "error");
     } finally {
       setIsTrayBusy(false);
+    }
+  };
+
+  const handleToggleAutoStart = async () => {
+    if (!autoStartStatus?.supported || autoStartBusyRef.current || isAutoStartBusy) return;
+    autoStartBusyRef.current = true;
+    setIsAutoStartBusy(true);
+    const next = !autoStartStatus.enabled;
+    try {
+      const updated = await setAutoStart(next);
+      setAutoStartStatus(updated);
+      onNotify?.(
+        updated.enabled ? t("autostart.enabledToast") : t("autostart.disabledToast"),
+        "info"
+      );
+    } catch {
+      onNotify?.(t("autostart.errSave"), "error");
+    } finally {
+      autoStartBusyRef.current = false;
+      setIsAutoStartBusy(false);
     }
   };
 
@@ -680,6 +746,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         description: t("tray.cardDesc"),
         keywords: ["tray", "minimize", "system tray", "khay he thong", "thu nho", "desktop"],
       });
+      if (autoStartStatus?.supported) {
+        items.push({
+          id: "auto-start",
+          section: "desktop",
+          sectionLabel: t("settings.menuDesktop"),
+          title: t("autostart.toggleLabel"),
+          description: t("autostart.cardDesc"),
+          keywords: [
+            "autostart",
+            "auto start",
+            "startup",
+            "boot",
+            "login",
+            "windows startup",
+            "khoi dong cung",
+            "tu khoi dong",
+            "tu dong mo",
+          ],
+        });
+      }
       if (extStatus?.supported) {
         items.push({
           id: "browser-extension",
@@ -719,8 +805,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           "s3",
           "local folder",
           "byos",
+          "delete cloud",
+          "delta",
           "dong bo",
           "dam may",
+          "xoa cloud",
+          "xoa dam may",
         ],
       },
       {
@@ -794,7 +884,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     );
 
     return items;
-  }, [t, isMobile, onOpenSecurityAudit, hwKeyStatus?.available, extStatus?.supported, autofillStatus?.supported]);
+  }, [
+    t,
+    isMobile,
+    onOpenSecurityAudit,
+    hwKeyStatus?.available,
+    autoStartStatus?.supported,
+    extStatus?.supported,
+    autofillStatus?.supported,
+  ]);
 
   const hasSettingsSearch = normalizeSettingsSearchText(settingsSearchQuery).length > 0;
   const searchResults = useMemo(
@@ -996,6 +1094,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     );
   };
 
+  const handleThemePick = (next: ThemeMode, e: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const hasPointerCoords = e.clientX !== 0 || e.clientY !== 0;
+    onThemeChange(next, {
+      x: hasPointerCoords ? e.clientX : rect.left + rect.width / 2,
+      y: hasPointerCoords ? e.clientY : rect.top + rect.height / 2,
+    });
+  };
+
   const renderAppearanceSection = () => (
     <div className="flex flex-col gap-6">
       {/* Appearance Theme */}
@@ -1010,48 +1117,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span>{t("settings.themeHeading")}</span>
         </div>
 
-        <div className="p-1 rounded-2xl bg-zinc-200 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 grid grid-cols-3 gap-1 relative shadow-inner">
-          <button
-            type="button"
-            onClick={() => onThemeChange("light")}
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 min-w-0 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
-              theme === "light"
-                ? "bg-white text-zinc-950 shadow-xs"
-                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            }`}
-          >
-            <Sun size={15} className="shrink-0" />
-            <span className="truncate">{t("settings.themeLight")}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onThemeChange("dark")}
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 min-w-0 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
-              theme === "dark"
-                ? "bg-zinc-800 text-white shadow-xs"
-                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            }`}
-          >
-            <Moon size={15} className="shrink-0" />
-            <span className="truncate">{t("settings.themeDark")}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onThemeChange("system")}
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 min-w-0 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
-              theme === "system"
-                ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
-                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            }`}
-          >
-            <span className="w-3.5 h-3.5 shrink-0 rounded-full border border-current flex items-center justify-center text-[9px] font-bold">
-              A
-            </span>
-            <span className="truncate">{t("settings.themeSystem")}</span>
-          </button>
-        </div>
+        <SegmentedControl<ThemeMode>
+          ariaLabel={t("settings.themeHeading")}
+          size="md"
+          spotlightGlowSize={110}
+          value={theme}
+          onChange={(next, e) => handleThemePick(next, e)}
+          optionClassName="gap-1.5 sm:gap-2 px-2 sm:px-3 min-w-0"
+          options={[
+            {
+              value: "light",
+              label: (
+                <>
+                  <Sun size={15} className="shrink-0" />
+                  <span className="truncate">{t("settings.themeLight")}</span>
+                </>
+              ),
+            },
+            {
+              value: "dark",
+              label: (
+                <>
+                  <Moon size={15} className="shrink-0" />
+                  <span className="truncate">{t("settings.themeDark")}</span>
+                </>
+              ),
+            },
+            {
+              value: "system",
+              label: (
+                <>
+                  <span className="w-3.5 h-3.5 shrink-0 rounded-full border border-current flex items-center justify-center text-[9px] font-bold">
+                    A
+                  </span>
+                  <span className="truncate">{t("settings.themeSystem")}</span>
+                </>
+              ),
+            },
+          ]}
+        />
         <p className="text-[11px] text-zinc-500 px-1">
           {theme === "system"
             ? t("settings.themeHintSystem")
@@ -1073,27 +1177,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span>{t("settings.langHeading")}</span>
         </div>
 
-        <div className="p-1 rounded-2xl bg-zinc-200 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 grid grid-cols-2 gap-1 shadow-inner">
-          {(
-            [
-              { id: "en" as Language, label: "English" },
-              { id: "vi" as Language, label: "Tiếng Việt" },
-            ]
-          ).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setLang(opt.id)}
-              className={`flex items-center justify-center py-2 px-3 rounded-xl text-xs font-semibold transition-colors duration-150 cursor-pointer ${
-                lang === opt.id
-                  ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
-                  : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl<Language>
+          ariaLabel={t("settings.langHeading")}
+          size="md"
+          spotlightGlowSize={130}
+          value={lang}
+          onChange={(next) => setLang(next)}
+          options={[
+            { value: "en", label: "English" },
+            { value: "vi", label: "Tiếng Việt" },
+          ]}
+        />
         <p className="text-[11px] text-zinc-500 px-1">{t("settings.langHint")}</p>
       </div>
     </div>
@@ -1120,22 +1214,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {t("settings.timeoutDesc")}
           </p>
         </div>
-        <div className="p-1 rounded-xl bg-zinc-200/80 dark:bg-zinc-950 border border-zinc-300/80 dark:border-zinc-800 grid grid-cols-4 gap-1 shadow-inner">
-          {AUTO_LOCK_PRESETS.map((preset) => (
-            <button
-              key={preset.secs}
-              type="button"
-              onClick={() => void handleSelectTimeout(preset.secs)}
-              className={`py-1.5 px-1.5 sm:px-2 min-w-0 rounded-lg text-xs font-semibold whitespace-nowrap truncate transition-colors duration-150 cursor-pointer ${
-                timeoutSecs === preset.secs
-                  ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-xs"
-                  : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900"
-              }`}
-            >
-              {t(preset.labelKey)}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl<number>
+          ariaLabel={t("settings.timeoutTitle")}
+          size="sm"
+          spotlightGlowSize={90}
+          value={timeoutSecs}
+          onChange={(secs) => void handleSelectTimeout(secs)}
+          optionClassName="px-1.5 sm:px-2 min-w-0"
+          options={AUTO_LOCK_PRESETS.map((preset) => ({
+            value: preset.secs,
+            label: <span className="truncate">{t(preset.labelKey)}</span>,
+          }))}
+        />
       </div>
 
       <div
@@ -1268,7 +1358,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               variant="secondary"
               size={isMobile ? "md" : "sm"}
               isLoading={isRecoveryBusy}
-              onClick={() => void handleGenerateRecoveryKey()}
+              onClick={() => {
+                if (recoveryStatus?.enabled) {
+                  setRecoveryConfirmAction("regenerate");
+                } else {
+                  void handleGenerateRecoveryKey();
+                }
+              }}
               icon={<Shield size={14} />}
               className={isMobile ? "w-full" : ""}
             >
@@ -1282,8 +1378,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 variant="secondary"
                 size={isMobile ? "md" : "sm"}
                 disabled={isRecoveryBusy}
-                onClick={() => void handleRevokeRecoveryKey()}
-                className={`text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 ${
+                onClick={() => setRecoveryConfirmAction("revoke")}
+                className={`text-red-600 dark:text-red-400 hover:bg-red-500/10 ${
                   isMobile ? "w-full" : ""
                 }`}
               >
@@ -1346,7 +1442,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             setIsHwKeyBusy(false);
                           }
                         }}
-                        className="text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 shrink-0"
+                        className="text-red-600 dark:text-red-400 hover:bg-red-500/10 shrink-0"
                       >
                         {t("hwkey.removeBtn")}
                       </Button>
@@ -1419,6 +1515,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </button>
       </div>
 
+      {autoStartStatus?.supported && (
+        <div
+          data-setting-id="auto-start"
+          className={`p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col gap-2.5 shadow-xs ${highlightRing("auto-start")}`}
+        >
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex flex-col gap-0.5 min-w-0">
+              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {t("autostart.toggleLabel")}
+              </span>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                {t("autostart.cardDesc")}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoStartStatus.enabled}
+              aria-label={t("autostart.toggleLabel")}
+              disabled={isAutoStartBusy}
+              onClick={() => void handleToggleAutoStart()}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                autoStartStatus.enabled
+                  ? "bg-zinc-900 dark:bg-zinc-100"
+                  : "bg-zinc-200 dark:bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white dark:bg-zinc-950 transition-transform ${
+                  autoStartStatus.enabled ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+          {autoStartStatus.is_portable && (
+            <div className="border-t border-zinc-200/80 dark:border-zinc-800/80 pt-2.5 flex items-start gap-2 text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0 mt-1.5" />
+              <p>{t("autostart.portableNote")}</p>
+            </div>
+          )}
+        </div>
+      )}
+
       {extStatus?.supported && (
         <div
           data-setting-id="browser-extension"
@@ -1468,7 +1607,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 size="sm"
                 isLoading={isExtBusy}
                 onClick={() => void handleUnregisterExtension()}
-                className="shrink-0 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                className="shrink-0 text-red-600 dark:text-red-400 hover:bg-red-500/10"
               >
                 {t("ext.unregisterBtn")}
               </Button>
@@ -1623,29 +1762,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {effectiveSyncStatus?.configured && (
-          <div className="pt-2.5 border-t border-zinc-200/80 dark:border-zinc-800/80 flex flex-col gap-1 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-zinc-800 dark:text-zinc-200">
-                {syncProviderName(effectiveSyncStatus.provider_type)}
-              </span>
-              {effectiveSyncStatus.pending_changes > 0 && (
-                <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                  {t("sync.pendingCount", { count: effectiveSyncStatus.pending_changes })}
+          <div className="pt-2.5 border-t border-zinc-200/80 dark:border-zinc-800/80 flex items-start gap-3 text-xs">
+            <div
+              data-testid="sync-provider-icon-badge"
+              className="w-9 h-9 rounded-xl bg-zinc-50 dark:bg-zinc-950/70 border border-zinc-200/80 dark:border-zinc-800 flex items-center justify-center shrink-0 mt-0.5"
+            >
+              <SyncProviderIcon providerType={effectiveSyncStatus.provider_type} size={18} />
+            </div>
+            <div className="flex-1 min-w-0 flex flex-col gap-0.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                  {syncProviderName(effectiveSyncStatus.provider_type)}
+                </span>
+                {effectiveSyncStatus.pending_changes > 0 && (
+                  <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 shrink-0">
+                    {t("sync.pendingCount", { count: effectiveSyncStatus.pending_changes })}
+                  </span>
+                )}
+              </div>
+              {effectiveSyncStatus.provider_label && (
+                <span className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate font-mono">
+                  {effectiveSyncStatus.provider_label}
                 </span>
               )}
-            </div>
-            {effectiveSyncStatus.provider_label && (
-              <span className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate font-mono">
-                {effectiveSyncStatus.provider_label}
+              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                {effectiveSyncStatus.last_synced_at
+                  ? t("sync.lastSynced", {
+                      time: new Date(effectiveSyncStatus.last_synced_at * 1000).toLocaleString(),
+                    })
+                  : t("sync.neverSynced")}
               </span>
-            )}
-            <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              {effectiveSyncStatus.last_synced_at
-                ? t("sync.lastSynced", {
-                    time: new Date(effectiveSyncStatus.last_synced_at * 1000).toLocaleString(),
-                  })
-                : t("sync.neverSynced")}
-            </span>
+            </div>
           </div>
         )}
 
@@ -1691,18 +1838,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </span>
           </Button>
           {effectiveSyncStatus?.configured && (
-            <Button
-              type="button"
-              variant="secondary"
-              size={isMobile ? "md" : "sm"}
-              onClick={() => setIsDisconnectConfirmOpen(true)}
-              className={`text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 ${
-                isMobile ? "w-full" : ""
-              }`}
-            >
-              <Unplug size={14} />
-              <span>{t("sync.disconnectBtn")}</span>
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                size={isMobile ? "md" : "sm"}
+                disabled={effectiveSyncing}
+                onClick={() => setIsDisconnectConfirmOpen(true)}
+                className={isMobile ? "w-full" : ""}
+              >
+                <Unplug size={14} />
+                <span>{t("sync.disconnectBtn")}</span>
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                size={isMobile ? "md" : "sm"}
+                disabled={effectiveSyncing}
+                onClick={() => setIsDeleteCloudOpen(true)}
+                icon={<Trash2 size={14} />}
+                className={isMobile ? "w-full mt-1" : "sm:ml-auto"}
+              >
+                <span>{t("sync.deleteCloudBtn")}</span>
+              </Button>
+            </>
           )}
         </div>
       </div>
@@ -1765,9 +1924,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           variant="danger"
           size={isMobile ? "md" : "sm"}
           onClick={() => setIsDeleteVaultOpen(true)}
+          icon={<Trash2 size={14} />}
           className={isMobile ? "w-full" : "shrink-0"}
         >
-          <Trash2 size={14} />
           <span>{t("settings.deleteVaultBtn")}</span>
         </Button>
       </div>
@@ -1908,11 +2067,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             isLoading={isCheckingUpdate}
             icon={<RefreshCw size={13} />}
             onClick={async () => {
-              if (isCheckingUpdate) return;
+              if (updateCheckRef.current || isCheckingUpdate) return;
+              const now = Date.now();
+              if (now - lastUpdateCheckAtRef.current < 5000) return;
+              lastUpdateCheckAtRef.current = now;
               if (hasAndroidPlayUpdater()) {
                 triggerAndroidPlayUpdateCheck(true);
                 return;
               }
+              updateCheckRef.current = true;
               setIsCheckingUpdate(true);
               try {
                 const info = await checkAppUpdate();
@@ -1924,6 +2087,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               } catch {
                 onNotify?.(t("updater.errCheckFailed"), "error");
               } finally {
+                updateCheckRef.current = false;
                 setIsCheckingUpdate(false);
               }
             }}
@@ -1982,7 +2146,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       subtitle: effectiveSyncStatus?.configured
         ? syncProviderName(effectiveSyncStatus.provider_type)
         : t("sync.cardTitle"),
-      icon: Cloud,
+      icon: effectiveSyncStatus?.configured
+        ? ({ size = 17, className = "" }) => (
+            <SyncProviderIcon
+              providerType={effectiveSyncStatus.provider_type}
+              size={size}
+              className={className}
+            />
+          )
+        : Cloud,
       badge: {
         text: effectiveSyncing
           ? t("sync.statusSyncing")
@@ -2180,12 +2352,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
                       }}
                       aria-current={isActive ? "page" : undefined}
-                      className={`flex items-center gap-2.5 h-9 px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap shrink-0 md:w-full cursor-pointer ${
+                      className={`spotlight-card relative flex items-center gap-2.5 h-9 px-3 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap shrink-0 md:w-full cursor-pointer ${
                         isActive
                           ? "bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white border-zinc-200 dark:border-zinc-700 shadow-xs"
                           : "bg-transparent border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-900"
                       }`}
                     >
+                      <SpotlightBorder radius={12} glowSize={120} />
                       <Icon
                         size={15}
                         className={`shrink-0 ${
@@ -2360,7 +2533,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex flex-col gap-3 text-left">
           <p
             id={recoveryWarnId}
-            className="text-xs font-medium text-rose-600 dark:text-rose-400 leading-relaxed"
+            className="text-xs font-medium text-red-600 dark:text-red-400 leading-relaxed"
           >
             {t("recovery.modalWarn")}
           </p>
@@ -2434,6 +2607,80 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onClose={() => setIsDeleteVaultOpen(false)}
         onDeleted={onVaultDeleted}
       />
+
+      <DeleteCloudVaultModal
+        isOpen={isDeleteCloudOpen}
+        onClose={() => setIsDeleteCloudOpen(false)}
+        providerType={effectiveSyncStatus?.provider_type}
+        providerName={syncProviderName(effectiveSyncStatus?.provider_type)}
+        providerLabel={effectiveSyncStatus?.provider_label}
+        onDeleted={async (next) => {
+          setLocalSyncStatus(next);
+          await onRefreshSyncStatus?.();
+          onNotify?.(t("sync.deleteCloudSuccessToast"), "info");
+        }}
+      />
+
+      <Modal
+        isOpen={recoveryConfirmAction !== null}
+        onClose={() => {
+          if (!isRecoveryBusy) setRecoveryConfirmAction(null);
+        }}
+        title={
+          recoveryConfirmAction === "revoke"
+            ? t("recovery.revokeTitle")
+            : t("recovery.regenerateTitle")
+        }
+        maxWidth="sm"
+        variant={recoveryConfirmAction === "revoke" ? "danger" : "security"}
+        dismissible={!isRecoveryBusy}
+        ariaDescribedBy={recoveryConfirmDescId}
+        initialFocusRef={recoveryConfirmCancelRef}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              ref={recoveryConfirmCancelRef}
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setRecoveryConfirmAction(null)}
+              disabled={isRecoveryBusy}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant={recoveryConfirmAction === "revoke" ? "danger" : "primary"}
+              size="sm"
+              isLoading={isRecoveryBusy}
+              onClick={() => {
+                if (recoveryConfirmAction === "revoke") {
+                  void handleRevokeRecoveryKey();
+                } else {
+                  void handleGenerateRecoveryKey();
+                }
+              }}
+            >
+              {recoveryConfirmAction === "revoke"
+                ? t("recovery.revokeBtn")
+                : t("recovery.regenerateBtn")}
+            </Button>
+          </div>
+        }
+      >
+        <p
+          id={recoveryConfirmDescId}
+          className={`text-xs font-semibold leading-relaxed text-pretty ${
+            recoveryConfirmAction === "revoke"
+              ? "text-red-600 dark:text-red-400"
+              : "text-amber-600 dark:text-amber-400"
+          }`}
+        >
+          {recoveryConfirmAction === "revoke"
+            ? t("recovery.revokeConfirm")
+            : t("recovery.regenerateConfirm")}
+        </p>
+      </Modal>
 
       <Modal
         isOpen={isDisconnectConfirmOpen}

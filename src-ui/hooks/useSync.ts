@@ -16,6 +16,7 @@ import { getErrorCode, getErrorMessage } from "../utils/error";
 
 export const SYNC_DEBOUNCE_MS = 4000;
 export const SYNC_POLL_INTERVAL_MS = 5 * 60 * 1000;
+export const MANUAL_SYNC_COOLDOWN_MS = 3000;
 
 export interface UseSyncOptions {
   isUnlocked: boolean;
@@ -64,6 +65,8 @@ export function useSync({
   const [lastReport, setLastReport] = useState<SyncCycleReport | null>(null);
 
   const inFlightRef = useRef(false);
+  const pendingResyncRef = useRef(false);
+  const lastManualSyncAtRef = useRef(0);
   const debounceTimerRef = useRef<number | null>(null);
   const unlockedRef = useRef(isUnlocked);
   unlockedRef.current = isUnlocked;
@@ -110,7 +113,17 @@ export function useSync({
   const triggerSyncNow = useCallback(
     async (isManual = false): Promise<SyncCycleReport | null> => {
       if (!unlockedRef.current || inFlightRef.current) {
+        if (unlockedRef.current && inFlightRef.current && !isManual) {
+          pendingResyncRef.current = true;
+        }
         return null;
+      }
+      if (isManual) {
+        const now = Date.now();
+        if (now - lastManualSyncAtRef.current < MANUAL_SYNC_COOLDOWN_MS) {
+          return null;
+        }
+        lastManualSyncAtRef.current = now;
       }
       clearDebounce();
       inFlightRef.current = true;
@@ -155,16 +168,22 @@ export function useSync({
               ? translateRef.current?.errVaultMismatch ?? getErrorMessage(err)
               : code === "SYNC_AUTH_EXPIRED"
               ? translateRef.current?.errAuthExpired ?? getErrorMessage(err)
+              : code === "RATE_LIMITED"
+              ? getErrorMessage(err, translateRef.current?.errGeneric)
               : translateRef.current?.errGeneric ?? getErrorMessage(err);
           onNotifyRef.current?.(msg, "error");
         }
         return null;
       } finally {
         inFlightRef.current = false;
-        if (unlockedRef.current) {
-          setIsSyncing(false);
-        } else {
-          setIsSyncing(false);
+        setIsSyncing(false);
+        if (pendingResyncRef.current && unlockedRef.current) {
+          pendingResyncRef.current = false;
+          clearDebounce();
+          debounceTimerRef.current = window.setTimeout(() => {
+            debounceTimerRef.current = null;
+            void triggerSyncNow(false);
+          }, SYNC_DEBOUNCE_MS);
         }
       }
     },
@@ -177,6 +196,10 @@ export function useSync({
   // --------------------------------------------------------------------------
   const scheduleSync = useCallback(() => {
     if (!unlockedRef.current || !syncStatus?.configured || needsRemoteReauth) {
+      return;
+    }
+    if (inFlightRef.current) {
+      pendingResyncRef.current = true;
       return;
     }
     clearDebounce();
@@ -225,6 +248,8 @@ export function useSync({
     if (!isUnlocked) {
       clearDebounce();
       inFlightRef.current = false;
+      pendingResyncRef.current = false;
+      lastManualSyncAtRef.current = 0;
       setSyncStatus(null);
       setIsSyncing(false);
       setNeedsRemoteReauth(false);

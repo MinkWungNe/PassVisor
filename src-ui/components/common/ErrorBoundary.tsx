@@ -138,7 +138,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
         aria-live="assertive"
         className={`flex-1 flex flex-col items-center justify-center bg-zinc-50/60 dark:bg-zinc-950 text-zinc-950 dark:text-zinc-100 select-none ${
           isRoot
-            ? "h-full w-full min-h-0 border-t-2 border-rose-600 dark:border-rose-500 px-6 py-10"
+            ? "h-full w-full min-h-0 border-t-2 border-red-600 dark:border-red-500 px-6 py-10"
             : "min-h-0 px-6 py-10"
         }`}
       >
@@ -147,7 +147,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             size={isRoot ? 40 : 36}
             strokeWidth={1.65}
             aria-hidden="true"
-            className="text-rose-600 dark:text-rose-500 mb-4 shrink-0"
+            className="text-red-600 dark:text-red-500 mb-4 shrink-0"
           />
 
           <h2
@@ -205,7 +205,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           <div className="mt-7 inline-flex items-center justify-center gap-2 text-xs font-mono font-medium tabular-nums text-zinc-700 dark:text-zinc-300">
             <span
               aria-hidden="true"
-              className="w-1.5 h-1.5 rounded-full bg-rose-600 dark:bg-rose-500 shrink-0"
+              className="w-1.5 h-1.5 rounded-full bg-red-600 dark:bg-red-500 shrink-0"
             />
             <span>{faultCode}</span>
           </div>

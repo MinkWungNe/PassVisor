@@ -5,13 +5,12 @@
 // ============================================================================
 
 import React, { useState } from "react";
-import { Check, ChevronDown, Database, FolderSync, Globe } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { Input } from "./Input";
 import { Button } from "./Button";
 import { SpotlightBorder } from "./SpotlightBorder";
-import { GoogleDriveIcon } from "./GoogleDriveIcon";
-import { OneDriveIcon } from "./OneDriveIcon";
+import { SyncProviderIcon } from "./SyncProviderIcon";
 import { isAndroidPlatform } from "../../utils/platform";
 
 export type SyncProviderChoice =
@@ -113,7 +112,7 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-xl bg-white dark:bg-zinc-800/90 border border-zinc-200/80 dark:border-zinc-700/60 flex items-center justify-center shrink-0">
-                <GoogleDriveIcon size={18} />
+                <SyncProviderIcon providerType="g_drive" size={18} />
               </div>
               <span className="text-sm font-semibold text-zinc-950 dark:text-white">
                 {t("sync.providerGdrive")}
@@ -144,7 +143,7 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-xl bg-white dark:bg-zinc-800/90 border border-zinc-200/80 dark:border-zinc-700/60 flex items-center justify-center shrink-0">
-                <OneDriveIcon size={18} />
+                <SyncProviderIcon providerType="one_drive" size={18} />
               </div>
               <span className="text-sm font-semibold text-zinc-950 dark:text-white">
                 OneDrive
@@ -186,13 +185,12 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
               {(
                 [
                   ...(!isAndroid
-                    ? [{ id: "local_folder" as SyncProviderChoice, label: t("sync.providerLocal"), icon: FolderSync }]
+                    ? [{ id: "local_folder" as SyncProviderChoice, label: t("sync.providerLocal") }]
                     : []),
-                  { id: "web_dav" as SyncProviderChoice, label: "WebDAV", icon: Globe },
-                  { id: "s3_compatible" as SyncProviderChoice, label: "S3 / R2", icon: Database },
+                  { id: "web_dav" as SyncProviderChoice, label: "WebDAV" },
+                  { id: "s3_compatible" as SyncProviderChoice, label: "S3 / R2" },
                 ]
               ).map((opt) => {
-                const Icon = opt.icon;
                 const active = provider === opt.id;
                 return (
                   <button
@@ -206,7 +204,7 @@ export const SyncProviderFields: React.FC<SyncProviderFieldsProps> = ({
                     }`}
                   >
                     <SpotlightBorder radius={12} glowSize={110} />
-                    <Icon size={13} className="shrink-0" />
+                    <SyncProviderIcon providerType={opt.id} size={13} className="shrink-0 !text-current" />
                     <span className="truncate">{opt.label}</span>
                   </button>
                 );

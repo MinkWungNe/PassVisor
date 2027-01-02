@@ -48,6 +48,7 @@ export const EntryIconPicker: React.FC<EntryIconPickerProps> = ({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const fetchingRef = useRef(false);
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<PickerTab>("web");
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -104,7 +105,8 @@ export const EntryIconPicker: React.FC<EntryIconPickerProps> = ({
 
   const handleFetchFavicon = async () => {
     const trimmed = urlInput.trim();
-    if (!trimmed || isFetching) return;
+    if (!trimmed || fetchingRef.current || isFetching) return;
+    fetchingRef.current = true;
     setIsFetching(true);
     setWebFailed(false);
     try {
@@ -115,6 +117,7 @@ export const EntryIconPicker: React.FC<EntryIconPickerProps> = ({
     } catch {
       setWebFailed(true);
     } finally {
+      fetchingRef.current = false;
       setIsFetching(false);
     }
   };

@@ -28,7 +28,7 @@ import { AddEditTotpModal } from "./components/dashboard/AddEditTotpModal";
 import { SyncSettingsModal } from "./components/dashboard/SyncSettingsModal";
 import { BackupImportModal } from "./components/dashboard/BackupImportModal";
 import { ChangePasswordModal } from "./components/dashboard/ChangePasswordModal";
-import { DeleteLocalVaultModal } from "./components/dashboard/DeleteLocalVaultModal";
+import { DeleteLocalVaultModal } from "./components/dashboard/DeleteVaultModals";
 import { PasswordGeneratorModal } from "./components/generator/PasswordGeneratorModal";
 import { TitleBar } from "./components/common/TitleBar";
 import { KeyboardShortcutsModal } from "./components/common/KeyboardShortcutsModal";
