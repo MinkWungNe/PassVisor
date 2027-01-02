@@ -821,7 +821,7 @@ fn fetch_url_capped(start: &ParsedHttpUrl, max_bytes: usize) -> Result<(ParsedHt
             }
             return Err(CommandError::InternalError("Invalid redirect.".to_string()));
         }
-        if status < 200 || status >= 300 {
+        if !(200..300).contains(&status) {
             return Err(CommandError::InternalError(format!(
                 "Website returned HTTP {}.",
                 status

@@ -471,13 +471,21 @@ try {
     Write-Ok "Cleaned stale artifacts from .builds\"
   }
 
-  # Optional pre-build test suites
+  # Optional pre-build test suites (mirrors GitHub Actions CI gates)
   if ($runTestsNow) {
-    Write-Step "Running verification tests"
+    Write-Step "Running verification tests (clippy, tsc, cargo test, npm test)"
+    $dClippy = Invoke-CheckedCommand "cargo clippy" {
+      cargo clippy --manifest-path "src-tauri\Cargo.toml" --all-targets -- -D warnings
+    }
+    $timings.Add([PSCustomObject]@{ Step = "Rust clippy"; Duration = $dClippy })
     $dRust = Invoke-CheckedCommand "cargo test" {
       cargo test --manifest-path "src-tauri\Cargo.toml"
     }
     $timings.Add([PSCustomObject]@{ Step = "Rust tests"; Duration = $dRust })
+    $dTsc = Invoke-CheckedCommand "tsc --noEmit" {
+      npx tsc --noEmit
+    }
+    $timings.Add([PSCustomObject]@{ Step = "TypeScript check"; Duration = $dTsc })
     $dWeb = Invoke-CheckedCommand "npm test" {
       npm test
     }
