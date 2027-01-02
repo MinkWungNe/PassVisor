@@ -4,7 +4,7 @@
 //              (Setup, Lock, DesktopShell, MobileShell), shortcuts, and modals.
 // ============================================================================
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { lazy, Suspense, useState, useRef, useEffect, useCallback } from "react";
 import { CustomCategory, VaultEntry } from "./types";
 import { useVault } from "./hooks/useVault";
 import { useEntries } from "./hooks/useEntries";
@@ -25,11 +25,23 @@ import { RecoveryUnlockModal } from "./components/auth/RecoveryUnlockModal";
 import { CreateCategoryModal } from "./components/dashboard/CreateCategoryModal";
 import { RenameCategoryModal } from "./components/dashboard/RenameCategoryModal";
 import { AddEditTotpModal } from "./components/dashboard/AddEditTotpModal";
-import { SyncSettingsModal } from "./components/dashboard/SyncSettingsModal";
-import { BackupImportModal } from "./components/dashboard/BackupImportModal";
-import { ChangePasswordModal } from "./components/dashboard/ChangePasswordModal";
-import { DeleteLocalVaultModal } from "./components/dashboard/DeleteVaultModals";
-import { PasswordGeneratorModal } from "./components/generator/PasswordGeneratorModal";
+const SyncSettingsModal = lazy(() =>
+  import("./components/dashboard/SyncSettingsModal").then((m) => ({ default: m.SyncSettingsModal }))
+);
+const BackupImportModal = lazy(() =>
+  import("./components/dashboard/BackupImportModal").then((m) => ({ default: m.BackupImportModal }))
+);
+const ChangePasswordModal = lazy(() =>
+  import("./components/dashboard/ChangePasswordModal").then((m) => ({ default: m.ChangePasswordModal }))
+);
+const DeleteLocalVaultModal = lazy(() =>
+  import("./components/dashboard/DeleteVaultModals").then((m) => ({ default: m.DeleteLocalVaultModal }))
+);
+const PasswordGeneratorModal = lazy(() =>
+  import("./components/generator/PasswordGeneratorModal").then((m) => ({
+    default: m.PasswordGeneratorModal,
+  }))
+);
 import { TitleBar } from "./components/common/TitleBar";
 import { KeyboardShortcutsModal } from "./components/common/KeyboardShortcutsModal";
 import { Toast } from "./components/common/Toast";
@@ -61,7 +73,7 @@ import {
 import { DesktopShell } from "./components/layout/DesktopShell";
 import { MobileShell } from "./components/layout/MobileShell";
 import { MobileTab } from "./components/mobile/BottomNav";
-import { MobileSettingsSection } from "./components/dashboard/SettingsView";
+import type { MobileSettingsSection } from "./components/dashboard/SettingsView";
 import {
   DEV_SCREEN_IDS,
   DevScreenSwitcher,
@@ -1295,15 +1307,19 @@ export function App() {
   // --------------------------------------------------------------------------
   const sharedOverlays = (
     <>
-      <PasswordGeneratorModal
-        isOpen={isGeneratorOpen}
-        onClose={() => {
-          setIsGeneratorOpen(false);
-          setTargetFieldForGen(null);
-        }}
-        onApply={targetFieldForGen ? handleApplyGeneratedPassword : undefined}
-        onCopy={copyToClipboard}
-      />
+      {isGeneratorOpen && (
+        <Suspense fallback={null}>
+          <PasswordGeneratorModal
+            isOpen={isGeneratorOpen}
+            onClose={() => {
+              setIsGeneratorOpen(false);
+              setTargetFieldForGen(null);
+            }}
+            onApply={targetFieldForGen ? handleApplyGeneratedPassword : undefined}
+            onCopy={copyToClipboard}
+          />
+        </Suspense>
+      )}
 
       <CreateCategoryModal
         isOpen={isCategoryModalOpen}
@@ -1330,66 +1346,74 @@ export function App() {
         (devScreen === "sync-settings" ||
           devScreen === "sync-empty" ||
           devScreen === "sync-replace") && (
-          <SyncSettingsModal
-            key={devScreen}
+          <Suspense fallback={null}>
+            <SyncSettingsModal
+              key={devScreen}
+              isOpen
+              initialView={
+                devScreen === "sync-empty"
+                  ? "remote-empty"
+                  : devScreen === "sync-replace"
+                  ? "replace-confirm"
+                  : "default"
+              }
+              onClose={() => applyDevScreen("settings")}
+              currentStatus={syncStatus}
+              onConfigured={async () => {
+                await refreshSyncStatus();
+                applyDevScreen("settings");
+              }}
+              onVaultReplaced={async () => {
+                await handleVaultChangedSynced();
+                applyDevScreen("settings");
+              }}
+              onVaultResetForSync={async () => {
+                await handleVaultChangedSynced();
+                applyDevScreen("settings");
+              }}
+            />
+          </Suspense>
+        )}
+
+      {import.meta.env.DEV && devScreen === "delete-vault" && (
+        <Suspense fallback={null}>
+          <DeleteLocalVaultModal
             isOpen
-            initialView={
-              devScreen === "sync-empty"
-                ? "remote-empty"
-                : devScreen === "sync-replace"
-                ? "replace-confirm"
-                : "default"
-            }
             onClose={() => applyDevScreen("settings")}
-            currentStatus={syncStatus}
-            onConfigured={async () => {
-              await refreshSyncStatus();
-              applyDevScreen("settings");
+            onDeleted={async () => {
+              applyDevScreen(null);
+              notify(t("settings.deleteVaultSuccessToast"), "info");
+              await refreshStatus();
             }}
-            onVaultReplaced={async () => {
-              await handleVaultChangedSynced();
-              applyDevScreen("settings");
-            }}
-            onVaultResetForSync={async () => {
+          />
+        </Suspense>
+      )}
+
+      {import.meta.env.DEV && devScreen === "backup-import" && (
+        <Suspense fallback={null}>
+          <BackupImportModal
+            isOpen
+            onClose={() => applyDevScreen("settings")}
+            onNotify={notify}
+            onImported={async () => {
               await handleVaultChangedSynced();
               applyDevScreen("settings");
             }}
           />
-        )}
-
-      {import.meta.env.DEV && devScreen === "delete-vault" && (
-        <DeleteLocalVaultModal
-          isOpen
-          onClose={() => applyDevScreen("settings")}
-          onDeleted={async () => {
-            applyDevScreen(null);
-            notify(t("settings.deleteVaultSuccessToast"), "info");
-            await refreshStatus();
-          }}
-        />
-      )}
-
-      {import.meta.env.DEV && devScreen === "backup-import" && (
-        <BackupImportModal
-          isOpen
-          onClose={() => applyDevScreen("settings")}
-          onNotify={notify}
-          onImported={async () => {
-            await handleVaultChangedSynced();
-            applyDevScreen("settings");
-          }}
-        />
+        </Suspense>
       )}
 
       {import.meta.env.DEV && devScreen === "change-password" && (
-        <ChangePasswordModal
-          isOpen
-          onClose={() => applyDevScreen("settings")}
-          onSuccess={() => {
-            notify(t("settings.changePwdSuccess"), "info");
-            applyDevScreen("settings");
-          }}
-        />
+        <Suspense fallback={null}>
+          <ChangePasswordModal
+            isOpen
+            onClose={() => applyDevScreen("settings")}
+            onSuccess={() => {
+              notify(t("settings.changePwdSuccess"), "info");
+              applyDevScreen("settings");
+            }}
+          />
+        </Suspense>
       )}
 
       <Modal

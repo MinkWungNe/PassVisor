@@ -4,7 +4,7 @@
 //              resizable splitters, EntryList, Settings/EntryDetail, and modals.
 // ============================================================================
 
-import React from "react";
+import React, { lazy, Suspense } from "react";
 import { BulkLabelUpdateResult, CustomCategory, EntrySortBy, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
 import { ThemeMode, ThemeTransitionOrigin } from "../../hooks/useTheme";
 import { useDesktopSplitters } from "../../hooks/useDesktopSplitters";
@@ -12,11 +12,19 @@ import { TitleBar } from "../common/TitleBar";
 import { Sidebar } from "../dashboard/Sidebar";
 import { EntryList } from "../dashboard/EntryList";
 import { EntryDetail } from "../dashboard/EntryDetail";
-import { SettingsView } from "../dashboard/SettingsView";
-import { AuthenticatorView } from "../dashboard/AuthenticatorView";
-import { SecurityAuditView } from "../dashboard/SecurityAuditView";
+const SettingsView = lazy(() =>
+  import("../dashboard/SettingsView").then((m) => ({ default: m.SettingsView }))
+);
+const AuthenticatorView = lazy(() =>
+  import("../dashboard/AuthenticatorView").then((m) => ({ default: m.AuthenticatorView }))
+);
+const SecurityAuditView = lazy(() =>
+  import("../dashboard/SecurityAuditView").then((m) => ({ default: m.SecurityAuditView }))
+);
 import { EntryFormModal } from "../dashboard/EntryFormModal";
-import { DesktopGeneratorView } from "../generator/DesktopGeneratorView";
+const DesktopGeneratorView = lazy(() =>
+  import("../generator/DesktopGeneratorView").then((m) => ({ default: m.DesktopGeneratorView }))
+);
 import { ErrorBoundary } from "../common/ErrorBoundary";
 import { isAndroidPlatform } from "../../utils/platform";
 
@@ -318,46 +326,54 @@ export const DesktopShell: React.FC<DesktopShellProps> = ({
 
         {isAuthenticatorOpen ? (
           <ErrorBoundary onLock={onLock}>
-            <AuthenticatorView
-              isUnlocked={isUnlocked}
-              vaultHeaders={vaultHeaders}
-              copiedFieldId={copiedFieldId}
-              onCopy={onCopy}
-              onOpenLinkedEntry={onOpenLinkedEntry}
-              onSaveEntry={onSaveEntry}
-              onDeleteStandalone={onDeleteStandaloneTotp}
-              onToggleFavoriteStandalone={onToggleFavoriteStandalone}
-              onPromoteToCard={onPromoteTotpToCard}
-              onVaultChanged={onVaultChanged}
-              onNotify={onNotify}
-              onClose={onCloseAuthenticator}
-            />
+            <Suspense fallback={null}>
+              <AuthenticatorView
+                isUnlocked={isUnlocked}
+                vaultHeaders={vaultHeaders}
+                copiedFieldId={copiedFieldId}
+                onCopy={onCopy}
+                onOpenLinkedEntry={onOpenLinkedEntry}
+                onSaveEntry={onSaveEntry}
+                onDeleteStandalone={onDeleteStandaloneTotp}
+                onToggleFavoriteStandalone={onToggleFavoriteStandalone}
+                onPromoteToCard={onPromoteTotpToCard}
+                onVaultChanged={onVaultChanged}
+                onNotify={onNotify}
+                onClose={onCloseAuthenticator}
+              />
+            </Suspense>
           </ErrorBoundary>
         ) : isSecurityAuditOpen ? (
           <ErrorBoundary onLock={onLock}>
-            <SecurityAuditView
-              isUnlocked={isUnlocked}
-              onOpenEntry={onOpenLinkedEntry}
-              onClose={onCloseSecurityAudit}
-            />
+            <Suspense fallback={null}>
+              <SecurityAuditView
+                isUnlocked={isUnlocked}
+                onOpenEntry={onOpenLinkedEntry}
+                onClose={onCloseSecurityAudit}
+              />
+            </Suspense>
           </ErrorBoundary>
         ) : isGeneratorViewOpen ? (
-          <DesktopGeneratorView onCopy={onCopy} />
+          <Suspense fallback={null}>
+            <DesktopGeneratorView onCopy={onCopy} />
+          </Suspense>
         ) : isSettingsOpen ? (
-          <SettingsView
-            theme={theme}
-            onThemeChange={onThemeChange}
-            onClose={onCloseSettings}
-            onCopy={onCopy}
-            onNotify={onNotify}
-            onVaultChanged={onVaultChanged}
-            onVaultDeleted={onVaultDeleted}
-            onOpenSecurityAudit={onOpenSecurityAudit}
-            syncStatus={syncStatus}
-            isSyncing={isSyncing}
-            onSyncNow={onSyncNow}
-            onRefreshSyncStatus={onRefreshSyncStatus}
-          />
+          <Suspense fallback={null}>
+            <SettingsView
+              theme={theme}
+              onThemeChange={onThemeChange}
+              onClose={onCloseSettings}
+              onCopy={onCopy}
+              onNotify={onNotify}
+              onVaultChanged={onVaultChanged}
+              onVaultDeleted={onVaultDeleted}
+              onOpenSecurityAudit={onOpenSecurityAudit}
+              syncStatus={syncStatus}
+              isSyncing={isSyncing}
+              onSyncNow={onSyncNow}
+              onRefreshSyncStatus={onRefreshSyncStatus}
+            />
+          </Suspense>
         ) : (
           <ErrorBoundary resetKey={selectedEntry?.id ?? null} onLock={onLock}>
             <EntryDetail

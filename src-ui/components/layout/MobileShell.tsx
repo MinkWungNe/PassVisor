@@ -5,7 +5,7 @@
 //              BottomNav.
 // ============================================================================
 
-import React, { useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { BuiltinTemplate, BulkLabelUpdateResult, CustomCategory, EntrySortBy, isBuiltinTemplate, SyncStatus, VaultEntry, VaultEntryHeader } from "../../types";
 import { ThemeMode, ThemeTransitionOrigin } from "../../hooks/useTheme";
@@ -14,15 +14,24 @@ import { MobileAppBar } from "../mobile/MobileAppBar";
 import { BottomNav, MobileTab } from "../mobile/BottomNav";
 import { CategoryFilterChips } from "../mobile/CategoryFilterChips";
 import { VaultFabSpeedDial } from "../mobile/VaultFabSpeedDial";
-import { MobileGeneratorView } from "../mobile/MobileGeneratorView";
+const MobileGeneratorView = lazy(() =>
+  import("../mobile/MobileGeneratorView").then((m) => ({ default: m.MobileGeneratorView }))
+);
 import { EntryForm } from "../dashboard/EntryForm";
 import { TemplatePickerContent } from "../dashboard/TemplatePickerContent";
 import { EntryDetail } from "../dashboard/EntryDetail";
 import { EntryList } from "../dashboard/EntryList";
-import { MobileSettingsSection, SettingsView } from "../dashboard/SettingsView";
-import { AuthenticatorView } from "../dashboard/AuthenticatorView";
+import type { MobileSettingsSection } from "../dashboard/SettingsView";
+const SettingsView = lazy(() =>
+  import("../dashboard/SettingsView").then((m) => ({ default: m.SettingsView }))
+);
+const AuthenticatorView = lazy(() =>
+  import("../dashboard/AuthenticatorView").then((m) => ({ default: m.AuthenticatorView }))
+);
 import { TotpForm } from "../dashboard/TotpForm";
-import { SecurityAuditView } from "../dashboard/SecurityAuditView";
+const SecurityAuditView = lazy(() =>
+  import("../dashboard/SecurityAuditView").then((m) => ({ default: m.SecurityAuditView }))
+);
 import { ErrorBoundary } from "../common/ErrorBoundary";
 
 export interface MobileShellProps {
@@ -403,12 +412,14 @@ export const MobileShell: React.FC<MobileShellProps> = ({
         ) : isSecurityAuditOpen ? (
           <div className="flex-1 flex flex-col overflow-hidden animate-view-fade">
             <ErrorBoundary onLock={onLock}>
-              <SecurityAuditView
-                isUnlocked={isUnlocked}
-                onOpenEntry={onOpenLinkedEntry}
-                onClose={onCloseSecurityAudit}
-                isMobile={true}
-              />
+              <Suspense fallback={null}>
+                <SecurityAuditView
+                  isUnlocked={isUnlocked}
+                  onOpenEntry={onOpenLinkedEntry}
+                  onClose={onCloseSecurityAudit}
+                  isMobile={true}
+                />
+              </Suspense>
             </ErrorBoundary>
           </div>
         ) : mobileTab === "vault" ? (
@@ -481,47 +492,53 @@ export const MobileShell: React.FC<MobileShellProps> = ({
         ) : mobileTab === "authenticator" ? (
           <div className="flex-1 flex flex-col overflow-hidden animate-view-fade">
             <ErrorBoundary onLock={onLock}>
-              <AuthenticatorView
-                isUnlocked={isUnlocked}
-                vaultHeaders={vaultHeaders}
-                copiedFieldId={copiedFieldId}
-                onCopy={onCopy}
-                onOpenLinkedEntry={onOpenLinkedEntry}
-                onSaveEntry={onSaveEntry}
-                onDeleteStandalone={onDeleteStandaloneTotp}
-                onToggleFavoriteStandalone={onToggleFavoriteStandalone}
-                onPromoteToCard={onPromoteTotpToCard}
-                onVaultChanged={onVaultChanged}
-                onNotify={onNotify}
-                onOpenAddTotp={onOpenAddTotp}
-                onOpenEditTotp={onOpenEditTotp}
-                isMobile={true}
-              />
+              <Suspense fallback={null}>
+                <AuthenticatorView
+                  isUnlocked={isUnlocked}
+                  vaultHeaders={vaultHeaders}
+                  copiedFieldId={copiedFieldId}
+                  onCopy={onCopy}
+                  onOpenLinkedEntry={onOpenLinkedEntry}
+                  onSaveEntry={onSaveEntry}
+                  onDeleteStandalone={onDeleteStandaloneTotp}
+                  onToggleFavoriteStandalone={onToggleFavoriteStandalone}
+                  onPromoteToCard={onPromoteTotpToCard}
+                  onVaultChanged={onVaultChanged}
+                  onNotify={onNotify}
+                  onOpenAddTotp={onOpenAddTotp}
+                  onOpenEditTotp={onOpenEditTotp}
+                  isMobile={true}
+                />
+              </Suspense>
             </ErrorBoundary>
           </div>
         ) : mobileTab === "generator" ? (
           <div className="flex-1 flex flex-col overflow-hidden animate-view-fade">
-            <MobileGeneratorView onCopy={onCopy} />
+            <Suspense fallback={null}>
+              <MobileGeneratorView onCopy={onCopy} />
+            </Suspense>
           </div>
         ) : (
           <div className="flex-1 flex flex-col overflow-hidden animate-view-fade">
-            <SettingsView
-              theme={theme}
-              onThemeChange={onThemeChange}
-              onClose={() => onMobileTabChange("vault")}
-              onCopy={onCopy}
-              onNotify={onNotify}
-              onVaultChanged={onVaultChanged}
-              onVaultDeleted={onVaultDeleted}
-              onOpenSecurityAudit={onOpenSecurityAudit}
-              syncStatus={syncStatus}
-              isSyncing={isSyncing}
-              onSyncNow={onSyncNow}
-              onRefreshSyncStatus={onRefreshSyncStatus}
-              isMobile={true}
-              mobileSection={mobileSettingsSection}
-              onMobileSectionChange={onMobileSettingsSectionChange}
-            />
+            <Suspense fallback={null}>
+              <SettingsView
+                theme={theme}
+                onThemeChange={onThemeChange}
+                onClose={() => onMobileTabChange("vault")}
+                onCopy={onCopy}
+                onNotify={onNotify}
+                onVaultChanged={onVaultChanged}
+                onVaultDeleted={onVaultDeleted}
+                onOpenSecurityAudit={onOpenSecurityAudit}
+                syncStatus={syncStatus}
+                isSyncing={isSyncing}
+                onSyncNow={onSyncNow}
+                onRefreshSyncStatus={onRefreshSyncStatus}
+                isMobile={true}
+                mobileSection={mobileSettingsSection}
+                onMobileSectionChange={onMobileSettingsSectionChange}
+              />
+            </Suspense>
           </div>
         )}
 

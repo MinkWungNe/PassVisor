@@ -14,6 +14,7 @@ export default defineConfig({
   },
   test: {
     environment: "happy-dom",
+    pool: "vmThreads",
     include: ["src-ui/**/*.{test,spec}.{ts,tsx}"],
   },
 });
