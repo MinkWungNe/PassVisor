@@ -215,6 +215,16 @@ pub fn run() {
                 }
                 let _ = tray_builder.build(app);
 
+                // When launched automatically at OS login with Minimize-to-Tray enabled,
+                // keep the main window hidden in the tray so PassVisor starts silently.
+                if saved_minimize_to_tray
+                    && std::env::args().any(|arg| arg == commands::desktop::AUTOSTART_ARG)
+                {
+                    if let Some(main_win) = app.get_webview_window("main") {
+                        let _ = main_win.hide();
+                    }
+                }
+
                 native_host::spawn_named_pipe_server(app.handle().clone());
             }
 
@@ -305,6 +315,8 @@ pub fn run() {
             commands::recovery::recover_vault_with_key,
             commands::desktop::get_minimize_to_tray,
             commands::desktop::set_minimize_to_tray,
+            commands::desktop::get_auto_start_status,
+            commands::desktop::set_auto_start,
             commands::desktop::get_browser_extension_status,
             commands::desktop::register_browser_host,
             commands::desktop::unregister_browser_host,

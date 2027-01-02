@@ -435,6 +435,34 @@ impl SyncStorageProvider for LocalFolderProvider {
         }
         Ok(())
     }
+
+    fn delete_all_remote_data(&self) -> Result<(), SyncError> {
+        let root = self.resolve_vault_root()?;
+        let mut paths = Vec::new();
+        for delta in self.list_deltas()? {
+            paths.push(delta.path);
+        }
+        paths.extend(self.list_checkpoints()?);
+        paths.push("manifest.json".to_string());
+        for p in &paths {
+            let rel = Self::validate_relative_path(p)?;
+            let full = root.join(rel);
+            match fs::remove_file(&full) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(SyncError::Provider(format!(
+                        "Failed to delete local sync file '{}': {}",
+                        p, e
+                    )));
+                }
+            }
+        }
+        let _ = fs::remove_dir(root.join("deltas"));
+        let _ = fs::remove_dir(root.join("checkpoints"));
+        let _ = fs::remove_dir(&root);
+        Ok(())
+    }
 }
 
 #[cfg(test)]

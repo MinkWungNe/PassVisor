@@ -966,6 +966,8 @@ pub async fn exec_fetch_website_favicon(
     url: String,
 ) -> Result<String, CommandError> {
     let _key = state.get_active_session_key()?;
+    let _favicon_guard = state.acquire_favicon_guard()?;
+    state.check_and_mark_favicon_fetch()?;
     let target = parse_http_url(&url)?;
     validate_ssrf_safe(&target)?;
 

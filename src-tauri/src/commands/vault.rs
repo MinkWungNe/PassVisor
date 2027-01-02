@@ -176,6 +176,7 @@ pub async fn exec_unlock_vault(
     if master_password.is_empty() {
         return Err(CommandError::InvalidMasterPassword);
     }
+    state.check_auth_rate_limit()?;
     let _kdf_guard = state.acquire_kdf_guard()?;
 
     // Step 1. Retrieve stored salt and KDF parameters from SQLite
@@ -201,12 +202,14 @@ pub async fn exec_unlock_vault(
         let conn = state.db.lock().map_err(|e| CommandError::InternalError(e.to_string()))?;
         let is_valid = db::verify_master_key(&conn, &candidate_key)?;
         if !is_valid {
+            state.record_auth_failure();
             return Err(CommandError::InvalidMasterPassword);
         }
         let _ = db::auto_purge_expired_trash(&conn, db::TRASH_RETENTION_SECS);
     }
 
-    // Step 4. Store validated key in memory and start session
+    // Step 4. Store validated key in memory, clear auth backoff, and start session
+    state.reset_auth_failures();
     let mut session = state.write_session()?;
     session.unlock(candidate_key);
 

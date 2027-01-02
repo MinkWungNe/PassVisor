@@ -150,6 +150,28 @@ impl Drop for FlightGuard<'_> {
 pub type KdfFlightGuard<'a> = FlightGuard<'a>;
 pub type SyncFlightGuard<'a> = FlightGuard<'a>;
 
+/// Maximum consecutive failed unlock/recovery attempts before progressive backoff kicks in.
+pub const AUTH_BACKOFF_THRESHOLD: u32 = 5;
+/// Maximum progressive backoff duration in seconds for failed auth attempts.
+pub const AUTH_BACKOFF_MAX_SECS: u64 = 30;
+/// Minimum cooldown in seconds between Recovery Key generations.
+pub const RECOVERY_GEN_COOLDOWN_SECS: u64 = 3;
+/// Minimum cooldown in seconds between interactive OAuth flow launches.
+pub const OAUTH_START_COOLDOWN_SECS: u64 = 5;
+/// Minimum cooldown in milliseconds between website favicon network fetches.
+pub const FAVICON_FETCH_COOLDOWN_MS: u64 = 1000;
+
+/// In-memory rate-limiting and progressive backoff state for sensitive IPC operations.
+#[derive(Default)]
+struct RateLimitState {
+    auth_failures: u32,
+    auth_locked_until: Option<Instant>,
+    last_recovery_gen: Option<Instant>,
+    last_oauth_start: Option<Instant>,
+    last_favicon_fetch: Option<Instant>,
+    sync_backoff_until: Option<Instant>,
+}
+
 /// Shared application state managed by Tauri across IPC threads.
 pub struct AppState {
     pub db: Arc<Mutex<Connection>>,
@@ -159,7 +181,10 @@ pub struct AppState {
     kdf_in_flight: AtomicBool,
     sync_in_flight: AtomicBool,
     oauth_in_flight: AtomicBool,
+    health_in_flight: AtomicBool,
+    favicon_in_flight: AtomicBool,
     minimize_to_tray: AtomicBool,
+    rate_limits: Mutex<RateLimitState>,
     pub pending_join_oauth: Mutex<Option<Zeroizing<SyncConfig>>>,
     pub pending_replace_sync: Mutex<Option<Zeroizing<SyncConfig>>>,
 }
@@ -219,7 +244,10 @@ impl AppState {
             kdf_in_flight: AtomicBool::new(false),
             sync_in_flight: AtomicBool::new(false),
             oauth_in_flight: AtomicBool::new(false),
+            health_in_flight: AtomicBool::new(false),
+            favicon_in_flight: AtomicBool::new(false),
             minimize_to_tray: AtomicBool::new(false),
+            rate_limits: Mutex::new(RateLimitState::default()),
             pending_join_oauth: Mutex::new(None),
             pending_replace_sync: Mutex::new(None),
         }
@@ -259,6 +287,160 @@ impl AppState {
                 flag: &self.oauth_in_flight,
             })
             .map_err(|_| CommandError::OperationInProgress)
+    }
+
+    /// Acquires single-flight permission to run a HIBP vault breach check.
+    pub fn acquire_health_guard(&self) -> Result<FlightGuard<'_>, CommandError> {
+        self.health_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| FlightGuard {
+                flag: &self.health_in_flight,
+            })
+            .map_err(|_| CommandError::OperationInProgress)
+    }
+
+    /// Acquires single-flight permission to fetch a remote website favicon.
+    pub fn acquire_favicon_guard(&self) -> Result<FlightGuard<'_>, CommandError> {
+        self.favicon_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| FlightGuard {
+                flag: &self.favicon_in_flight,
+            })
+            .map_err(|_| CommandError::OperationInProgress)
+    }
+
+    /// Rejects unlock/recovery attempts while progressive auth backoff is active.
+    pub fn check_auth_rate_limit(&self) -> Result<(), CommandError> {
+        let guard = self
+            .rate_limits
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        if let Some(until) = guard.auth_locked_until {
+            let now = Instant::now();
+            if now < until {
+                let wait_secs = until.duration_since(now).as_secs().max(1);
+                return Err(CommandError::RateLimited(format!(
+                    "Too many failed attempts. Please wait {}s before trying again.",
+                    wait_secs
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Records a failed unlock or recovery attempt and arms progressive backoff past threshold.
+    pub fn record_auth_failure(&self) {
+        if let Ok(mut guard) = self.rate_limits.lock() {
+            guard.auth_failures = guard.auth_failures.saturating_add(1);
+            if guard.auth_failures >= AUTH_BACKOFF_THRESHOLD {
+                let exp = (guard.auth_failures - AUTH_BACKOFF_THRESHOLD).min(4);
+                let delay_secs = (2u64 << exp).min(AUTH_BACKOFF_MAX_SECS);
+                guard.auth_locked_until = Some(Instant::now() + Duration::from_secs(delay_secs));
+            }
+        }
+    }
+
+    /// Resets progressive auth failure backoff after a successful unlock or recovery.
+    pub fn reset_auth_failures(&self) {
+        if let Ok(mut guard) = self.rate_limits.lock() {
+            guard.auth_failures = 0;
+            guard.auth_locked_until = None;
+        }
+    }
+
+    /// Enforces a short cooldown between Recovery Key generation calls.
+    pub fn check_and_mark_recovery_gen(&self) -> Result<(), CommandError> {
+        let mut guard = self
+            .rate_limits
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        let now = Instant::now();
+        if let Some(last) = guard.last_recovery_gen {
+            let cooldown = Duration::from_secs(RECOVERY_GEN_COOLDOWN_SECS);
+            if now.duration_since(last) < cooldown {
+                let wait_secs = (cooldown - now.duration_since(last)).as_secs().max(1);
+                return Err(CommandError::RateLimited(format!(
+                    "Please wait {}s before generating another recovery key.",
+                    wait_secs
+                )));
+            }
+        }
+        guard.last_recovery_gen = Some(now);
+        Ok(())
+    }
+
+    /// Enforces a short cooldown between interactive OAuth browser launches.
+    pub fn check_and_mark_oauth_start(&self) -> Result<(), CommandError> {
+        let mut guard = self
+            .rate_limits
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        let now = Instant::now();
+        if let Some(last) = guard.last_oauth_start {
+            let cooldown = Duration::from_secs(OAUTH_START_COOLDOWN_SECS);
+            if now.duration_since(last) < cooldown {
+                let wait_secs = (cooldown - now.duration_since(last)).as_secs().max(1);
+                return Err(CommandError::RateLimited(format!(
+                    "Please wait {}s before starting sign-in again.",
+                    wait_secs
+                )));
+            }
+        }
+        guard.last_oauth_start = Some(now);
+        Ok(())
+    }
+
+    /// Enforces a minimum interval between outbound website favicon fetches.
+    pub fn check_and_mark_favicon_fetch(&self) -> Result<(), CommandError> {
+        let mut guard = self
+            .rate_limits
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        let now = Instant::now();
+        if let Some(last) = guard.last_favicon_fetch {
+            let cooldown = Duration::from_millis(FAVICON_FETCH_COOLDOWN_MS);
+            if now.duration_since(last) < cooldown {
+                return Err(CommandError::RateLimited(
+                    "Please wait a moment before fetching another icon.".to_string(),
+                ));
+            }
+        }
+        guard.last_favicon_fetch = Some(now);
+        Ok(())
+    }
+
+    /// Checks whether cloud sync is currently backing off after a provider HTTP 429.
+    pub fn check_sync_backoff(&self) -> Result<(), CommandError> {
+        let guard = self
+            .rate_limits
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        if let Some(until) = guard.sync_backoff_until {
+            let now = Instant::now();
+            if now < until {
+                let wait_secs = until.duration_since(now).as_secs().max(1);
+                return Err(CommandError::RateLimited(format!(
+                    "Cloud provider rate limit active. Try again in {}s.",
+                    wait_secs
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Arms a temporary cloud sync backoff window after receiving HTTP 429 from a provider.
+    pub fn set_sync_backoff_secs(&self, secs: u64) {
+        if let Ok(mut guard) = self.rate_limits.lock() {
+            let clamped = secs.clamp(5, 120);
+            guard.sync_backoff_until = Some(Instant::now() + Duration::from_secs(clamped));
+        }
+    }
+
+    /// Clears any active cloud sync backoff (e.g. after disconnect or provider switch).
+    pub fn clear_sync_backoff(&self) {
+        if let Ok(mut guard) = self.rate_limits.lock() {
+            guard.sync_backoff_until = None;
+        }
     }
 
     /// Zeroizes and clears any staged pending OAuth/sync configs held in RAM.
@@ -491,5 +673,72 @@ mod tests {
 
         let proguard = include_str!("../../gen/android/app/proguard-rules.pro");
         assert!(proguard.contains("-assumenosideeffects class android.util.Log"));
+    }
+
+    #[test]
+    fn test_rate_limits_auth_backoff_cooldowns_and_single_flight_guards() {
+        let conn = Connection::open_in_memory().unwrap();
+        let state = AppState::new(conn);
+
+        // Single-flight guards for health (HIBP) and favicon fetches
+        {
+            let _hg = state.acquire_health_guard().unwrap();
+            assert!(matches!(
+                state.acquire_health_guard(),
+                Err(CommandError::OperationInProgress)
+            ));
+        }
+        assert!(state.acquire_health_guard().is_ok());
+
+        {
+            let _fg = state.acquire_favicon_guard().unwrap();
+            assert!(matches!(
+                state.acquire_favicon_guard(),
+                Err(CommandError::OperationInProgress)
+            ));
+        }
+        assert!(state.acquire_favicon_guard().is_ok());
+
+        // Auth progressive backoff activates at AUTH_BACKOFF_THRESHOLD (5) failures and resets on success
+        for _ in 0..(AUTH_BACKOFF_THRESHOLD - 1) {
+            state.record_auth_failure();
+            assert!(state.check_auth_rate_limit().is_ok());
+        }
+        state.record_auth_failure();
+        assert!(matches!(
+            state.check_auth_rate_limit(),
+            Err(CommandError::RateLimited(_))
+        ));
+        state.reset_auth_failures();
+        assert!(state.check_auth_rate_limit().is_ok());
+
+        // Recovery key generation, OAuth start, and favicon fetch cooldowns
+        assert!(state.check_and_mark_recovery_gen().is_ok());
+        assert!(matches!(
+            state.check_and_mark_recovery_gen(),
+            Err(CommandError::RateLimited(_))
+        ));
+
+        assert!(state.check_and_mark_oauth_start().is_ok());
+        assert!(matches!(
+            state.check_and_mark_oauth_start(),
+            Err(CommandError::RateLimited(_))
+        ));
+
+        assert!(state.check_and_mark_favicon_fetch().is_ok());
+        assert!(matches!(
+            state.check_and_mark_favicon_fetch(),
+            Err(CommandError::RateLimited(_))
+        ));
+
+        // Cloud sync 429 backoff
+        assert!(state.check_sync_backoff().is_ok());
+        state.set_sync_backoff_secs(15);
+        assert!(matches!(
+            state.check_sync_backoff(),
+            Err(CommandError::RateLimited(_))
+        ));
+        state.clear_sync_backoff();
+        assert!(state.check_sync_backoff().is_ok());
     }
 }

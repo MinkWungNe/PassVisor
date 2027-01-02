@@ -68,6 +68,9 @@ pub enum SyncError {
     #[error("Storage provider error: {0}")]
     Provider(String),
 
+    #[error("Cloud provider rate limit reached: {0}")]
+    RateLimited(String),
+
     #[error("Invalid sync configuration: {0}")]
     InvalidConfig(String),
 }

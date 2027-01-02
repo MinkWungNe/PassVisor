@@ -56,6 +56,7 @@ pub async fn analyze_vault_health(
 // ----------------------------------------------------------------------------
 pub async fn exec_check_vault_breaches(state: &AppState) -> Result<BreachCheckReport, CommandError> {
     let key = state.get_active_session_key()?;
+    let _health_guard = state.acquire_health_guard()?;
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
         let conn = db

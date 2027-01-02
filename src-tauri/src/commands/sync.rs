@@ -502,6 +502,7 @@ pub async fn start_onedrive_oauth(
     ensure_window_label(window.label(), "main")?;
     let _oauth_guard = state.acquire_oauth_guard()?;
     let _key = state.get_active_session_key()?;
+    state.check_and_mark_oauth_start()?;
     let cfg = run_onedrive_pkce_on_desktop(&app, custom_client_id).await?;
 
     let active_key = state.get_active_session_key()?;
@@ -539,6 +540,7 @@ pub async fn start_onedrive_oauth_for_join(
 ) -> Result<RemoteVaultInspectResult, CommandError> {
     ensure_window_label(window.label(), "main")?;
     let _oauth_guard = state.acquire_oauth_guard()?;
+    state.check_and_mark_oauth_start()?;
     {
         let conn = state
             .db
@@ -685,6 +687,7 @@ pub async fn start_gdrive_oauth(
     ensure_window_label(window.label(), "main")?;
     let _oauth_guard = state.acquire_oauth_guard()?;
     let _key = state.get_active_session_key()?;
+    state.check_and_mark_oauth_start()?;
     let cfg = run_gdrive_pkce_on_desktop(&app, custom_client_id, custom_client_secret).await?;
 
     // Ensure session is still active after user returns from browser and serialize with active sync
@@ -725,6 +728,7 @@ pub async fn start_gdrive_oauth_for_join(
 ) -> Result<RemoteVaultInspectResult, CommandError> {
     ensure_window_label(window.label(), "main")?;
     let _oauth_guard = state.acquire_oauth_guard()?;
+    state.check_and_mark_oauth_start()?;
     {
         let conn = state
             .db
@@ -802,6 +806,7 @@ pub async fn exec_disconnect_sync(state: &AppState) -> Result<SyncStatus, Comman
     if let Ok(mut pending) = state.pending_replace_sync.lock() {
         pending.take();
     }
+    state.clear_sync_backoff();
     build_status_for_key(state, None)
 }
 
@@ -817,24 +822,52 @@ pub async fn disconnect_sync(
 
 // ----------------------------------------------------------------------------
 // 15b. exec_delete_remote_sync_data
-// - Permanently deletes all remote encrypted vault files from the configured
-//   cloud sync provider (e.g., Google Drive hidden `appDataFolder`), then clears
-//   local sync state and cached Android OAuth tokens.
+// - Verifies the current Master Password, permanently deletes all remote
+//   encrypted vault files (manifest, checkpoints, deltas) from the configured
+//   cloud sync provider, then clears local sync state and cached OAuth tokens.
 // ----------------------------------------------------------------------------
-pub async fn exec_delete_remote_sync_data(state: &AppState) -> Result<SyncStatus, CommandError> {
-    let key = state.get_active_session_key()?;
+pub async fn exec_delete_remote_sync_data(
+    state: &AppState,
+    master_password: Zeroizing<String>,
+) -> Result<SyncStatus, CommandError> {
+    if master_password.is_empty() {
+        return Err(CommandError::InvalidMasterPassword);
+    }
+    state.check_auth_rate_limit()?;
+    let _kdf_guard = state.acquire_kdf_guard()?;
     let _sync_guard = state.acquire_sync_guard()?;
+    let key = state.get_active_session_key()?;
 
-    let (vault_id, sync_config) = {
+    let (salt, kdf_params, vault_id, sync_config) = {
         let conn = state
             .db
             .lock()
             .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        let s = db::get_vault_salt(&conn)?;
+        let p = db::get_vault_kdf_params(&conn)?;
         let vid = db::get_vault_id(&conn)?;
         let cfg = db::get_decrypted_sync_config(&conn, &key)?
             .ok_or(CommandError::SyncNotConfigured)?;
-        (vid, cfg)
+        (s, p, vid, cfg)
     };
+
+    let candidate_key = tauri::async_runtime::spawn_blocking(move || {
+        crate::crypto::kdf::derive_key_with_params(master_password, &salt, &kdf_params)
+    })
+    .await
+    .map_err(|e| CommandError::InternalError(e.to_string()))??;
+
+    {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|e| CommandError::InternalError(e.to_string()))?;
+        if !db::verify_master_key(&conn, &candidate_key)? {
+            state.record_auth_failure();
+            return Err(CommandError::InvalidMasterPassword);
+        }
+    }
+    state.reset_auth_failures();
 
     let gdrive_token: Option<Zeroizing<String>> = match &*sync_config {
         SyncConfig::GDrive { access_token, .. } => Some(Zeroizing::new(access_token.clone())),
@@ -870,6 +903,7 @@ pub async fn exec_delete_remote_sync_data(state: &AppState) -> Result<SyncStatus
     if let Ok(mut pending) = state.pending_replace_sync.lock() {
         pending.take();
     }
+    state.clear_sync_backoff();
     build_status_for_key(state, None)
 }
 
@@ -878,9 +912,10 @@ pub async fn exec_delete_remote_sync_data(state: &AppState) -> Result<SyncStatus
 pub async fn delete_remote_sync_data(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
+    master_password: Zeroizing<String>,
 ) -> Result<SyncStatus, CommandError> {
     ensure_window_label(window.label(), "main")?;
-    exec_delete_remote_sync_data(&state).await
+    exec_delete_remote_sync_data(&state, master_password).await
 }
 
 // ----------------------------------------------------------------------------
@@ -895,6 +930,7 @@ pub async fn delete_remote_sync_data(
 // ----------------------------------------------------------------------------
 pub async fn exec_sync_now(state: &AppState) -> Result<SyncCycleReport, CommandError> {
     let key = state.get_active_session_key()?;
+    state.check_sync_backoff()?;
     let _sync_guard = state.acquire_sync_guard()?;
 
     let (vault_id, sync_config) = {
@@ -909,12 +945,24 @@ pub async fn exec_sync_now(state: &AppState) -> Result<SyncCycleReport, CommandE
     };
 
     let db = Arc::clone(&state.db);
-    let report = tauri::async_runtime::spawn_blocking(move || {
+    let sync_result = tauri::async_runtime::spawn_blocking(move || {
         let provider = sync::build_provider(&sync_config, Some(vault_id))?;
         sync::run_sync_cycle(&db, &key, provider.as_ref())
     })
     .await
-    .map_err(|e| CommandError::InternalError(e.to_string()))??;
+    .map_err(|e| CommandError::InternalError(e.to_string()))?;
+
+    let report = match sync_result {
+        Ok(r) => {
+            state.clear_sync_backoff();
+            r
+        }
+        Err(SyncError::RateLimited(msg)) => {
+            state.set_sync_backoff_secs(15);
+            return Err(CommandError::RateLimited(msg));
+        }
+        Err(e) => return Err(CommandError::from(e)),
+    };
 
     // Refresh session activity timestamp after successful sync
     let _ = state.get_active_session_key();
@@ -1716,6 +1764,86 @@ mod tests {
             assert_eq!(status.provider_type, crate::db::SyncProviderType::LocalFolder);
             assert!(!manifest_path.exists());
             assert!(state.pending_replace_sync.lock().unwrap().is_none());
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_delete_remote_sync_data_requires_master_password_and_removes_all_blobs() {
+        let dir = std::env::temp_dir().join(format!(
+            "passvisor_sync_delete_{}_{:016x}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::init_schema(&conn).unwrap();
+        let salt = crate::crypto::kdf::generate_salt();
+        let params = crate::crypto::KdfParams {
+            memory_kib: 8 * 1024,
+            iterations: 1,
+            parallelism: 1,
+        };
+        let master_key = crate::crypto::kdf::derive_key_with_params(
+            zeroize::Zeroizing::new("CloudDelete#2026".to_string()),
+            &salt,
+            &params,
+        )
+        .unwrap();
+        crate::db::initialize_vault(&conn, &master_key, &salt, &params).unwrap();
+        crate::db::save_sync_config(
+            &conn,
+            &master_key,
+            &crate::db::SyncConfig::LocalFolder {
+                folder_path: dir.to_string_lossy().into_owned(),
+            },
+        )
+        .unwrap();
+        let vault_id = crate::db::get_vault_id(&conn).unwrap();
+
+        // Populate remote manifest, checkpoint, and delta files under PassVisorSync/<vault_id>
+        let vault_dir = dir.join("PassVisorSync").join(&vault_id);
+        std::fs::create_dir_all(vault_dir.join("deltas")).unwrap();
+        std::fs::create_dir_all(vault_dir.join("checkpoints")).unwrap();
+        let manifest_path = vault_dir.join("manifest.json");
+        let ckpt_path = vault_dir.join("checkpoints").join("ckpt_0001.pvsync");
+        let delta_path = vault_dir.join("deltas").join("0001_dev_000001.pvdelta");
+        std::fs::write(&manifest_path, b"{}").unwrap();
+        std::fs::write(&ckpt_path, b"ckpt").unwrap();
+        std::fs::write(&delta_path, b"delta").unwrap();
+
+        let state = super::AppState::new(conn);
+        {
+            let mut session = state.write_session().unwrap();
+            session.unlock(master_key);
+        }
+
+        tauri::async_runtime::block_on(async {
+            // Wrong password must fail and leave all remote files untouched
+            let wrong = super::exec_delete_remote_sync_data(
+                &state,
+                zeroize::Zeroizing::new("WrongPassword!".to_string()),
+            )
+            .await;
+            assert!(matches!(wrong, Err(super::CommandError::InvalidMasterPassword)));
+            assert!(manifest_path.exists());
+            assert!(ckpt_path.exists());
+            assert!(delta_path.exists());
+
+            // Valid password deletes manifest, checkpoint, delta, and clears local sync config
+            let status = super::exec_delete_remote_sync_data(
+                &state,
+                zeroize::Zeroizing::new("CloudDelete#2026".to_string()),
+            )
+            .await
+            .unwrap();
+            assert!(!status.configured);
+            assert_eq!(status.provider_type, crate::db::SyncProviderType::None);
+            assert!(!manifest_path.exists());
+            assert!(!ckpt_path.exists());
+            assert!(!delta_path.exists());
         });
 
         let _ = std::fs::remove_dir_all(&dir);

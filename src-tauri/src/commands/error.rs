@@ -81,6 +81,9 @@ pub enum CommandError {
     #[error("Sync is already in progress")]
     SyncInProgress,
 
+    #[error("{0}")]
+    RateLimited(String),
+
     #[error("Internal runtime task failed: {0}")]
     InternalError(String),
 }
@@ -121,6 +124,7 @@ impl CommandError {
             Self::SyncProviderError(_) => "SYNC_PROVIDER_ERROR",
             Self::SyncNetworkError(_) => "SYNC_NETWORK_ERROR",
             Self::SyncInProgress => "SYNC_IN_PROGRESS",
+            Self::RateLimited(_) => "RATE_LIMITED",
             Self::InternalError(_) => "INTERNAL_ERROR",
         }
     }
@@ -200,6 +204,7 @@ impl From<SyncError> for CommandError {
             SyncError::AuthCancelled => Self::SyncAuthCancelled,
             SyncError::Network(msg) => Self::SyncNetworkError(msg),
             SyncError::Provider(msg) => Self::SyncProviderError(msg),
+            SyncError::RateLimited(msg) => Self::RateLimited(msg),
         }
     }
 }

@@ -103,6 +103,7 @@ pub async fn get_recovery_key_status(
 // ----------------------------------------------------------------------------
 pub async fn exec_generate_recovery_key(state: &AppState) -> Result<GeneratedRecoveryKey, CommandError> {
     let master_key = state.get_active_session_key()?;
+    state.check_and_mark_recovery_gen()?;
     let (raw_recovery_key, formatted_key, hint) = recovery::generate_recovery_key();
     let now = unix_now_secs();
 
@@ -185,12 +186,19 @@ pub async fn exec_recover_vault_with_key(
     new_master_password: Zeroizing<String>,
 ) -> Result<(), CommandError> {
     validate_new_master_password(&new_master_password)?;
+    state.check_auth_rate_limit()?;
 
     let _kdf_guard = state.acquire_kdf_guard()?;
     let _sync_guard = state.acquire_sync_guard()?;
 
     // Step 1. Parse and validate the user-supplied Recovery Key format
-    let recovery_key = recovery::parse_recovery_key(&recovery_key_input)?;
+    let recovery_key = match recovery::parse_recovery_key(&recovery_key_input) {
+        Ok(k) => k,
+        Err(e) => {
+            state.record_auth_failure();
+            return Err(CommandError::from(e));
+        }
+    };
 
     // Step 2. Fetch vault metadata and valid recovery_key slot, then unwrap master key
     let old_master_key = {
@@ -214,12 +222,14 @@ pub async fn exec_recover_vault_with_key(
         )
         .map_err(|e| match e {
             CryptoError::DecryptionFailed => {
+                state.record_auth_failure();
                 CommandError::InvalidInput("Invalid recovery key".to_string())
             }
             other => CommandError::from(other),
         })?;
 
         if !db::verify_master_key(&conn, &unwrapped)? {
+            state.record_auth_failure();
             return Err(CommandError::InvalidInput("Invalid recovery key".to_string()));
         }
 
@@ -236,7 +246,9 @@ pub async fn exec_recover_vault_with_key(
     .map_err(|e| CommandError::InternalError(e.to_string()))??;
 
     // Step 4. Atomically rotate vault key, revoke old key_slots, clean OS biometrics & unlock
-    rotate_master_key_and_unlock(state, old_master_key, new_key, new_salt, new_params).await
+    rotate_master_key_and_unlock(state, old_master_key, new_key, new_salt, new_params).await?;
+    state.reset_auth_failures();
+    Ok(())
 }
 
 #[tauri::command]

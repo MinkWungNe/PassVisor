@@ -623,4 +623,23 @@ impl SyncStorageProvider for WebDavProvider {
         }
         Ok(())
     }
+
+    fn delete_all_remote_data(&self) -> Result<(), SyncError> {
+        let prefix = self.resolve_vault_rel_prefix()?;
+        let mut paths = Vec::new();
+        for delta in self.list_deltas()? {
+            paths.push(delta.path);
+        }
+        paths.extend(self.list_checkpoints()?);
+        paths.push("manifest.json".to_string());
+        for p in &paths {
+            let url = self.blob_url_for_prefix(&prefix, p);
+            self.delete_url(&url)?;
+        }
+        for dir in ["deltas", "checkpoints"] {
+            let url = self.blob_url_for_prefix(&prefix, dir);
+            let _ = self.delete_url(&url);
+        }
+        Ok(())
+    }
 }

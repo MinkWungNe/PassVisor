@@ -623,6 +623,21 @@ impl SyncStorageProvider for S3Provider {
         }
         Ok(())
     }
+
+    fn delete_all_remote_data(&self) -> Result<(), SyncError> {
+        let prefix = self.resolve_vault_rel_prefix()?;
+        let mut paths = Vec::new();
+        for delta in self.list_deltas()? {
+            paths.push(delta.path);
+        }
+        paths.extend(self.list_checkpoints()?);
+        paths.push("manifest.json".to_string());
+        for p in &paths {
+            let key = self.object_key_for(&prefix, p);
+            self.delete_object(&key)?;
+        }
+        Ok(())
+    }
 }
 
 // ============================================================================

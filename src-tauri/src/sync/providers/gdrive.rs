@@ -257,6 +257,17 @@ impl GDriveProvider {
                 "Google Drive authorization rejected (HTTP {})",
                 resp.status()
             )),
+            ureq::Error::Status(429, resp) => {
+                let retry_after = resp
+                    .header("Retry-After")
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .map(|s| format!(" Retry after {}s.", s))
+                    .unwrap_or_default();
+                SyncError::RateLimited(format!(
+                    "Google Drive API rate limit exceeded (HTTP 429).{}",
+                    retry_after
+                ))
+            }
             ureq::Error::Status(code, resp) => SyncError::Provider(format!(
                 "Google Drive API error HTTP {} {}",
                 code,

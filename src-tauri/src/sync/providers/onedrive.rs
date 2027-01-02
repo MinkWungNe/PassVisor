@@ -252,6 +252,17 @@ impl OneDriveProvider {
             ureq::Error::Status(401 | 403, _) => SyncError::AuthExpired(
                 "OneDrive session expired or permission revoked. Please sign in again.".to_string(),
             ),
+            ureq::Error::Status(429, resp) => {
+                let retry_after = resp
+                    .header("Retry-After")
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .map(|s| format!(" Retry after {}s.", s))
+                    .unwrap_or_default();
+                SyncError::RateLimited(format!(
+                    "OneDrive API rate limit exceeded (HTTP 429).{}",
+                    retry_after
+                ))
+            }
             ureq::Error::Status(code, resp) => SyncError::Provider(format!(
                 "OneDrive Graph API returned HTTP {} {}",
                 code,
@@ -693,6 +704,43 @@ impl SyncStorageProvider for OneDriveProvider {
                     Err(e) => Err(Box::new(e)),
                 }
             });
+        }
+        Ok(())
+    }
+
+    fn delete_all_remote_data(&self) -> Result<(), SyncError> {
+        let mut paths = Vec::new();
+        for delta in self.list_deltas()? {
+            paths.push(delta.path);
+        }
+        paths.extend(self.list_checkpoints()?);
+        paths.push(ONEDRIVE_WARNING_README_NAME.to_string());
+        paths.push("manifest.json".to_string());
+
+        for p in &paths {
+            let url = self.item_url(p)?;
+            self.with_bearer_retry(|tok| {
+                let auth = Zeroizing::new(format!("Bearer {}", tok));
+                match self.agent.delete(&url).set("Authorization", auth.as_str()).call() {
+                    Ok(r) => Ok(Some(r)),
+                    Err(ureq::Error::Status(404 | 410, _)) => Ok(None),
+                    Err(e) => Err(Box::new(e)),
+                }
+            })?;
+        }
+
+        // Best-effort cleanup of empty sync subfolders
+        for dir in ["deltas", "checkpoints"] {
+            if let Ok(url) = self.item_url(dir) {
+                let _ = self.with_bearer_retry(|tok| {
+                    let auth = Zeroizing::new(format!("Bearer {}", tok));
+                    match self.agent.delete(&url).set("Authorization", auth.as_str()).call() {
+                        Ok(r) => Ok(Some(r)),
+                        Err(ureq::Error::Status(404 | 410, _)) => Ok(None),
+                        Err(e) => Err(Box::new(e)),
+                    }
+                });
+            }
         }
         Ok(())
     }
