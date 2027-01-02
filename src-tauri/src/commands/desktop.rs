@@ -290,7 +290,7 @@ mod os_autostart {
     }
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(mobile, target_os = "windows", target_os = "linux", target_os = "macos")))]
 mod os_autostart {
     use super::CommandError;
     pub fn is_supported() -> bool {

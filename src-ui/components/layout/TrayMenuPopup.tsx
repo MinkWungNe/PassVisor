@@ -6,6 +6,8 @@
 // ============================================================================
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { ExternalLink, Lock, Power, RefreshCw, Sparkles } from "lucide-react";
 import { useTheme } from "../../hooks/useTheme";
 import { useSpotlight } from "../../hooks/useSpotlight";
@@ -80,9 +82,7 @@ export const TrayMenuPopup: React.FC = () => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && isTauri()) {
-        import("@tauri-apps/api/window")
-          .then(({ getCurrentWindow }) => getCurrentWindow().hide())
-          .catch(() => {});
+        getCurrentWindow().hide().catch(() => {});
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -90,12 +90,9 @@ export const TrayMenuPopup: React.FC = () => {
     let unlisten: (() => void) | null = null;
     let active = true;
     if (isTauri()) {
-      import("@tauri-apps/api/event")
-        .then(({ listen }) =>
-          listen("tray-menu-opened", () => {
-            void refreshState();
-          })
-        )
+      listen("tray-menu-opened", () => {
+        void refreshState();
+      })
         .then((fn) => {
           if (active) {
             unlisten = fn;
@@ -120,10 +117,8 @@ export const TrayMenuPopup: React.FC = () => {
     const syncHeight = () => {
       const h = Math.ceil(el.getBoundingClientRect().height);
       if (h > 40) {
-        import("@tauri-apps/api/window")
-          .then(({ getCurrentWindow, LogicalSize }) =>
-            getCurrentWindow().setSize(new LogicalSize(TRAY_WINDOW_WIDTH, h))
-          )
+        getCurrentWindow()
+          .setSize(new LogicalSize(TRAY_WINDOW_WIDTH, h))
           .catch(() => {});
       }
     };

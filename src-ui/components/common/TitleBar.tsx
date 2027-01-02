@@ -8,6 +8,7 @@ import React, { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Minus, Square, Copy, X } from "lucide-react";
 import { useI18n } from "../../i18n";
+import { isTauri } from "../../services/tauriApi";
 import { Tooltip } from "./Tooltip";
 import logoBlack from "../../../assets/brand/PassVisor_Logo-Minimal-Black.svg";
 import logoWhite from "../../../assets/brand/PassVisor_Logo-Minimal-White.svg";
@@ -25,6 +26,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({ onOpenShortcuts }) => {
   const [isMaximized, setIsMaximized] = useState(false);
 
   useEffect(() => {
+    if (!isTauri()) return;
     let unlisten: (() => void) | undefined;
     const initWindow = async () => {
       try {

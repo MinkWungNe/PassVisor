@@ -5,6 +5,7 @@
 // ============================================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
   bulkMoveCategory,
   bulkRestoreEntries,
@@ -259,8 +260,7 @@ export function useEntries(isUnlocked: boolean): EntriesHookState {
     if (!isUnlocked || !isTauri()) return;
     let active = true;
     let unlisten: (() => void) | undefined;
-    import("@tauri-apps/api/event")
-      .then(({ listen }) => listen("vault-changed", () => void reloadHeaders()))
+    listen("vault-changed", () => void reloadHeaders())
       .then((fn) => {
         if (active) {
           unlisten = fn;

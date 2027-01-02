@@ -5,6 +5,7 @@
 // ============================================================================
 
 import { lazy, Suspense, useState, useRef, useEffect, useCallback } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { CustomCategory, VaultEntry } from "./types";
 import { useVault } from "./hooks/useVault";
 import { useEntries } from "./hooks/useEntries";
@@ -338,8 +339,8 @@ export function App() {
     let unlistenNavigate: (() => void) | null = null;
     let active = true;
 
-    import("@tauri-apps/api/event")
-      .then(async ({ listen }) => {
+    Promise.resolve()
+      .then(async () => {
         if (!active) return;
         unlistenLocked = await listen("vault-locked-from-tray", () => {
           void refreshStatus();
