@@ -89,7 +89,7 @@ const DEV_SAMPLE_EDIT_ENTRY: VaultEntry = {
 };
 
 const DEV_SAMPLE_UPDATE_NOTES = [
-  "### What's New",
+  "### New Features",
   "- **Dictionary Entry List:** Entries now group by `Favorites` and `A–Z` (or recent time buckets) for instant scanning.",
   "- **Custom Card Icons:** Fetch a favicon directly from the website or drop a `64x64` image stored encrypted offline.",
   "- **Tri-State Bulk Labels:** Add or remove custom labels across multiple cards without losing existing tags.",

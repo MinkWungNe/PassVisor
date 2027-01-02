@@ -1906,6 +1906,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             variant="secondary"
             size="sm"
             isLoading={isCheckingUpdate}
+            icon={<RefreshCw size={13} />}
             onClick={async () => {
               if (isCheckingUpdate) return;
               if (hasAndroidPlayUpdater()) {
@@ -1927,7 +1928,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }
             }}
           >
-            <RefreshCw size={13} />
             <span>{isCheckingUpdate ? t("updater.checkingBtn") : t("updater.checkNowBtn")}</span>
           </Button>
         </div>

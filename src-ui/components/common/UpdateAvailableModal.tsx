@@ -130,9 +130,9 @@ export const UpdateAvailableModal: React.FC<UpdateAvailableModalProps> = ({
           variant="primary"
           size="sm"
           isLoading={isInstalling}
+          icon={updateInfo.can_auto_install ? <RefreshCw size={14} /> : <Download size={14} />}
           onClick={() => void handlePrimaryAction()}
         >
-          {updateInfo.can_auto_install ? <RefreshCw size={14} /> : <Download size={14} />}
           <span>
             {isInstalling
               ? t("updater.installingBtn")
