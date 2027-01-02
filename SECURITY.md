@@ -68,12 +68,12 @@ Always download binaries only from [GitHub Releases](https://github.com/PassViso
 ```powershell
 # Windows: compare SHA-256 of installer/portable artifacts against release notes
 Get-FileHash .\passvisor.exe -Algorithm SHA256
-Get-FileHash .\PassVisor-v0.9.3-x64-portable.zip -Algorithm SHA256
+Get-FileHash .\PassVisor-v0.9.4-x64-portable.zip -Algorithm SHA256
 ```
 
 ```bash
 # Android: verify APK signing certificate fingerprint before installing
-apksigner verify --print-certs PassVisor-v0.9.3-android-release.apk
+apksigner verify --print-certs PassVisor-v0.9.4-android-release.apk
 ```
 
 Official PassVisor Android signing certificate **SHA-256**:

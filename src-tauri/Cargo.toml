@@ -1,6 +1,6 @@
 [package]
 name = "passvisor"
-version = "0.9.3"
+version = "0.9.4"
 description = "PassVisor - A Zero-Knowledge Local-First Password Manager"
 authors = ["MinkWungNe Studio"]
 edition = "2021"

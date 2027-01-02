@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PassVisor",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "Fill, generate, save passwords and WebAuthn Passkeys with PassVisor Desktop safely on this computer.",
   "permissions": [
     "activeTab",
